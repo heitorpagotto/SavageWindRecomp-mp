@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ext.h"
 #include "hle.h"
 #include "input_bind.h"
 #include "language.h"
@@ -399,6 +400,7 @@ void settings_load(void) {
             }
         }
         else if (!strcmp(key, "gpu")) g_settings.gpu = gpu_index_parse(val);
+        else if (rt_ext_setting_load(key, val)) {}  // (a module's own keys: runtime/ext.h)
         else if (!strcmp(key, "volume")) g_settings.volume = (float)atof(val);
         else if (!strcmp(key, "audio_output")) {
             for (int i = 0; i < AUDIO_OUT_COUNT; i++)
@@ -874,6 +876,7 @@ bool settings_save_to(const char *path) {
     if (!f) { LOG("[settings] cannot write %s\n", path); return false; }
     fprintf(f, "# Savage Wind settings (edited from the in-game menu: F1, Esc, or Minus+Plus on a controller)\n");
     fprintf(f, "settings_version = %d\n", SETTINGS_VERSION);
+    rt_ext_settings_save(f);
     fprintf(f, "fullscreen = %d\n", g_settings.fullscreen);
     int fm = g_settings.fullscreen_mode;
     fprintf(f, "fullscreen_mode = %s\n", k_fsmode[fm >= 0 && fm < FSMODE_COUNT ? fm : FSMODE_AUTO]);

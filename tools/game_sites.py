@@ -60,8 +60,50 @@ PAD_QUERY = ('a9be7bfd a9014ff4 910003fd 7100a43f 90000008/9f00001f 91000108/ffc
              '7100229f 7a421a84 54000001/ff00001f 2a1f03e0 94000000/fc000000 71000a9f 52800048 52800109 1a880128 '
              '7200001f 1a941114')
 OPT_TWO_SITES = ('opt_two_redraw', 'opt_two_select', 'opt_two_state', 'opt_two_decide', 'opt_two_after', 'opt_two_row_state', 'opt_two_update_control', 'opt_two_initial_control', 'opt_two_left', 'opt_two_right', 'opt_two_text', 'opt_two_help', 'opt_two_pane_calc')
+MP_PRESENCE_SITES = ('mp_presence_tick', 'mp_presence_context', 'mp_presence_create',
+                     'mp_presence_ready', 'mp_presence_failed', 'mp_presence_release',
+                     'mp_presence_take', 'mp_presence_delete', 'mp_presence_move')
+MP_ANIMATION_SITES = ('mp_anim_play', 'mp_anim_current', 'mp_anim_string')
+MP_ARMOR_SITES = ('mp_armor_visibility', 'mp_armor_dye', 'mp_armor_dye_key',
+                  'mp_armor_load', 'mp_armor_texture_frame', 'mp_armor_material_frame')
+MP_HEALTH_SITES = ('mp_health_current',)
+MP_ENVIRONMENT_PAUSE_SITES = ('mp_environment_pause',)
+MP_WEATHER_SITES = ('mp_weather_current', 'mp_weather_icon', 'mp_weather_refresh',
+                    'mp_weather_render', 'mp_weather_scroll', 'mp_weather_story')
+MP_ITEM_SITES = ('mp_material_manager', 'mp_item_drop_ready')
+MP_PICKUP_SITES = ('mp_pouch_full', 'mp_pouch_string', 'mp_item_durability', 'mp_item_modifier')
+MP_THROW_PICKUP_SITES = ('mp_item_throw_active',)
+MP_NATIVE_PICKUP_SITES = ('mp_take_material', 'mp_take_weapon', 'mp_take_event', 'mp_take_discovery',
+                          'mp_pouch_equip_last', 'mp_player_queue_equipment')
+MP_TOOL_SITES = ('mp_rune_manager', 'mp_torch_chemical_slot')
+MP_RAGDOLL_SITES = ('mp_ragdoll_palette',)
+MP_WARP_SITES = ('mp_warp_amount', 'mp_warp_effect_key', 'mp_warp_effect_lookup',
+                 'mp_warp_effect_emit', 'mp_warp_effect_fade')
+STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
+                   MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
+                   MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES)
+MP_ANIMATION_PLAY = ('90000008/9f00001f 1e3e1001 1e204100 f9400108/ffc003ff 910003e1 aa1503e0 '
+                     '2a1403e2 2a1303e3 52800024 91004108 a9005be8 94000000/fc000000')
 
 SITES = [
+    # Item_Conductor selects its ELink emitter by the current rune.
+    Site('mp_rune_manager', 'got', '90000014/9f00001f aa0003f3 f9400294/ffc003ff f9400280 '
+         'b4000000/ff00001f 52800061 94000000/fc000000 36000000/fff8001f', 2),
+    # The weapon's chemical controller exposes the active reaction at +0xc0.
+    Site('mp_torch_chemical_slot', 'imm', 'f9418508 d63f0100 39430008 71000d1f '
+         '54000001/ff00001f 90000001/9f00001f 91000021/ffc003ff f90003ff', 0),
+    # The warp demo updates the model dissolve and creates an ELink event on the actor.
+    Site('mp_warp_amount', 'code', 'bd44f401 1e202020 54000100 f9427001 bd04f400 b40000a1 '
+         '90000008/9f00001f 91000108/ffc003ff f9400100 14000000/fc000000', 0),
+    Site('mp_warp_effect_key', 'got', '90000008/9f00001f aa1403e0 f9400108/ffc003ff 3900a3ff '
+         '91004108 a901ffe8 f9401e68 f9400d08 d63f0100 f9402262 910063e1 aa1503e0 '
+         '94000000/fc000000 2a1f03f4', 2),
+    Site('mp_warp_effect_lookup', 'call', '3900a3ff 91004108 a901ffe8 f9401e68 f9400d08 d63f0100 '
+         'f9402262 910063e1 aa1503e0 94000000/fc000000 2a1f03f4', 9),
+    Site('mp_warp_effect_emit', 'call', '360002a0 910063e1 910023e2 f90007ff aa1403e0 b90013ff '
+         '94000000/fc000000 f94007e8 b4000188 b9402109 b94013ea', 6),
+    Site('mp_warp_effect_fade', 'call', '910003e0 94000000/fc000000 17ffffcf 910003e0 2a1f03e1 '
+         '94000000/fc000000 17ffffdc', 1),
     # Experimental dual binding cells. Every pattern must match; no KNOWN fallback.
     Site('opt_two_redraw', 'code', 'd10103ff a9017bfd a90257f6 a9034ff4 910043fd 90000009/9f00001f 91000129/ffc003ff b9405008', 0),
     Site('opt_two_select', 'code', 'b976b008 7100051f 5400000b/ff00001f a9be7bfd a9014ff4 910003fd 9000000b/9f00001f 9100016b/ffc003ff', 0),
@@ -484,6 +526,76 @@ SITES = [
          'b4000008/ff00001f', 0),
     Site('actor_info', 'ref', '90000008/9f00001f 91000108/ffc003ff f9400117 b4000017/ff00001f f94006a8 3940011b '
          '3400001b/ff00001f f94002a8', 1),
+    # The equipment-stand spawn path owns a native asynchronous request and releases it on teardown.
+    Site('mp_ragdoll_palette', 'code', 'f9402408 b4000808 a9bd7bfd a90157f6 a9024ff4 910003fd 79401008 52800909', 0),
+    Site('mp_presence_tick', 'code', 'a9027bfd a9035ff8 a90457f6 a9054ff4 910083fd 91419008 aa0003f3 9127c115', 0),
+    Site('mp_presence_context', 'got', '90000008/9f00001f 1e2e1000 910023e6 f9400108/ffc003ff f9400fa0 aa1503e1 '
+         'aa1403e3 2a1803e4', 3),
+    Site('mp_presence_create', 'code', 'd10543ff fd007be8 f90087fc a90ffbfd a91167fa a9125ff8 a91357f6 a9144ff4 '
+         '9103e3fd f90007ff 90000008/9f00001f aa0003f6', 0),
+    Site('mp_presence_ready', 'code', 'f9400008 b4000008/ff00001f b9400108 7100091f 1a9f17e0 d65f03c0 2a1f03e0 d65f03c0', 0),
+    Site('mp_presence_failed', 'code', '39402008 34000008/ff00001f 52800020 d65f03c0 f9400008 b4000008/ff00001f '
+         'b9400109 71000d3f', 0),
+    Site('mp_presence_release', 'call', '94000000/fc000000 aa1403e0 94000000/fc000000 f9400668 aa1403e0 '
+         '910e6101 f9404668 b9400102', 0),
+    Site('mp_presence_take', 'call', '94000000/fc000000 aa0003f4 94000000/fc000000 b4000014/ff00001f f9400288 '
+         'aa0003e1 aa1403e0 f9400908 d63f0100 37000000/fff8001f f9404668', 0),
+    Site('mp_presence_delete', 'call', '94000000/fc000000 d10043a0 94000000/fc000000 a9554ff4 a95457fc a9537bfd '
+         '910583ff d65f03c0', 0),
+    # The actor's native matrix setter also publishes the transform to its model.
+    Site('mp_presence_move', 'code', 'a9bd7bfd a90157f6 a9024ff4 910003fd 2a0303f3 aa0103f4 aa0003f5 '
+         '36000002/fff8001f 3dc00280 910e62a8 3d800100 3dc00680', 0),
+    # The generic animation controller call and SafeString vtable used by the pause-menu actor.
+    Site('mp_anim_play', 'call', MP_ANIMATION_PLAY, 11),
+    Site('mp_anim_string', 'got', MP_ANIMATION_PLAY, 3),
+    Site('mp_anim_current', 'call', 'f9400408 f942b115 b4000015/ff00001f 1e204008 2a0403f3 2a0303f4 aa0103f6 '
+         '36000002/fff8001f aa1503e0 2a1403e1 2a1303e2 94000000/fc000000 f9400008 aa0003f7 f9400d08', 11),
+    # The outfit path matches HideMaterialGroup tags between Link and each equipped model.
+    Site('mp_armor_visibility', 'code', 'b9403828 7100051f 5400000b/ff00001f d101c3ff a9017bfd a9026ffc '
+         'a90367fa a9045ff8 a90557f6 a9064ff4 910043fd aa0203f3', 0),
+    # Read the on-body armor's dye. Apply the same placement key when the passive model loads its variation.
+    Site('mp_armor_dye', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b4000013/ff00001f 94000000/fc000000 '
+         'f9400268 aa0003e1 aa1303e0 f9400908 d63f0100 36000000/fff8001f 94000000/fc000000 '
+         'f9400268 aa0003e1 aa1303e0 f9400908 d63f0100 36000000/fff8001f b9485a60', 0),
+    Site('mp_armor_dye_key', 'ref', '90000009/9f00001f 91000129/ffc003ff f9413108 910023e1 b9000bfa '
+         'd10063a2 aa1b03e0 52800083 2a1f03e4 91004108 a93ea7a8', 1),
+    Site('mp_armor_load', 'code', 'd10403ff a90a7bfd a90b6ffc a90c67fa a90d5ff8 a90e57f6 a90f4ff4 '
+         '910283fd f942b808 aa0003f3 aa0103f9 f940491c', 0),
+    Site('mp_armor_texture_frame', 'code', '6b09011f 54000000/ff00001f b9439b88 910073e5 9100a3e6 '
+         'd100a3a7 b81d83a8 f90003fa aa1603e0 aa1403e1', 2),
+    Site('mp_armor_material_frame', 'code', '6b09011f 54000000/ff00001f bd43e380 510006a8 2a0003e2 '
+         'aa1403e0 2a1503e1 b9001fe8 5e21d800', 2),
+    # PlayerInfo's read-only getter returns Link's current life in quarter hearts.
+    Site('mp_health_current', 'code', 'f9403000 b4000000/ff00001f a9bf7bfd 910003fd f9400008 f9415d08 '
+         'd63f0100 b4000000/ff00001f b9400000 a8c17bfd d65f03c0 52800020', 0),
+    # The scene's pause-bit check immediately before the three World Manager update phases.
+    Site('mp_environment_pause', 'code', 'aa0803e0 94000000/fc000000 f9400280 2a1f03e1 94000000/fc000000 '
+         '36000080 a9414ff4 a8c27bfd d65f03c0 f9400260 b4000000/ff00001f aa1f03e1 94000000/fc000000', 5),
+    # World Manager's effective weather for its current climate, including the forecast when no override is set.
+    Site('mp_weather_current', 'code', '3943e100 d65f03c0 b9478001 14000000/fc000000 a9be7bfd '
+         'f9000bf3 910003fd aa0003f3 94000000/fc000000 2a0003e1', 2),
+    # The HUD reads five consecutive entries from the native forecast.
+    Site('mp_weather_icon', 'code', '7100143f 5400000c/ff00001f 910a1008 7100183f 8b214109 '
+         '9a883128 39400100 d65f03c0 2a1f03e0 d65f03c0', 6),
+    # The visible HUD ticks before checking for a native change of climate or weather reason.
+    Site('mp_weather_refresh', 'code', 'f9000bf3 910003fd aa0003f3 94000000/fc000000 36000000/fff8001f '
+         '91020260 f9400bf3 f00081e1/9f00001f', 2),
+    # The HUD's icon update method, also used when initializing the widget.
+    Site('mp_weather_render', 'call', 'a9024ff4 910003fd aa0003f3 94000000/fc000000 aa1303e0 2a1f03e1 '
+         '94000000/fc000000 f9409e60 b4000000/ff00001f', 6),
+    # Refreshing icons in place leaves the running scroll animation alone.
+    Site('mp_weather_scroll', 'code', 'f940a660 b4000000/ff00001f f9400008 1e2e1000 2a1f03e1 f9405d08 '
+         'd63f0100 90000016/9f00001f 2a1f03e1', 0),
+    # Called by both the world weather selector and the forecast builder for the Zora story rain.
+    Site('mp_weather_story', 'call', 'f942e6a8 2a1403e1 f9401900 94000000/fc000000 721c7adf '
+         '54000001/ff00001f 36000000/fff8001f 52800088 52800056 390e4268', 3),
+    # The inventory previews materials separately from the world CarryBox.
+    Site('mp_material_manager', 'ref', '90000008/9f00001f 91000108/ffc003ff f9400113 b4000013/ff00001f aa0003f4 '
+         '910c0260 94000000/fc000000 36000000/fff8001f f9418a68 eb14011f 54000001/ff00001f aa1303e0 '
+         'a9414ff4 a8c27bfd 14000000/fc000000 a9414ff4 2a1f03e0 a8c27bfd d65f03c0 d10203ff fd0013ea', 1),
+    # The native unequipped discard job has taken and initialized the world actor.
+    Site('mp_item_drop_ready', 'code', '910e62c1 910003e0 52800602 94000000/fc000000 910003e0 aa1603e1 '
+         '94000000/fc000000 910003e1 aa1603e0 aa1f03e2', 0),
     # Add items (tools/patches.py _item_tick; runtime/items.c): the entry of Link's damage handling (every frame in
     # Adding items (tools/patches.py _item_tick; runtime/items.c): the entry of Link's damage handling (every frame in
     # play: the game thread's place for the item get), the pause menu data's item get, and where the pause menu data's
@@ -491,6 +603,36 @@ SITES = [
     Site('item_tick', 'code', 'd101c3ff fd000be8 a9027bfd a90367fa a9045ff8 a90557f6 a9064ff4 910083fd f9400c14', 0),
     Site('pouch_item_get', 'code', 'd10243ff a9037bfd a9046ffc a90567fa a9065ff8 a90757f6 a9084ff4 9100c3fd f90003e3', 0),
     Site('pouch_item_remove', 'code', 'd10203ff a9027bfd a9036ffc a90467fa a9055ff8 a90657f6 a9074ff4 910083fd 9100a013 aa0003f4 aa0103f6', 0),
+    # The native pickup capacity check takes a SafeString and quantity. The item-get routine loads its SafeString
+    # vtable through this GOT reference. Equipment pickup reads durability and the two modifier words through native getters.
+    Site('mp_pouch_full', 'code', 'd10143ff a9017bfd a9025ff8 a90357f6 a9044ff4 910043fd aa0003f5 910003e0 '
+         '2a0203f4 aa0103f6 94000000/fc000000', 0),
+    Site('mp_pouch_string', 'got', '9000001a/9f00001f 91411008 b9000fe2 f940035a/ffc003ff 91156118', 3),
+    Site('mp_item_durability', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b5000013/ff00001f 2a1f03e0 '
+         'f9400bf3 a8c27bfd d65f03c0 94000000/fc000000 f9400268 aa0003e1 aa1303e0 f9400908 d63f0100 '
+         '36000000/fff8001f f9400268 aa1303e0 f9415d08 d63f0100 b4000000/ff00001f', 0),
+    Site('mp_item_modifier', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b4000013/ff00001f 94000000/fc000000 '
+         'f9400268 aa0003e1 aa1303e0 f9400908 d63f0100 36000000/fff8001f 94000000/fc000000 f9400268 '
+         'aa0003e1 aa1303e0 f9400908 d63f0100 7200001f 9a9f1268 14000000/fc000000 94000000/fc000000 '
+         'aa1f03e8 f9400bf3 913e6109 f100011f', 0),
+    # Weapon's native projectile flag getter, bounded by adjacent virtual methods.
+    Site('mp_item_throw_active', 'code', '91256000 14000000/fc000000 795ca008 53030d00 d65f03c0 b94c2008 '
+         '7100051f 1a9f17e0 d65f03c0', 2),
+    # Native Take actions for materials, equipment and event-driven item actors. Gate them
+    # before their actor, inventory or UI side effects so the owner can arbitrate the pickup.
+    Site('mp_take_material', 'code', 'd100c3ff a9017bfd a9024ff4 910043fd f9400413 f90007ff f942ae74 '
+         '94000000/fc000000 aa0003e2 910023e1 aa1403e0', 0),
+    Site('mp_take_weapon', 'code', 'a9bd7bfd f9000bf5 a9024ff4 910003fd 91002014 2a0103f5 aa0003f3 aa1403e1 '
+         '94000000/fc000000 aa1303e0 94000000/fc000000 36000075', 0),
+    Site('mp_take_event', 'code', 'a9be7bfd a9014ff4 910003fd aa0003f3 f9400400 94000000/fc000000 aa0003f4 '
+         '94000000/fc000000 b4000234 f9400288 aa0003e1 aa1403e0', 0),
+    # The first-discovery event owns the world actor through the card and equip steps.
+    Site('mp_take_discovery', 'code', 'b40001c0 d10643ff a9167bfd a91757fc a9184ff4 910583fd '
+         '90000008/9f00001f 91000108/ffc003ff f9400114 b50000d4', 0),
+    Site('mp_pouch_equip_last', 'code', 'a9bd7bfd f9000bf5 a9024ff4 910003fd 91411008 91122115 f94002a8 '
+         'b4000088 b9401908 7100191f', 0),
+    Site('mp_player_queue_equipment', 'code', 'd101c3ff a9017bfd f90013fb a90367fa a9045ff8 a90557f6 a9064ff4 '
+         '910043fd 913ae013 aa0003f4 aa0403f6 aa1303e0 2a0303f8 2a0203f7', 0),
     Site('pouch_mgr', 'got', '90000017/9f00001f aa0003f5 f94002f7/ffc003ff 910003e0 f94002f6 94000000/fc000000 2a0003e2 '
          'aa1603e0', 2),
     # A treasure chest put in the world with an item in it (runtime/items.c items_request_chest), as the amiibo drop does
@@ -633,6 +775,19 @@ SITES = [
 # second group it turns it without the game's camera inversion options. Without the pause System page's sites it
 # has no Achievements button (Achievements are still in Options).
 OPTIONAL_GROUPS = [
+    MP_PRESENCE_SITES,
+    MP_ANIMATION_SITES,
+    MP_ARMOR_SITES,
+    MP_HEALTH_SITES,
+    MP_ENVIRONMENT_PAUSE_SITES,
+    MP_WEATHER_SITES,
+    MP_ITEM_SITES,
+    MP_PICKUP_SITES,
+    MP_THROW_PICKUP_SITES,
+    MP_NATIVE_PICKUP_SITES,
+    MP_TOOL_SITES,
+    MP_RAGDOLL_SITES,
+    MP_WARP_SITES,
     ('ui_layout_draw', 'ui_layout_native', 'ui_layout_pane'),
     ('replace_layout_calculate', 'pouch_can_receive', 'replace_toast_start', 'replace_pickup_status',
      'replace_draw_info_reset', 'actor_link_copy', 'replace_interaction_target', 'actor_link_assign',
@@ -785,6 +940,40 @@ KNOWN = {
         'quick_drop_trash_prohibited': 0x7000d388b0,
         'quick_drop_actor_method': 0x70007acaa0,
         'actor_info': 0x7001e39450,
+        'mp_ragdoll_palette': 0x7000045d60,
+        'mp_presence_tick': 0x7000e6816c,
+        'mp_presence_context': 0x7001e14cd8,
+        'mp_presence_create': 0x700121cae4,
+        'mp_presence_ready': 0x7001516820,
+        'mp_presence_failed': 0x7001516840,
+        'mp_presence_release': 0x7001516908,
+        'mp_presence_take': 0x7001516b74,
+        'mp_presence_delete': 0x7001514bac,
+        'mp_presence_move': 0x70015337ac,
+        'mp_anim_play': 0x700149f24c,
+        'mp_anim_current': 0x70014a0040,
+        'mp_anim_string': 0x7001bc32b8,
+        'mp_armor_visibility': 0x700126ba4c,
+        'mp_armor_dye': 0x7001174b68,
+        'mp_armor_dye_key': 0x7001649f1c,
+        'mp_armor_load': 0x7001529b60,
+        'mp_armor_texture_frame': 0x7001529cec,
+        'mp_armor_material_frame': 0x7001529d64,
+        'mp_health_current': 0x7000cc7184,
+        'mp_environment_pause': 0x700127f810,
+        'mp_weather_current': 0x7001431c3c,
+        'mp_weather_icon': 0x7001429544,
+        'mp_weather_refresh': 0x7000ddc7a4,
+        'mp_weather_render': 0x7000ddc218,
+        'mp_weather_scroll': 0x7000ddc268,
+        'mp_weather_story': 0x700141b198,
+        'mp_material_manager': 0x7001e0c828,
+        'mp_item_drop_ready': 0x7000b25b94,
+        'mp_warp_amount': 0x70015270a4,
+        'mp_warp_effect_key': 0x7001bc3280,
+        'mp_warp_effect_lookup': 0x7000f51274,
+        'mp_warp_effect_emit': 0x7000f3fc24,
+        'mp_warp_effect_fade': 0x7000675e8c,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,
@@ -982,6 +1171,15 @@ KNOWN = {
         'item_tick': 0x7000cc4c3c,
         'pouch_item_get': 0x7000d921bc,
         'pouch_item_remove': 0x7000d93320,
+        'mp_pouch_full': 0x7000d91198,
+        'mp_pouch_string': 0x7001bc32b8,
+        'mp_pouch_equip_last': 0x7000d930f8,
+        'mp_player_queue_equipment': 0x7000cbe4d0,
+        'mp_item_durability': 0x7001074978,
+        'mp_item_modifier': 0x70007b4ee0,
+        'mp_item_throw_active': 0x70007b5bf4,
+        'mp_rune_manager': 0x7001e0cd40,
+        'mp_torch_chemical_slot': 0x308,
         'pouch_mgr': 0x7001e18570,
         'actor_create': 0x7001535b10,
         'actor_creator': 0x7001e95430,
@@ -1237,10 +1435,8 @@ def resolve(main, known=None, log=None):
         except SiteError as e:
             problems.append(f'{s.name}: {e}')
             continue
-        # This experiment changes native object routing. A stale KNOWN address
-        # must never turn it on after a failed signature check.
-        if s.name in OPT_TWO_SITES and (found is None or
-                                      (known and s.name in known and found != known[s.name])):
+        # These hooks require a matching native object contract. A KNOWN address cannot replace a signature.
+        if s.name in STRICT_SITES and (found is None or (known and s.name in known and found != known[s.name])):
             if log:
                 log(f'game_sites: {s.name}: spike signature did not match')
             continue

@@ -18,6 +18,7 @@
 #include "../../framepace.h"
 #include "../../hash.h"
 #include "../../imageload.h"
+#include "../../ext.h"
 #include "../../paths.h"
 #include "../../platform.h"
 #include "../../perfmon.h"
@@ -3375,6 +3376,9 @@ static void present_locked(NvnTexture *t) {
     }
     // Frame generation: the frames between the last one and this (exec.c vk_fg_generate), presented first. Their
     // copies are 8-bit and would clip the HDR picture, so none while the game's float picture is presented (above).
+    // A module's overlay (runtime/ext.h) takes this frame's world camera first: frame generation uses it up.
+    float overlay_camera[16];
+    bool have_overlay_camera = !held && rt_ext_overlay_active() && vk_world_view_projection(overlay_camera);
     TexBackend *gens[3];
     int ngen;
     { SW_ZONE("present/frame_gen"); ngen = (held || hdr_src) ? 0 : vk_fg_generate(t, b, gens); }
@@ -3411,6 +3415,7 @@ static void present_locked(NvnTexture *t) {
         } else {
             output_scale(dw, dh, g_settings.wide_view, &os);
         }
+        menu_overlay_set(held ? NULL : &os, have_overlay_camera ? overlay_camera : NULL);
         double sx = os.sx, sy = os.sy, vx = os.vx, vy = os.vy, vw = os.vw, vh = os.vh;
         float crop[4] = {(float)os.crop[0], (float)os.crop[1], (float)os.crop[2], (float)os.crop[3]};  // (uv origin, size)
         renderer_set_scale((float)sx, (float)sy);
@@ -3877,6 +3882,7 @@ int ui_run(void) {
     atomic_store(&ui_ready, true);
     for (;;) {
         if (rt_reboot_requested()) return rt_reboot_requested();  // (runtime/main.c tears the game down)
+        rt_ext_window_tick();
         SDL_Event e;
         // at most a frame's time of events, then the window requests: a controller's motion sensors (gyro) send about
         // a thousand updates a second, so the queue may never run empty, and Fullscreen, Window size and Monitor
@@ -3885,6 +3891,7 @@ int ui_run(void) {
         while (SDL_GetTicks() - t0 < 16 && SDL_WaitEventTimeout(&e, 16)) {
             if (e.type == SDL_EVENT_QUIT) {
                 LOG("window closed\n");
+                rt_ext_shutdown();
                 exit(0);
             }
             window_event_log(&e);

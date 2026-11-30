@@ -41,6 +41,7 @@
 #include "../perfcount.h"
 #include "../platform.h"
 #include "../game_place.h"
+#include "../ext.h"
 
 #define FS_PATH_NOT_FOUND MAKE_RESULT(2, 1)
 #define FS_PATH_EXISTS MAKE_RESULT(2, 2)
@@ -70,6 +71,7 @@ typedef struct {
     Overlay *ov;
     int ov_n, ov_cap;
     uint8_t *ov_meta;
+    uint8_t *ov_extended_meta;
     uint64_t ov_meta_off, ov_meta_size, ov_end;
     RomFile *rom_files;
     int rom_nfiles;
@@ -84,6 +86,8 @@ typedef struct {
     uint8_t **voice_packs;   // Pack/TitleBG_*.pack with the chosen voices' NV_Custom_NoActor.bars / StaticVoicePack.ssarc
     int nvoice_packs;
     uint8_t *font_arcs[8];   // Font/Font_*.sbfarc with the HUD letters' cells as wide as the letters (font_widths_patch)
+    struct { char *rel; const uint8_t *mem; size_t size; } *gen;  // a module's new files (runtime/ext.h), its data
+    int ngen, gen_cap;
 } RomImage;
 #define AOC_MAX 8
 static RomImage images[1 + AOC_MAX];  // [0] the game's, [index] add-on content
@@ -98,13 +102,17 @@ RT_ON_RESET(fs_reset) {
     pthread_mutex_lock(&game_file_lock);  // (first: no fs_game_file reads the image while it closes, or after)
     atomic_store_explicit(&game_image_open, false, memory_order_release);
     pthread_mutex_unlock(&game_file_lock);
+    game_place_reset();
     for (int k = 0; k <= AOC_MAX; k++) {
         RomImage *m = &images[k];
         for (int i = 0; i < m->ov_n; i++) {
             if (m->ov[i].fd >= 0) close(m->ov[i].fd);
             free(m->ov[i].path);
         }
-        for (int i = 0; i < m->npatches; i++) free(m->patches[i].data);  // (ov_meta and the extended table are among these)
+        for (int i = 0; i < m->npatches; i++) free(m->patches[i].data);  // (ov_meta is among these)
+        free(m->ov_extended_meta);
+        for (int i = 0; i < m->ngen; i++) free(m->gen[i].rel);
+        free(m->gen);
         for (int i = 0; i < m->rom_nfiles; i++) free(m->rom_files[i].path);
         free(m->ov), free(m->rom_files), free(m->grown), free(m->rstb_blob), free(m->hud_pack), free(m->title_pack), free(m->voice_banks);
         for (int p = 0; p < m->nvoice_packs; p++) free(m->voice_packs[p]);
@@ -154,7 +162,7 @@ static uint32_t romfs_hash(uint32_t parent, const char *name, uint32_t len) {
 
 static int path_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-typedef struct { char rel[1024]; char host[1200]; uint64_t size; } NewFile;
+typedef struct { char rel[1024]; char host[1200]; uint64_t size; const uint8_t *mem; } NewFile;
 
 static void walk_new(const char *root, const char *rel, char **known, int nknown,
                      char **seen, int nseen, NewFile **out, int *n, int *cap) {
@@ -181,6 +189,7 @@ static void walk_new(const char *root, const char *rel, char **known, int nknown
         strlcpy((*out)[*n].rel, r2, sizeof (*out)[*n].rel);
         strlcpy((*out)[*n].host, h2, sizeof (*out)[*n].host);
         (*out)[*n].size = (uint64_t)sb.st_size;
+        (*out)[*n].mem = NULL;
         (*n)++;
     }
     closedir(d);
@@ -208,7 +217,6 @@ static int64_t dir_lookup(const uint8_t *dm, uint64_t dsz, const char *path) {
 
 static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz, uint64_t fsz) {
     int nlayers = mods_active_count();
-    if (nlayers <= 0) return;
     char **known = malloc(sizeof *known * R->rom_nfiles);
     for (int i = 0; i < R->rom_nfiles; i++) known[i] = R->rom_files[i].path;
     qsort(known, R->rom_nfiles, sizeof *known, path_cmp);
@@ -262,13 +270,20 @@ static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz,
     }
 
     free(known);
+    for (int i = 0; i < R->ngen; i++) {  // (a module's files: runtime/ext.h)
+        if (n == cap) cap = cap ? cap * 2 : 64, nf = realloc(nf, sizeof *nf * cap);
+        nf[n] = (NewFile){.size = R->gen[i].size, .mem = R->gen[i].mem};
+        strlcpy(nf[n++].rel, R->gen[i].rel, sizeof nf[n - 1].rel);
+    }
     if (!n) { free(nf); return; }
     R->rom_files = realloc(R->rom_files, sizeof(RomFile) * (R->rom_nfiles + n));
     uint64_t hoff = h[5], hsz = h[6];
     uint8_t *dcopy = malloc(dsz), *hcopy = malloc(hsz), *head = malloc(0x50);
     memcpy(dcopy, dmeta, dsz);
-    if (romfs_image_pread(R->img, hcopy, hsz, hoff) != (ssize_t)hsz || romfs_image_pread(R->img, head, 0x50, 0) != 0x50)
+    if (romfs_image_pread(R->img, hcopy, hsz, hoff) != (ssize_t)hsz || romfs_image_pread(R->img, head, 0x50, 0) != 0x50) {
+        free(dcopy), free(hcopy), free(head), free(nf);
         return;
+    }
     // the file-meta table to extend: the override-patched copy if there is one
     const uint8_t *base_meta = R->ov_meta;
     uint8_t *tmp = NULL;
@@ -313,7 +328,7 @@ static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz,
         memcpy(hcopy + 4 * bucket, &entry, 4);
         o += 0x20 + ((nl + 3) & ~3u);
         if (R->ov_n == R->ov_cap) { R->ov_cap = R->ov_cap ? R->ov_cap * 2 : 256; R->ov = realloc(R->ov, sizeof *R->ov * R->ov_cap); }
-        R->ov[R->ov_n++] = (Overlay){data_at, size, strdup(nf[i].host), -1, NULL};
+        R->ov[R->ov_n++] = (Overlay){data_at, size, nf[i].mem ? NULL : strdup(nf[i].host), -1, nf[i].mem};
         R->rom_files[R->rom_nfiles++] = (RomFile){data_at, size, strdup(nf[i].rel), entry};
         data_at = (data_at + size + 0xF) & ~0xFull;
         added++;
@@ -322,6 +337,7 @@ static void add_new_files(const uint64_t *h, const uint8_t *dmeta, uint64_t dsz,
     if (R->ov_n == R->ov_cap) { R->ov_cap = R->ov_cap ? R->ov_cap * 2 : 256; R->ov = realloc(R->ov, sizeof *R->ov * R->ov_cap); }
     memmove(R->ov + (R->ov_n - added) + 1, R->ov + (R->ov_n - added), sizeof *R->ov * added);
     R->ov[R->ov_n - added] = (Overlay){meta_at, nsz, NULL, -1, meta};
+    R->ov_extended_meta = meta;
     R->ov_n++;
     R->ov_end = data_at;
     uint64_t fmeta_off = meta_at, fmeta_size = o;
@@ -613,6 +629,7 @@ static void voice_redirect(const uint8_t *fmeta, uint64_t foff, uint64_t fsz) {
 // Yaz0 with literal bytes only (a 0xFF flag before every 8): what the game's decoder reads, no search needed
 static uint8_t *yaz0_pack_literal(const uint8_t *d, size_t n, size_t *out_n) {
     uint8_t *o = malloc(16 + n + (n + 7) / 8), *w = o;
+    if (!o) return NULL;
     memcpy(w, "Yaz0", 4);
     w[4] = (uint8_t)(n >> 24), w[5] = (uint8_t)(n >> 16), w[6] = (uint8_t)(n >> 8), w[7] = (uint8_t)n;
     memset(w + 8, 0, 8);
@@ -627,12 +644,125 @@ static uint8_t *yaz0_pack_literal(const uint8_t *d, size_t n, size_t *out_n) {
     return o;
 }
 
+static uint8_t *yaz0_pack(const uint8_t *d, size_t n, const uint8_t *hdr, size_t *out_n);
+
+// A module's RomFS files (runtime/ext.h RtRomfsBuild), for the image being indexed (R). Its fmeta, while it runs:
+static const uint8_t *gen_fmeta;
+static uint64_t gen_foff, gen_fsz;
+
+// The whole file at path in image m's RomFS (not a mod's), malloc'd; NULL if it isn't there
+static uint8_t *image_file(const RomImage *m, const char *path, size_t *out_n) {
+    for (int k = 0; k < m->rom_nfiles; k++) {
+        if (strcmp(m->rom_files[k].path, path)) continue;
+        size_t n = m->rom_files[k].size;
+        uint8_t *d = malloc(n ? n : 1);
+        if (d && romfs_image_pread(m->img, d, n, m->rom_files[k].off) == (ssize_t)n) {
+            *out_n = n;
+            return d;
+        }
+        free(d);
+        return NULL;
+    }
+    return NULL;
+}
+
+static uint8_t *gen_read(const char *path, size_t *size) { return image_file(R, path, size); }
+
+// One file of a SARC in the RomFS, read through the archive's table without reading the whole archive
+static uint8_t *gen_read_member(const char *archive, const char *member, size_t *size) {
+    int k = 0;
+    while (k < R->rom_nfiles && strcmp(R->rom_files[k].path, archive)) k++;
+    if (k == R->rom_nfiles) return NULL;
+    const RomFile *file = &R->rom_files[k];
+    uint8_t head[0x20];
+    if (file->size < sizeof head || romfs_image_pread(R->img, head, sizeof head, file->off) != sizeof head) return NULL;
+    uint32_t prefix, data, start, end;
+    memcpy(&prefix, head + 0xc, sizeof prefix);
+    if (prefix < sizeof head || prefix > file->size || prefix > (16u << 20)) return NULL;
+    uint8_t *table = malloc(prefix);
+    bool found = table && romfs_image_pread(R->img, table, prefix, file->off) == (ssize_t)prefix &&
+        sarc_find_range(table, prefix, file->size, member, &data, &start, &end) >= 0;
+    free(table);
+    if (!found || start == end || end - start > (4u << 20)) return NULL;
+    size_t n = end - start;
+    uint8_t *d = malloc(n);
+    if (!d || romfs_image_pread(R->img, d, n, file->off + data + start) != (ssize_t)n) {
+        free(d);
+        return NULL;
+    }
+    *size = n;
+    return d;
+}
+
+static bool gen_exists(const char *path) {
+    for (int i = 0; i < R->rom_nfiles; i++)
+        if (!strcmp(R->rom_files[i].path, path)) return true;
+    return false;
+}
+
+static bool gen_modded(const char *path) {
+    char host[1200];
+    return mods_find_file(R->ov_sub, path, host, sizeof host, NULL, 0);
+}
+
+static bool gen_add(const char *path, const uint8_t *data, size_t size) {
+    if (!data || gen_exists(path) || gen_modded(path)) return false;
+    if (R->ngen == R->gen_cap) {
+        R->gen_cap = R->gen_cap ? R->gen_cap * 2 : 64;
+        R->gen = realloc(R->gen, sizeof *R->gen * R->gen_cap);
+    }
+    R->gen[R->ngen].rel = strdup(path), R->gen[R->ngen].mem = data, R->gen[R->ngen].size = size;
+    R->ngen++;
+    return true;
+}
+
+
+static bool gen_replace(const char *path, const uint8_t *data, size_t size) {
+    int i = 0;
+    while (i < R->rom_nfiles && strcmp(R->rom_files[i].path, path)) i++;
+    if (!data || i == R->rom_nfiles || gen_modded(path)) return false;
+    uint8_t *meta = meta_copy(gen_fmeta, gen_foff, gen_fsz);
+    uint64_t rel = R->ov_end - R->rom_data_off, n = size;
+    memcpy(meta + R->rom_files[i].meta + 8, &rel, 8);
+    memcpy(meta + R->rom_files[i].meta + 0x10, &n, 8);
+    if (R->ov_n == R->ov_cap) { R->ov_cap = R->ov_cap ? R->ov_cap * 2 : 256; R->ov = realloc(R->ov, sizeof *R->ov * R->ov_cap); }
+    R->ov[R->ov_n++] = (Overlay){R->ov_end, n, NULL, -1, data};
+    R->ov_end = (R->ov_end + n + 0xF) & ~0xFull;
+    return true;
+}
+
+static uint8_t *gen_yaz0(uint8_t *raw, size_t raw_size, size_t *size) {
+    if (!raw) return NULL;
+    uint8_t *packed = yaz0_pack_literal(raw, raw_size, size);
+    free(raw);
+    return packed;
+}
+
+static uint8_t *gen_yaz0_like(const uint8_t *raw, size_t raw_size, const uint8_t *like, size_t *size) {
+    return raw && like ? yaz0_pack(raw, raw_size, like, size) : NULL;
+}
+
+static void romfs_build(const uint8_t *fmeta, uint64_t foff, uint64_t fsz) {
+    if (R != &images[0]) return;  // (the game's RomFS, not the add-on content's)
+    gen_fmeta = fmeta, gen_foff = foff, gen_fsz = fsz;
+    const RtRomfsBuild fs = {g_game_version, gen_read, gen_read_member, gen_exists, gen_modded, gen_add, gen_replace,
+                             gen_yaz0, gen_yaz0_like};
+    rt_ext_romfs_build(&fs);
+    gen_fmeta = NULL;
+}
+
 // Yaz0 with back-references (greedy, hash chains over the 4 KB window): for files whose size the game holds to
 // (a pack's resources are read into buffers of about their size). hdr: the original's 16 bytes (its alignment).
 static uint8_t *yaz0_pack(const uint8_t *d, size_t n, const uint8_t *hdr, size_t *out_n) {
     enum { WIN = 0x1000, MAXM = 0x111, HBITS = 16, DEPTH = 48 };
     uint8_t *o = malloc(16 + n + (n + 7) / 8 + 16);
     int32_t *head = malloc(sizeof *head << HBITS), *prev = malloc(sizeof *prev * WIN);
+    if (!o || !head || !prev) {
+        free(o);
+        free(head);
+        free(prev);
+        return NULL;
+    }
     memset(head, 0xff, sizeof *head << HBITS);
     memcpy(o, hdr, 16);
     o[4] = (uint8_t)(n >> 24), o[5] = (uint8_t)(n >> 16), o[6] = (uint8_t)(n >> 8), o[7] = (uint8_t)n;
@@ -1850,6 +1980,7 @@ static void rstb_patch(const uint8_t *fmeta, uint64_t foff, uint64_t fsz) {
     free(R->rstb_blob);
     R->rstb_blob = yaz0_pack_literal(d, n, &bn);
     free(d);
+    if (!R->rstb_blob) return;
     meta_copy(fmeta, foff, fsz);
     uint64_t rel = R->ov_end - R->rom_data_off, size = bn;
     memcpy(R->ov_meta + R->rom_files[k].meta + 8, &rel, 8);
@@ -1947,6 +2078,7 @@ static void rom_index(void) {
     if (R == &images[0] && !atomic_load_explicit(&inventory_clip_layout_valid, memory_order_acquire))
         LOG("[fs] Inventory clip layout unavailable; using the game's clipping\n");
     rstb_patch(fmeta, foff, fsz);
+    romfs_build(fmeta, foff, fsz);  // (a module's files: runtime/ext.h)
     haze_patch();
     shrine_sensor_note();
     damaged_files_check();
@@ -1996,7 +2128,7 @@ static ssize_t romfs_read(RomImage *m, uint8_t *dst, uint64_t size, uint64_t off
             ssize_t r;
             if (m->ov[i].mem) {  // in-memory blob (the extended file table)
                 r = in < m->ov[i].size ? (ssize_t)(n < m->ov[i].size - in ? n : m->ov[i].size - in) : 0;
-                memcpy(dst + done, m->ov[i].mem + in, (size_t)r);
+                if (r) memcpy(dst + done, m->ov[i].mem + in, (size_t)r);
             } else {
                 if (m->ov[i].fd < 0) m->ov[i].fd = open(m->ov[i].path, O_RDONLY);
                 r = in < m->ov[i].size ? pread(m->ov[i].fd, dst + done, n < m->ov[i].size - in ? n : m->ov[i].size - in, (off_t)in) : 0;
@@ -2041,17 +2173,8 @@ bool fs_game_files_open(void) { return atomic_load_explicit(&game_image_open, me
 // if it isn't there, or the image isn't open. For host features that read the player's game data (runtime/items.c,
 // runtime/collectibles_table.c), from any thread: a reboot waits for a read in progress before it closes the image.
 uint8_t *fs_game_file(const char *path, size_t *out_n) {
-    RomImage *m = &images[0];
-    uint8_t *d = NULL;
     pthread_mutex_lock(&game_file_lock);
-    for (int k = 0; fs_game_files_open() && k < m->rom_nfiles; k++) {
-        if (strcmp(m->rom_files[k].path, path)) continue;
-        size_t n = m->rom_files[k].size;
-        d = malloc(n ? n : 1);
-        if (d && romfs_image_pread(m->img, d, n, m->rom_files[k].off) == (ssize_t)n) *out_n = n;
-        else free(d), d = NULL;
-        break;
-    }
+    uint8_t *d = fs_game_files_open() ? image_file(&images[0], path, out_n) : NULL;
     pthread_mutex_unlock(&game_file_lock);
     return d;
 }

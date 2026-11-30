@@ -205,6 +205,40 @@ SW_SOURCE := $(or $(shell git log -1 --format='commit %h, tree %t' 2>/dev/null),
 $(shell mkdir -p $(B) && [ "$$(cat $(B)/source_id 2>/dev/null)" = '$(SW_SOURCE)' ] || echo '$(SW_SOURCE)' > $(B)/source_id)
 
 RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
+
+# Native multiplayer is built into the maintained desktop targets.
+MP_RTC_PREFIX ?=
+MP_RTC_CFLAGS ?= $(if $(MP_RTC_PREFIX),-I$(MP_RTC_PREFIX)/include)
+MP_RTC_LIBS ?= $(if $(MP_RTC_PREFIX),-L$(MP_RTC_PREFIX)/lib) -ldatachannel
+MP_CURL_CFLAGS ?=
+MP_CURL_LIBS ?= -lcurl
+MP_RNG_LIBS := $(if $(filter windows,$(PLATFORM)),-lbcrypt)
+ifneq ($(filter windows linux,$(PLATFORM)),)
+MP_RELEASE_VERSION := $(shell tr -d '\r\n' < mods/multiplayer/VERSION)
+MP_RUNTIME_SRC := $(addprefix mods/multiplayer/,protocol.c session.c lobby.c webrtc.c direct.c random.c)
+MP_RUNTIME_OBJ := $(patsubst mods/multiplayer/%.c,$(B)/rt/multiplayer/%.o,$(MP_RUNTIME_SRC))
+MP_RUNTIME_DEPS := $(MP_RUNTIME_SRC) $(wildcard mods/multiplayer/*.h) $(wildcard runtime/multiplayer*.c runtime/multiplayer*.h) runtime/game_sites.h tools/game_sites.py tools/patches.py
+MP_RUNTIME_DEPS += runtime/game_place.c runtime/game_place.h runtime/services/test_warp.c runtime/world_environment.h runtime/ext.h
+# The source fingerprint must match across checkout, archive and platform builds of the same code.
+MP_RUNTIME_ID := $(shell cat $(MP_RUNTIME_DEPS) | tr -d '\r' | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-40)
+$(shell mkdir -p $(B) && [ "$$(cat $(B)/mp_runtime_id 2>/dev/null)" = '$(MP_RUNTIME_ID)' ] || echo '$(MP_RUNTIME_ID)' > $(B)/mp_runtime_id)
+RT_OBJ += $(MP_RUNTIME_OBJ)
+LDFLAGS += $(MP_RTC_LIBS) $(MP_RNG_LIBS)
+MP_BUILD_FLAGS := -DSW_MULTIPLAYER -iquote mods/multiplayer
+# (only multiplayer's own files: the runtime reaches it through runtime/ext.h)
+MP_MODULE_OBJ := $(addprefix $(B)/rt/,multiplayer_presence.o multiplayer_assets.o multiplayer_romfs.o multiplayer_weather.o)
+$(MP_MODULE_OBJ): RTFLAGS += $(MP_BUILD_FLAGS)
+$(MP_MODULE_OBJ): mods/multiplayer/protocol.h
+$(B)/rt/ui/multiplayer.o: CXXFLAGS += $(MP_BUILD_FLAGS)
+$(B)/rt/ui/launcher.o: CXXFLAGS += -DSWMP_RELEASE_VERSION='"$(MP_RELEASE_VERSION)"'
+$(B)/rt/ui/launcher.o: mods/multiplayer/VERSION
+$(B)/rt/multiplayer.o: RTFLAGS += $(MP_BUILD_FLAGS) $(MP_RTC_CFLAGS) -DSWMP_RUNTIME_ID='"$(MP_RUNTIME_ID)"'
+$(B)/rt/multiplayer.o: $(MP_RUNTIME_DEPS) $(B)/mp_runtime_id
+$(MP_RUNTIME_OBJ): RTFLAGS += -Imods/multiplayer $(MP_RTC_CFLAGS)
+$(B)/rt/multiplayer/%.o: mods/multiplayer/%.c $(wildcard mods/multiplayer/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(RTFLAGS) $(RUNTIME_OPTFLAGS) -c $< -o $@
+endif
 RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn -isystem third_party -isystem third_party/stb $(DEPINC) $(OSFLAGS)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn -isystem third_party -Ithird_party/stb $(DEPINC)
 
@@ -239,7 +273,8 @@ endif
 RUNTIME_OPTFLAGS += -fprofile-instr-use=$(PGO_PROFILE)
 endif
 LDFLAGS += $(RUNTIME_LINKFLAGS)
-RUNTIME_CONFIG := $(strip $(RUNTIME_OPTFLAGS) $(if $(filter macos,$(PLATFORM)),renderer=$(RENDERER)))  # (macOS: SW_METAL or not)
+RUNTIME_CONFIG := $(strip $(RUNTIME_OPTFLAGS) $(if $(filter macos,$(PLATFORM)),renderer=$(RENDERER)) \
+                           $(if $(MP_RUNTIME_ID),SW_MULTIPLAYER $(MP_RTC_CFLAGS) $(MP_RTC_LIBS)))  # (macOS: SW_METAL or not)
 $(shell mkdir -p $(B) && [ -f $(B)/runtime_config ] && [ "$$(cat $(B)/runtime_config 2>/dev/null)" = '$(RUNTIME_CONFIG)' ] || echo '$(RUNTIME_CONFIG)' > $(B)/runtime_config)
 $(RT_OBJ) $(filter $(B)/rt/%,$(BACKEND_OBJ)) $(UI_OBJ): $(B)/runtime_config $(if $(filter use,$(PGO)),$(PGO_PROFILE))
 
@@ -273,6 +308,12 @@ $(B)/rt/nvn/vulkan/xess.o: CXXFLAGS := $(XESS_INC) $(CXXFLAGS)
 $(B)/rt/nvn/vulkan/xess.o: third_party/xess/xess.h third_party/xess/xess_vk.h
 
 all: $(EXE) $(CONFIG_EXE) $(if $(strip $(GEN_SRC)),$(GAMELIB))  # (GEN_SRC is a space when there is no generated/)
+
+ifneq ($(filter windows linux,$(PLATFORM)),)
+.PHONY: print-multiplayer-id
+print-multiplayer-id:
+	@echo $(MP_RUNTIME_ID)
+endif
 
 $(B)/obj/%.o: $(GEN)/%.c runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/simd_softfma.h  # (cpu.h includes them)
 	@mkdir -p $(dir $@)
@@ -333,7 +374,13 @@ $(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
 
 # its id file (<library>.id) says what it was built from without loading it (runtime/gamelib.c)
 $(GAMELIB): $(GEN_OBJ) | $(EXE)
+ifeq ($(PLATFORM),windows)
+# Generated BOTW builds have enough object paths to exceed the Windows command-line limit.
+	$(file >$@.rsp,$^)
+	$(CC) $(GAMELIB_LDFLAGS) -o $@.tmp @"$@.rsp"
+else
 	$(CC) $(GAMELIB_LDFLAGS) -o $@.tmp $^
+endif
 	mv -f $@.tmp $@
 	echo $(GAMELIB_ID) > $@.id
 
@@ -398,7 +445,11 @@ $(B)/rt/platform/sw_update_core.o: runtime/update_core.c runtime/update_core.h
 $(B)/sw-update.exe: $(B)/rt/platform/windows_update.o $(B)/rt/platform/sw_update_core.o $(B)/rt/platform/sw_update_rc.o
 	$(CC) -o $@ $^ $(SW_UPDATE_LIBS)
 
-VERSION  := $(shell sed -n 's/^\#define SAVAGEWIND_VERSION "\(.*\)"/\1/p' runtime/ui/launcher.mm)
+VERSION  := $(shell sed -n 's/^\#define SAVAGEWIND_VERSION "\(.*\)"/\1/p' runtime/ui/launcher.mm)$(if $(MP_RELEASE_VERSION),-$(MP_RELEASE_VERSION)-mp)
+
+.PHONY: print-version
+print-version:
+	@echo $(VERSION)
 
 # macOS: build/Savage Wind.app, runs on macOS $(APP_MIN)+: the game rebuilt for that in build/mac15 against build/deps
 # (`make deps`: SDL3, LGPL FFmpeg, Python, from pinned sources), the generator helper when built
@@ -434,20 +485,34 @@ WIN_B    := build/win-release
 # than the one that wrote the profile.
 DIST_PGO ?= use
 DIST_LTO ?= thin
+UI_FONT_DIR ?= $(B)
+.PHONY: stage-ui-fonts
+stage-ui-fonts:
+	mkdir -p "$(UI_FONT_DIR)"
+	cp third_party/fonts/FiraSans/FiraSans-SemiBold.ttf third_party/fonts/FiraSans/FiraSans-Medium.ttf "$(UI_FONT_DIR)/"
+	cp third_party/fonts/FiraSans/OFL.txt "$(UI_FONT_DIR)/FiraSans-OFL.txt"
+	cp third_party/fonts/NotoSansThai/NotoSansThai-Medium.ttf "$(UI_FONT_DIR)/"
+	cp third_party/fonts/NotoSansThai/OFL.txt "$(UI_FONT_DIR)/NotoSansThai-OFL.txt"
+	cp third_party/fonts/NotoSansHebrew/NotoSansHebrew-Medium.ttf "$(UI_FONT_DIR)/"
+	cp third_party/fonts/NotoSansHebrew/OFL.txt "$(UI_FONT_DIR)/NotoSansHebrew-OFL.txt"
+	cp third_party/fonts/FontAwesome/fa-solid-900.ttf "$(UI_FONT_DIR)/"  # (the menus' icons, as SWMM+'s: OFL)
+	cp third_party/fonts/FontAwesome/LICENSE.txt "$(UI_FONT_DIR)/FontAwesome-LICENSE.txt"
+
 deps-windows:
 	tools/build_deps_windows.sh
 dist:
+	@[ ! -f extracted/romfs/Pack/Bootup.pack ] && [ ! -f runtime/game_place_table.inc ] || \
+	    { echo "Use a source-only checkout for packaging (the build can embed game place names)"; exit 1; }
 	@[ -f build/deps-win/lib/libavcodec.dll.a ] || { echo "make deps-windows first (LGPL FFmpeg)"; exit 1; }
 	@[ -d build/helper/swgen ] || { echo "make gen-helper first (the game code generator)"; exit 1; }
 	@! find tools -maxdepth 1 -name '*.py' -newer build/helper/swgen/swgen.exe | grep -q . || \
 	    { echo "make gen-helper first: tools/*.py changed since build/helper/swgen was frozen"; exit 1; }
 	@[ -x build/zig/zig.exe ] || { echo "tools/fetch_zig.sh first (the compiler)"; exit 1; }
-	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 PGO=$(DIST_PGO) LTO=$(DIST_LTO) $(WIN_B)/savagewind.exe $(WIN_B)/savagewind-config.exe $(WIN_B)/sw-update.exe
+	$(MAKE) B=$(WIN_B) DEPS=$(CURDIR)/build/deps-win RELEASE=1 PGO=$(DIST_PGO) LTO=$(DIST_LTO) $(WIN_B)/savagewind.exe $(WIN_B)/savagewind-config.exe
 	! nm $(WIN_B)/savagewind.exe | grep ' f_70' >/dev/null  # (no game code inside)
 	rm -rf build/dist && mkdir -p "$(DIST)/gamelib-src"
 	cp $(WIN_B)/savagewind.exe $(WIN_B)/savagewind.dll.a "$(DIST)/"
 	cp $(WIN_B)/savagewind-config.exe "$(DIST)/Savage Wind Configuration.exe"
-	cp $(WIN_B)/sw-update.exe "$(DIST)/SW Update.exe"
 	tools/zig_slim.sh $(strip $(filter-out -Iruntime,$(GENFLAGS))) \
 	    $(if $(GENFLAGS_COMPAT),-- $(strip $(filter-out -Iruntime,$(GENFLAGS_COMPAT))))  # (zig, its runtime built ahead of time)
 	cp -R build/helper/swgen "$(DIST)/"
@@ -456,14 +521,7 @@ dist:
 	    runtime/hle/hle_symbols.txt "$(DIST)/gamelib-src/"
 	cp docs/icon/icon_1024.png "$(DIST)/icon.png"
 	cp runtime/nvn/vulkan/vk_pipelines.seed "$(DIST)/"  # (the pipeline seed the precompilation reads: hashes and render state, nothing of the game)
-	cp third_party/fonts/FiraSans/FiraSans-SemiBold.ttf third_party/fonts/FiraSans/FiraSans-Medium.ttf "$(DIST)/"  # (menus, OFL)
-	cp third_party/fonts/FiraSans/OFL.txt "$(DIST)/FiraSans-OFL.txt"
-	cp third_party/fonts/NotoSansThai/NotoSansThai-Medium.ttf "$(DIST)/"  # (Thai menus, OFL)
-	cp third_party/fonts/NotoSansThai/OFL.txt "$(DIST)/NotoSansThai-OFL.txt"
-	cp third_party/fonts/NotoSansHebrew/NotoSansHebrew-Medium.ttf "$(DIST)/"  # (Hebrew menus, OFL)
-	cp third_party/fonts/NotoSansHebrew/OFL.txt "$(DIST)/NotoSansHebrew-OFL.txt"
-	cp third_party/fonts/FontAwesome/fa-solid-900.ttf "$(DIST)/"  # (the menus' icons, as SWMM+'s: OFL)
-	cp third_party/fonts/FontAwesome/LICENSE.txt "$(DIST)/FontAwesome-LICENSE.txt"
+	$(MAKE) stage-ui-fonts UI_FONT_DIR="$(DIST)"
 	cp docs/media/wordmark.png docs/media/wordmark_config.png docs/media/wordmark_boot.png docs/media/default_splash.jpg "$(DIST)/"  # (the name in the menus' header: runtime/ui/ui_theme.h)
 	cp third_party/FidelityFX/LICENSE.txt "$(DIST)/FidelityFX-LICENSE.txt"  # (AMD FidelityFX SDK, MIT: README "License")
 	if [ -f build/fsr-dlls/amd_fidelityfx_loader_vk.dll ]; then cp build/fsr-dlls/amd_fidelityfx_*_vk.dll \
@@ -471,8 +529,14 @@ dist:
 	mkdir "$(DIST)/colour-luts" && cp third_party/luts/*.cube third_party/luts/README.md "$(DIST)/colour-luts/"  # (CC0: Video > Colour)
 	cp README.md LICENSE "$(DIST)/"  # (licenses and source links of the bundled components: README "License")
 	cp recomplauncher.json "$(DIST)/"  # (RecompLauncher reads it from the release to set the game up: next to the exe)
-	PATH="$(CURDIR)/build/deps-win/bin:$$PATH" ldd $(WIN_B)/savagewind.exe | awk '(/ucrt64/ || /deps-win/) && !/vulkan-1/ {print $$3}' | sort -u | \
-	    xargs -I{} cp -u {} "$(DIST)/"
+	rtc_bin=$$(if [ -n "$(MP_RTC_PREFIX)" ]; then cd "$(MP_RTC_PREFIX)/bin" && pwd -P; fi) && \
+	    deps=$$(PATH="$(CURDIR)/build/deps-win/bin$${rtc_bin:+:$$rtc_bin}:$$PATH" ldd $(WIN_B)/savagewind.exe) && \
+	    printf '%s\n' "$$deps" | awk -v rtc="$$rtc_bin" '/ => / { \
+	        sub(/^.* => /, ""); sub(/ \(0x[[:xdigit:]]+\)$$/, ""); \
+	        if ((/ucrt64/ || /deps-win/ || (rtc != "" && index($$0, rtc "/") == 1)) && !/vulkan-1/) print; \
+	    }' | \
+	    sort -u | xargs -I{} cp -u {} "$(DIST)/"
+	@test -f "$(DIST)/libdatachannel.dll" || { echo "libdatachannel.dll was not staged"; exit 1; }
 	! ls "$(DIST)" | grep -iE 'x264|x265|xvid|postproc'  # (no GPL codec libraries in the release)
 	! ls "$(DIST)" | grep -i splash | grep -vx default_splash.jpg  # (no start screen picture of the player's: only Savage Wind's own default)
 	python3 tools/make_update_manifest.py "$(DIST)" "$(VERSION)"  # (what SW Update checks and replaces: this list, nothing else)
@@ -1060,4 +1124,68 @@ test-quick-replace: $(B)/test_quick_replace
 	$(B)/test_quick_replace
 
 .PHONY: test-quick-replace
+endif
+
+# Standalone multiplayer protocol/session core. Synthetic only: no generated code, game files, network, or runtime.
+MP_CORE := mods/multiplayer/protocol.c mods/multiplayer/session.c mods/multiplayer/lobby.c \
+           mods/multiplayer/mock_transport.c
+MP_HEADERS := $(wildcard mods/multiplayer/*.h)
+$(B)/test_multiplayer: tests/test_multiplayer.c $(MP_CORE) $(MP_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer -o $@ $< $(MP_CORE)
+
+test-multiplayer: $(B)/test_multiplayer
+	$(B)/test_multiplayer
+
+$(B)/multiplayer_demo: mods/multiplayer/demo.c $(MP_CORE) $(MP_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer -o $@ $< $(MP_CORE)
+
+multiplayer-demo: $(B)/multiplayer_demo
+	$(B)/multiplayer_demo
+
+.PHONY: test-multiplayer multiplayer-demo
+
+MP_ANIMATION_SRC := runtime/multiplayer_assets.c runtime/services/archive.c
+$(B)/test_multiplayer_animations: tests/test_multiplayer_animations.c $(MP_ANIMATION_SRC) \
+                                 runtime/multiplayer_assets.h runtime/services/archive.h $(MP_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -DSW_MULTIPLAYER -Iruntime -Imods/multiplayer $(DEPINC) \
+	      -o $@ $(filter %.c,$^) $(if $(DEPS),-L$(DEPS)/lib) -lz -lm
+
+test-multiplayer-animations: $(B)/test_multiplayer_animations
+	$(B)/test_multiplayer_animations
+
+.PHONY: test-multiplayer-animations
+
+ifneq ($(filter windows linux,$(PLATFORM)),)
+MP_RTC_TEST := $(B)/test_multiplayer_webrtc$(if $(filter windows,$(PLATFORM)),.exe)
+$(MP_RTC_TEST): tests/test_multiplayer_webrtc.c mods/multiplayer/webrtc.c $(filter-out %/mock_transport.c,$(MP_CORE)) $(MP_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer $(MP_RTC_CFLAGS) -o $@ $(filter %.c,$^) $(MP_RTC_LIBS)
+
+test-multiplayer-webrtc: $(MP_RTC_TEST)
+	$(MP_RTC_TEST)
+
+MP_DIRECT_TEST := $(B)/test_multiplayer_direct$(if $(filter windows,$(PLATFORM)),.exe)
+$(MP_DIRECT_TEST): tests/test_multiplayer_direct.c mods/multiplayer/direct.c mods/multiplayer/webrtc.c mods/multiplayer/random.c \
+                   $(filter-out %/mock_transport.c,$(MP_CORE)) $(MP_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer $(MP_RTC_CFLAGS) \
+	      -o $@ $(filter %.c,$^) $(MP_RTC_LIBS) $(MP_RNG_LIBS)
+
+test-multiplayer-direct: $(MP_DIRECT_TEST)
+	$(MP_DIRECT_TEST)
+
+MP_RENDEZVOUS_TEST := $(B)/test_multiplayer_rendezvous$(if $(filter windows,$(PLATFORM)),.exe)
+$(MP_RENDEZVOUS_TEST): tests/test_multiplayer_rendezvous.c mods/multiplayer/rendezvous.c mods/multiplayer/webrtc.c mods/multiplayer/random.c \
+                       $(filter-out %/mock_transport.c,$(MP_CORE)) $(MP_HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer $(MP_RTC_CFLAGS) $(MP_CURL_CFLAGS) \
+	      -o $@ $(filter %.c,$^) $(MP_RTC_LIBS) $(MP_CURL_LIBS) $(MP_RNG_LIBS)
+
+test-multiplayer-rendezvous: $(MP_RENDEZVOUS_TEST)
+	python3 tools/test_multiplayer_rendezvous.py $<
+
+.PHONY: test-multiplayer-webrtc test-multiplayer-direct test-multiplayer-rendezvous
 endif

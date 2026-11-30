@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "checkpoint_date": "2026-11-27",
+  "repository": {
+    "branch": "multiplayer/windows-test",
+    "base_commit": "1a334d2",
+    "checkpoint_commit": "e45852a"
+  },
+  "project": {
+    "name": "Savage Wind Multiplayer",
+    "protocol_version": 18,
+    "target_game_version": "1.9.0",
+    "max_players": 8,
+    "maintained_platforms": [
+      "Windows",
+      "Linux/Vulkan"
+    ],
+    "feature_version": "0.1.1",
+    "release_version": "0.6.0-alpha.6-0.1.1-mp"
+  },
+  "active_milestone": "M3",
+  "milestones": [
+    {
+      "id": "M0",
+      "status": "complete",
+      "scope": "synthetic"
+    },
+    {
+      "id": "M1",
+      "status": "complete"
+    },
+    {
+      "id": "M2",
+      "status": "complete"
+    },
+    {
+      "id": "M2.5",
+      "status": "in_progress"
+    },
+    {
+      "id": "M3",
+      "status": "in_progress"
+    },
+    {
+      "id": "M4",
+      "status": "not_started"
+    },
+    {
+      "id": "M5",
+      "status": "not_started"
+    },
+    {
+      "id": "M6",
+      "status": "not_started"
+    },
+    {
+      "id": "M7",
+      "status": "not_started"
+    }
+  ],
+  "references": {
+    "handoff": "HANDOFF.md",
+    "next": "NEXT.md",
+    "milestones": "MILESTONES.md",
+    "verification": "TESTING.md",
+    "previous_snapshot": "history/state-2026-11-25.json"
+  }
+}

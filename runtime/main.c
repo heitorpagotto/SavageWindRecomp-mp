@@ -31,6 +31,7 @@
 #include "control.h"
 #include "cli.h"
 #include "launch_flags_boot.h"
+#include "ext.h"
 
 const char *g_romfs_dir;
 uint64_t g_program_id;
@@ -182,6 +183,7 @@ static void boot(const char *root) {
     loader_load(exefs);
     { extern void fs_title_version_patch(void); fs_title_version_patch(); }  // (runtime/services/fs.c)
     { extern void settings_load(void); settings_load(); }
+    rt_ext_boot(gamelib_tables());  // (a module built in: runtime/ext.h)
     { extern void language_booted(void); language_booted(); }  // (runtime/language.c)
     plat_cpu_placement();
     kernel_init();

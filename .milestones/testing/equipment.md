@@ -1,0 +1,286 @@
+# Melee weapons and equipment groundwork
+
+## Paused drop owners and repeat equipment pickups
+
+- The Windows build, game-site, layout, multiplayer core, animation selector,
+  direct invite, and WebRTC loopback checks passed.
+- Three local Windows peers ran BOTW 1.9.0 at a measured 30 FPS, 960×540,
+  50% render scale, dynamic resolution off, and Vulkan heap copy and overlap off.
+  The host and dropper used an RTX 4050 Laptop GPU with driver 610.88. The
+  observer used Radeon graphics with AMD driver 25.10.30.02.
+- The client dropped an unequipped Tree Branch from the inventory and stayed
+  paused. The host saw the native notification and received one branch at
+  400 durability. Its pouch slot and live actor both became equipped. The
+  observer lost the world drop before the client resumed. The host then threw
+  the branch without opening the inventory.
+- The client held and released one of three Apples, then paused. The host
+  received one Apple while the client was paused and the observer lost its copy.
+  The client kept two Apples. Resuming the donor and pressing Take again left
+  the counts unchanged. The replay used scratch saves.
+- Dropping an already equipped branch from the inventory queued its native
+  release until menu exit. The pickup replay kept the donor paused after
+  dropping a branch that had already been unequipped.
+  Local logs and captures are under `build/m25-action-sync/paused-pickup-transfer-30/`.
+
+## Native peer drops
+
+- Windows UCRT64 built the app and regenerated and linked the BOTW 1.9.0 game
+  library. The game-site, layout, UI-text, multiplayer core, animation selector,
+  direct invite, and WebRTC loopback checks passed.
+- Two protocol 17 peers used scratch saves on the Great Plateau, a 30 FPS cap,
+  960×540 output at 50% render scale, a 1400 MiB VRAM budget, and Vulkan heap copy
+  and GPU overlap off. Both ran on the NVIDIA RTX 4050 Laptop GPU with driver
+  610.88 and measured about 16–17 FPS after warm-up.
+- The client threw a Tree Branch. The host saw the stock name and Take prompt,
+  received one branch with 400 durability units, and saw the native weapon
+  notification and tutorial. The host then held and dropped an Apple. The
+  client's held view used the passive actor. Upon release the client used the
+  Apple actor's native Take prompt and gained one Apple. The source items
+  disappeared, and an extra A press left each collector's pouch unchanged.
+- The test used the built-in controls for movement and input and a local
+  clipboard fixture for pairing. The final build repeated the thrown branch
+  and held-and-dropped Apple transfers and added an inventory-dropped branch
+  in the reverse direction. Both branches preserved 400 durability units.
+  Each item used the stock prompt, went into the pouch once, and stayed gone
+  after an extra A press and playback of the buffered snapshots.
+- Logs and captures are under the ignored
+  `build/m25-action-sync/native-item-fresh-30/` and
+  `build/m25-action-sync/native-item-final-30/` directories. Bow, shield,
+  full-pouch, and nonzero-modifier replays remain open for protocol 17.
+
+### First discovery on a peer drop
+
+- The original build reproduced the missing card on a transferred Apple. The
+  receiver showed `???`, started the native discovery event, and added the
+  Apple through the late pickup replay. A local Hylian Shroom on the same
+  client showed the stock card.
+- Windows UCRT64 regenerated and linked the BOTW 1.9.0 library and rebuilt
+  the app. The game-site, layout, multiplayer core, animation selector, direct
+  invite, and WebRTC loopback checks passed.
+- Two protocol 18 peers replayed the fix on scratch saves on the Great Plateau
+  at a 30 FPS cap. Both used the NVIDIA RTX 4050 Laptop GPU with driver
+  610.88, 960×540 output, 50% render scale, a 1400 MiB VRAM budget, and
+  Vulkan heap copy and GPU overlap off.
+- The client saw the stock Apple card and received one Apple. Taking a second
+  Apple increased the count to two and showed the corner notification. The
+  first Tree Branch also showed its card, entered the empty weapon pouch once
+  with 400 durability units, and auto-equipped a live weapon actor. The
+  client threw it back without toggling equip, and the host recovered one
+  branch with 400 durability units. A second run used the inventory's Drop
+  action on the newly auto-equipped branch. It appeared as a world actor on
+  the host and was recoverable with the same durability.
+- A separate replay used the same build, hardware, and settings and captured
+  the receiver's game audio at 48 kHz. Both first-time peer pickups played
+  the discovery jingle. Their fanfare waveforms matched the first pickup of
+  a local Hylian Shroom, with normalized correlations from 0.978 to 0.998
+  across successive 200 ms windows. The second Apple played the short pickup
+  sound with its corner notification.
+- Logs and captures are under the ignored
+  `build/m25-action-sync/native-item-discovery-fixed-30/`,
+  `build/m25-action-sync/native-item-discovery-inventory-30/`, and
+  `build/m25-action-sync/native-item-discovery-audio-30/` directories.
+
+## Thrown weapon pickups
+
+- The Windows UCRT64 app and BOTW 1.9.0 library built with the native projectile-flag site.
+  The game-site, layout, multiplayer core, animation selector, direct invite, and WebRTC
+  loopback checks passed.
+- Two local protocol 14 peers on the Great Plateau used scratch saves, 960×540 output at
+  50% render scale, a 1400 MiB VRAM budget, and Vulkan heap copy off. Both used the
+  NVIDIA RTX 4050 Laptop GPU with driver 610.88.
+- At 30 FPS, the client threw a Tree Branch and a Boomerang. The host observed both in flight
+  with the collectible flag clear. Each became collectible once settled. The host picked
+  both up using A, and an extra press left the branch count unchanged.
+- With both peers capped at 60 FPS and measuring about 47–49 FPS before the throw, the
+  host threw a Soldier's Spear. The client observed the flight and landing, collected
+  one spear, and saw its source snapshot entry disappear. An extra press left one spear
+  in the pouch. A successful native boomerang catch was outside this replay.
+- Logs and screenshots are in the ignored `build/m25-action-sync/equipment-thrown-live-30/` run.
+
+## Dropped equipment pickups
+
+- Windows UCRT64 rebuilt the app and the BOTW 1.9.0 game library. The game-site and layout
+  tests and the multiplayer core, animation selector, direct invite, and WebRTC loopback
+  tests passed. The core test checks routing and wire validation of equipment grants.
+- Two local protocol 14 peers on the Great Plateau used scratch saves, a 30 FPS cap,
+  960×540 output at 50% render scale, a 1400 MiB VRAM budget, and Vulkan heap copy off.
+  Both ran on the NVIDIA RTX 4050 Laptop GPU with driver 610.88. The fixture scripted
+  lobby setup, movement into pickup range, and controller input.
+- Native inventory drops transferred a Wooden Shield, Traveler's Bow, and Woodcutter's Axe
+  from host to client, and a Tree Branch from client to host. The axe had 1900 of its base
+  4700 durability units and an Attack Up +5 modifier set in the host's scratch pouch.
+  The full weapon pouch blocked the axe claim. Once the branch transferred out of the
+  client's pouch, the axe came across with both values intact. An extra A press left one
+  axe in the client's pouch. The host's snapshot stopped advertising the axe.
+- A dropped apple still transferred to the client and increased its material count by one.
+- In a second run with the final build, the host dropped an equipped branch and the client
+  picked it up once. A separate branch thrown by the client replicated in the host's world
+  with its collectible flag clear.
+- Screenshots and logs are in the ignored `build/m25-action-sync/equipment-live-30/` and
+  `build/m25-action-sync/equipment-final-30/` runs.
+
+## Minimap markers and dropped-material pickups
+
+- The Windows UCRT64 app and multiplayer core, animation selector, direct invite, and WebRTC loopback
+  tests passed. The mock lobby exercised a routed pickup and grant, an impersonated collector, and rejection
+  of a held item.
+- Two local Windows peers on BOTW 1.9.0 and protocol 13 used scratch saves and settings on the Great Plateau.
+  Both used an NVIDIA RTX 4050 Laptop GPU with driver 610.88, a 30 FPS cap, 960×540 output at 50% render
+  scale, a 1400 MiB VRAM budget, and Vulkan heap copy off. The client showed the host's colored marker on
+  the normal minimap while about 40 metres away horizontally. The marker was absent in inventory.
+- The host released two apples through the native Hold and Drop actions. The client entered pickup range
+  and used A twice. Both replica poses disappeared and the client's pouch went from zero apples to two.
+  An extra press left the count at two. The client then dropped one apple and the host picked it up, leaving
+  two apples on the host and one on the client. Screenshots and logs are in the ignored
+  `build/m25-action-sync/environment-smooth-32/` scratch run.
+
+## M2.5 held materials and item releases
+
+- Windows UCRT64 rebuilt the app and regenerated and linked the BOTW
+  1.9.0 x86-64-v3 gamelib `e5c3dd1133f2953b`. The multiplayer core,
+  animation selector, direct invite, and WebRTC loopback tests passed.
+  The site and layout suites passed 52 and 59 checks respectively.
+  The three changed runtime sources cross-compiled for Linux x86-64.
+- Two Windows Vulkan games near Oman Au Shrine ran at a 30 FPS cap with
+  copied saves, 960×540 output, 50% render scale, 1400 MiB VRAM budget,
+  and Vulkan heap copy and GPU overlap off. The host used an RTX 4050
+  Laptop GPU (610.88) and the client used AMD Radeon Graphics (25.10.30.02).
+- The 30 FPS run in `build/m25-items-live-r_pso4w6/` verified two and five
+  held materials, with apples and Stamella Shrooms retaining separate
+  identities while walking and after near and far releases. It also
+  verified an inventory Woodcutter's Axe drop, spear flight and landing,
+  one-handed Boomerang flight, put-away, and item teardown on peer leave.
+  The receiver screenshots `five-front.png`, `five-walk.png`, and
+  `five-far-drop.png` show the five-item sequence.
+- The matching build in `build/m25-items-60-rxkx7p_3/` verified an
+  equipped Boomerang drop from the client. The host replaced the held
+  gear model with a world item that fell and rolled down the slope.
+  `build/m25-items-fps60-lyzvhaoq/` repeated the five-item carry, walk,
+  far release, Woodcutter's Axe drop, and spear flight at a 60 FPS cap.
+  Both games reached approximately 60 FPS after shader warm-up.
+
+## M2.5 grounded weapon throws
+
+- The Windows UCRT64 app linked. The multiplayer core, animation selector,
+  direct invite, and WebRTC loopback tests passed. Both changed runtime
+  sources also cross-compiled for Linux x86-64. The installed-resource
+  check resolved all 122 proxy actions, including the 11 new throw and
+  catch actions, to native skeletal clips.
+- Two Windows Vulkan games near Oman Au Shrine used BOTW 1.9.0, gamelib
+  `baf44255c0bc3428`, and protocol 9 with source ID
+  `9b8604dd9e1a33d4ef8ece71c57ea8f8fa1ead5f`. Both used copied saves,
+  960×540, 50% render scale, a 1400 MiB VRAM budget, and Vulkan heap copy
+  and GPU overlap off. The host used an RTX 4050 Laptop GPU (610.88),
+  and the client used AMD Radeon Graphics (25.10.30.02).
+- At 30 FPS, `build/m25-throw-live-hyfz_cb2/` verified wind-up, aim and
+  release for `Weapon_Spear_002` and the one-handed Boomerang
+  (`Weapon_Sword_051`). The receiver removed each held visual after
+  release and restored the Boomerang on its catch animation. Each throw
+  kept the same remote Link actor.
+- At the 60 FPS cap, `build/m25-throw-live-3ant3f54/` repeated the
+  checks for the Giant Boomerang (`Weapon_Lsword_051`) and Traveler's
+  Sword (`Weapon_Sword_001`). Both games ran near 60 FPS and the
+  Giant Boomerang reappeared after the two-handed catch state started.
+- With 90 and 120 FPS caps, `build/m25-throw-live-eycsmh75/` verified
+  `Weapon_Lsword_002` and the Sea-Breeze Boomerang (`Weapon_Sword_059`),
+  including the catch and held-model restoration. During the test the
+  host measured about 55–85 FPS and the client about 62–87 FPS.
+- To repeat the test, run the ignored `build/m25-throw-build/build_fixture.py`
+  and `verify_live.py range`. Native Linux gameplay and remote projectile
+  flight remain open.
+
+## M2.5 installed weapon catalog
+
+- Windows built successfully, and the multiplayer core, direct invite, and
+  WebRTC loopback targets passed. The equipment codec checks big-endian IDs,
+  wrong-slot families, invalid IDs, and rejection of the shorter protocol 7 record.
+  The changed equipment sources also cross-compiled for Linux x86-64.
+- The BOTW 1.9.0 installed-resource check built 54 one-handed weapons,
+  41 two-handed weapons, 39 spears, 33 shields, and 27 bows. All 194 aliases
+  reused the native model lists, and all 27 bows kept their own AS files.
+  The check preserved every stock ActorInfo record and verified the melee
+  draw, ready, first attack, and stow selectors for all 134 melee identities.
+  Paraglider and all six nocked-arrow aliases also passed resource checks.
+  The ignored check is `build/m25-gear-catalog-build/verify_resources.py`.
+- Two Windows Vulkan games on the Plateau near Oman Au Shrine used BOTW
+  1.9.0, gamelib `baf44255c0bc3428`, and protocol 8 with source ID
+  `b1dd205f140bb3c7cdb27252f9e33631f1cf8729`. Both used copied saves,
+  960x540, 50% render scale, a 1400 MiB VRAM budget, and Vulkan heap copy
+  off. The host used an RTX 4050 Laptop GPU (610.88) and the client AMD
+  Radeon Graphics (25.10.30.02).
+- `build/m25-gear-catalog-live-qnf3ziby/` shows the new sword draw, ready,
+  swing, and stow at 30 FPS, and the spear draw and thrust at a 60 FPS
+  cap. The same replay verified Hylian Shield guard, bow aiming with an
+  ordinary nocked arrow, bowstring draw, and release for the native
+  `Weapon_Bow_023` animation list.
+- `build/m25-gear-catalog-live-xumidlk9/` captures `Weapon_Lsword_002`
+  and the shared-model `Weapon_Spear_049` on the receiving games. Both
+  played draw, ready, and first attack and returned to stowed. At the
+  90 and 120 FPS caps, the two games measured about 82/81 and 78/79 FPS,
+  respectively. Some native stows went straight to Wait, with the
+  receiving controller returning to Idle.
+- The 30 FPS replay in `build/m25-gear-catalog-live-o0afdtsb/` verified
+  guarding and the bow body and bowstring draw, aim, and release for both
+  custom-list bows. The verification required the ordinary nocked arrow
+  on `Weapon_Bow_023`. The trace for `Weapon_Bow_072` shows a brief
+  SpearDraw before BowDraw while a spear was equipped.
+- Leave and same-slot rejoin retired and restored the three equipped models
+  on both peers in the melee and bow replays. Rebuild the local
+  `build/m25-gear-catalog-build/build_fixture.py` and run `verify_live.py range`
+  to repeat the replays. Native Linux gameplay and weapon-specific effects
+  remain open.
+
+## M2.5 weapon families
+
+- Two Windows Vulkan games in Tah Muhl Shrine (Dungeon000) used BOTW 1.9.0,
+  gamelib `13365c313591b27e`, and source ID `d8f1cbe57e11d234264704b43eeae942dceb6140`.
+  Both used scratch saves and settings, 960x540, 50% render scale, a 1400 MiB VRAM budget
+  and Vulkan heap copy off. The host used an RTX 4050 Laptop GPU (610.88) and the client
+  used AMD Radeon Graphics (25.10.30.02). The native observation is in
+  `build/m25-weapons-jtk2dnpd/`. The receiving-game traces and captures are in
+  `build/m25-weapon-live-pcclk2vu/`.
+- At 30 FPS, native inventory swaps from axe to sword, spear and claymore retired only
+  the prior weapon on the same remote Link. The receiver selected draw, drawn idle,
+  stow, each normal chain hit, charge preparation, charged release and recovery to
+  drawn idle for all three families. Spear charge also reached its final thrust.
+  The drawn weapons are visible in the client captures. Draw and ready passed at
+  60 FPS for sword, 90 FPS for spear and 120 FPS for claymore. Both games reached
+  each measured target. Leave retired the weapon and same-slot rejoin restored it.
+- The Windows app linked. Core, direct invite and WebRTC loopback tests passed. The
+  local resource check verified the three passive packs, preserved stock ActorInfo
+  records and found all 70 proxy clips in the installed animation archive. Linux
+  gameplay validation is deferred to the owner.
+
+## M2.5 passive axe and animation
+
+- Windows UCRT64 runtime objects and app linked. Multiplayer core, eight-peer WebRTC loopback, and
+  eight-peer direct invite tests passed. The mock lobby checked forged equipment ownership, revised
+  identity and pose relay, late join, unequip, and equipment cleanup on slot reuse. The changed C
+  sources cross-compiled for Linux x86-64. A local resource check verified both alias configurations
+  preserve the stock actor records, the axe uses the passive profile and dummy physics, and the Link pack
+  contains all ten animation entries.
+- Two Windows games used BOTW 1.9.0, gamelib `13365c313591b27e`, and direct WebRTC loopback in Tah Muhl
+  Shrine. Settings were 960×540 at 50% render scale, 1400 MiB VRAM budget, Vulkan heap copy off, and
+  30 FPS target and measured. The host ran on the NVIDIA RTX 4050 Laptop GPU (610.88) and the client
+  on AMD Radeon Graphics (25.10.30.02). Both games used scratch saves and settings.
+- The client saw the host's axe move from about 1.43 m stowed to 0.87 m drawn on revision 1.
+  Client captures show both placements with the client's own axe still stowed. The passive axe
+  capture had no Take prompt. The remote animation controller reported AxeDraw, AxeSwing, AxeFinish,
+  AxeSpin, Jump and Land. This checks the selected states. Exact clip timing and drawn idle pose remain open.
+- The host used the native inventory to remove and equip the axe. The client capture shows the remote
+  axe gone with the remote Link and the client's own axe still present. Re-equip restored the remote
+  visual on revision 3. A native shrine exit retired both remote axes. Re-entry restored both in the
+  same lobby. Client Leave and same-slot rejoin retired and restored both visuals again.
+- Scratch evidence is in `build/m25-revision-wire-eqcu56sr/`, with client captures in `client/build/`
+  and the controller and lifecycle traces in each `run.log`. Linux gameplay, a second rigid slot, and
+  skinned equipment remain open.
+
+## M2.5 equipment probe
+
+Two Windows scratch games in Tah Muhl Shrine used BOTW 1.9.0, gamelib `13365c313591b27e`, direct
+WebRTC loopback, 30 FPS target, 960x540, 50% render scale, 1400 MiB VRAM and Vulkan heap copy off.
+The GPUs and drivers match the environment test. Both native stock axe actors activated and both
+renderers applied equipment transforms from the other game. Only the host drew their axe and only
+the client's remote visual moved from the stowed to drawn placement. The client still showed its
+own axe stowed. The stock actor exposed Take, and the fixture does not cover equip changes or actor
+retirement. See the [equipment handoff](../handoff/equipment.md#m25-equipment-probe) for scripts and evidence.

@@ -55,6 +55,8 @@
     X(pouch_item_remove)      /* remove one unequipped item by actor name */ \
     X(pouch_page_count)       /* entries on an inventory page */ \
     X(pouch_page_item)        /* PouchItem * at a page and slot */ \
+    X(pouch_mgr)              /* native inventory manager singleton */ \
+    X(pouch_item_get)         /* insert a native pouch item */ \
     X(pouch_item_type)        /* equipment category from an actor name */ \
     X(pouch_sort)             /* native category sort */ \
     X(quick_sort_event)       /* native event restriction */ \
@@ -111,7 +113,53 @@
     X(replace_string_assign) \
     X(replace_toast_start) \
     X(replace_toast_vtable) \
-    X(replace_weapon_modifier)
+    X(replace_weapon_modifier) \
+    X(mp_presence_tick) \
+    X(mp_ragdoll_palette) \
+    X(mp_presence_context) \
+    X(mp_presence_create) \
+    X(mp_presence_ready) \
+    X(mp_presence_failed) \
+    X(mp_presence_release) \
+    X(mp_presence_take) \
+    X(mp_presence_delete) \
+    X(mp_presence_move) \
+    X(mp_anim_play) \
+    X(mp_anim_current) \
+    X(mp_anim_string) \
+    X(mp_armor_visibility) \
+    X(mp_armor_dye) \
+    X(mp_armor_dye_key) \
+    X(mp_armor_load) \
+    X(mp_armor_texture_frame) \
+    X(mp_armor_material_frame) \
+    X(mp_health_current) \
+    X(mp_weather_current) \
+    X(mp_weather_icon) \
+    X(mp_weather_refresh) \
+    X(mp_weather_render) \
+    X(mp_weather_scroll) \
+    X(mp_weather_story) \
+    X(mp_material_manager) \
+    X(mp_item_drop_ready) \
+    X(mp_pouch_full) \
+    X(mp_pouch_string) \
+    X(mp_item_durability) \
+    X(mp_item_modifier) \
+    X(mp_item_throw_active) \
+    X(mp_take_material) \
+    X(mp_take_weapon) \
+    X(mp_take_event) \
+    X(mp_take_discovery) \
+    X(mp_pouch_equip_last) \
+    X(mp_player_queue_equipment) \
+    X(mp_rune_manager) \
+    X(mp_torch_chemical_slot) \
+    X(mp_warp_amount) \
+    X(mp_warp_effect_key) \
+    X(mp_warp_effect_lookup) \
+    X(mp_warp_effect_emit) \
+    X(mp_warp_effect_fade)
 
 typedef struct {
 #define GAME_SITE_FIELD(n) uint64_t n;

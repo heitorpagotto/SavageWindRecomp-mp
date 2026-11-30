@@ -38,6 +38,7 @@ extern "C" bool vk_feedback_once(void);  // runtime/nvn/vulkan/exec.c (Video > S
 
 extern "C" {
 #include "../amiibo.h"
+#include "../ext.h"
 #include "../benchmark.h"
 #include "../bookmarks.h"
 #include "../collectibles.h"
@@ -527,6 +528,7 @@ static ImGuiContext *g_ctx;  // ours: the start screen (back to it after a reboo
 static ImFont *g_hint_font, *g_hint_buttons;
 static bool g_hint_font_attempted;
 static bool g_ach_game_fonts;  // the achievement toasts asked for the game's fonts (there was a romfs)
+static bool g_ext_fonts;       // a module asked for the game's fonts (runtime/ext.h)
 static uint32_t g_hint_generation;
 static unsigned g_hint_names;  // (collectibles_names_generation: the region names whose letters the hint font has)
 static ImFont *g_font, *g_font_big;
@@ -611,6 +613,8 @@ static void load_fonts(void) {
     if (!g_menu_font_semi) g_menu_font_semi = g_menu_font;
     ach_ui_fonts(toast_title ? toast_title : g_menu_font_big, g_menu_font);
     g_ach_game_fonts = ach_ui_game_fonts(io.Fonts);  // (their pixels: game_fonts_fill below, once the atlas is built)
+    g_ext_fonts = g_romfs_dir && rt_ext_fonts_wanted();  // (a module's game fonts: runtime/ext.h, same fill)
+    if (g_ext_fonts) rt_ext_fonts_add(io.Fonts);
     g_hint_font = g_hint_buttons = nullptr;
     g_hint_font_attempted = g_romfs_dir && (g_settings.quick_sort || g_settings.quick_drop || g_settings.quick_replace ||
                                             g_settings.collectibles_map);
@@ -631,6 +635,7 @@ static void fonts_follow_language(void) {
     bool names_changed = g_settings.collectibles_map && g_hint_font_attempted &&
                          g_hint_names != collectibles_names_generation();
     bool need_ach_fonts = g_romfs_dir && !g_ach_game_fonts;  // (the achievement toasts' game fonts: the romfs is there now)
+    need_ach_fonts |= g_romfs_dir && !g_ext_fonts && rt_ext_fonts_wanted();  // (a module's, once it wants them)
     int current_fonts_gen = ui_lang_generation() * 10007 + ui_dynamic_generation();
     if (g_fonts_lang == current_fonts_gen && !need_hint_fonts && !icons_changed && !names_changed && !need_ach_fonts) return;
     load_fonts();
@@ -2996,6 +3001,8 @@ extern "C" int menu_keyboard_run(const char *initial, int max_len, char *out, in
 // The settings pages, with a sidebar (SWMM+'s layout, ui_theme.h): the in-game menu's, and the start screen's own
 // pages draw them one at a time (menu_page_draw, launcher.mm). (ids 5-7 were Link's Awakening tabs; the ids stay: test
 // hooks - SAVAGEWIND_MENU_TAB, SAVAGEWIND_LAUNCHER_SHOT=<frame>:settings:<id>)
+enum { MENU_EXT_PAGE = 100 };  // (the pages of a module built in, runtime/ext.h: 100, 101, ...)
+
 static const char *page_name(int id) {
     switch (id) {
     case 0: return "Video";
@@ -3012,6 +3019,7 @@ static const char *page_name(int id) {
     case 13: return "Achievements";
     case 15: return "Benchmark";
     }
+    if (const RtExt *ext = rt_ext_page(id - MENU_EXT_PAGE)) return ext->page_name;  // (a module's: runtime/ext.h)
     return "";
 }
 
@@ -3036,6 +3044,10 @@ static int game_pages(UiNavPage *out) {
     // (Cheats, Teleport: only when started with -dev or SAVAGEWIND_DEV=1: cheats are developer mode, as the
     // console's give, tp and time)
     if (control_enabled()) out[n++] = {10, "Cheats", ICON_MAGIC, 0, true}, out[n++] = {11, "Teleport", ICON_LOCATION, 0, true};
+    for (int i = 0; i < rt_ext_page_count() && n < 6; i++) {  // (a module's pages: runtime/ext.h)
+        const RtExt *ext = rt_ext_page(i);
+        out[n++] = {MENU_EXT_PAGE + i, ext->page_name, ext->page_icon, 0, true};
+    }
     n += menu_settings_pages(out + n, 8);
     out[n++] = {9, "Quit", ICON_EXIT, 2, true};
     return n;
@@ -3067,6 +3079,9 @@ static void page_body(int id, float scale, bool in_game) {
         if (close) set_open(false);
         break;
     }
+    default:
+        if (const RtExt *ext = rt_ext_page(id - MENU_EXT_PAGE)) ext->page_draw(in_game);
+        break;
     case 12: {
         bool want_restart = false;
         mods_tab_draw(in_game, &want_restart);
@@ -3326,7 +3341,20 @@ static bool menu_draws(bool *pointer_hover = NULL, float *pointer_box = NULL, bo
            collect_map_shown() || ach_ui_active() || bench_hud_visible() || SDL_GetTicks() < g_notice_until.load();
 }
 
-bool menu_render_needed(void) { return menu_draws(); }
+// A module's overlay over the game picture (runtime/ext.h), set by the presenter before each menu_render
+static bool g_overlay_on;
+static OutScale g_overlay_output;
+static float g_overlay_camera[16];
+static bool g_overlay_have_camera;
+
+void menu_overlay_set(const OutScale *output, const float *view_projection) {
+    g_overlay_on = output && rt_ext_overlay_active();
+    if (output) g_overlay_output = *output;
+    g_overlay_have_camera = view_projection != NULL;
+    if (view_projection) memcpy(g_overlay_camera, view_projection, sizeof g_overlay_camera);
+}
+
+bool menu_render_needed(void) { return menu_draws() || g_overlay_on; }
 
 #ifdef SW_METAL
 void menu_render(id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> target) {
@@ -3484,6 +3512,10 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     if (kbd) keyboard_draw(io, scale);
     if (sizes) size_list_draw(io, scale);
     if (con) console_draw(io, scale, g_font_mono ? g_font_mono : g_font);
+    if (g_overlay_on) {
+        RtOverlayFrame frame = {&g_overlay_output, g_overlay_have_camera ? g_overlay_camera : NULL, scale};
+        rt_ext_overlay_draw(&frame);
+    }
     ImGui::Render();
     g_text_busy = open && ui_text_busy();
 #ifdef SW_METAL

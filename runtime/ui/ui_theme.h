@@ -76,6 +76,7 @@
 #define ICON_FONT         "\xef\x80\xb1"  // f031
 #define ICON_HARD_DRIVE   "\xef\x82\xa0"  // f0a0
 #define ICON_ROTATE       "\xef\x8b\xb1"  // f2f1
+#define ICON_USERS        "\xef\x83\x80"  // f0c0
 
 // The fonts a context uses (ui_theme_fonts): body text (and its icons), its semibold, the bold headings, built for
 // one layout unit (14 px text at 14 * unit px): draw them with ImGui's font scale = ui_unit / fonts.unit. Build them

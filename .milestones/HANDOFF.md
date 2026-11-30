@@ -1,0 +1,258 @@
+# Current multiplayer handoff
+
+## Rebase onto Savage Wind 0.7.0-beta.1
+
+- Branch `multiplayer/0.7.0-beta.1` is based on upstream `v0.7.0-beta.1`. It holds the fork's work through
+  `6cc44c5` in one rebase commit.
+- Upstream files reach multiplayer only through `runtime/ext.h` (`RtExt`). The remote Link files, host weather,
+  settings, overlay and F1 page now live in multiplayer's own files.
+- Multiplayer is an F1 menu page in the 0.7.0 style. The game's System > Options button opens the F1 menu.
+- The Linux app built in `localhost/savagewind-multiplayer-build:amd64`. The multiplayer core, animation,
+  WebRTC and direct tests passed, as did `test_game_sites.py`, `test_layout.py` and `i18n_check.py`.
+  The Windows build and gameplay are not checked yet.
+  [Rebase notes and next steps](handoff/rebase-0.7.0.md)
+
+## Peer pickups while the dropper is paused
+
+- A peer can claim a released item while its owner stays in the inventory.
+  The owner validates and retires the source actor, and its next snapshot
+  withdraws the drop for the other peers.
+- A repeat equipment pickup selects the new pouch entry when its equipment
+  slot is empty. Multiplayer keeps the actor that native Take attaches to Link.
+- Three Windows peers verified a Tree Branch and an Apple taken while the
+  client stayed paused. Both drops disappeared for the observer. The host
+  threw the auto-equipped branch without opening the inventory.
+  [Implementation](handoff/equipment.md#paused-drop-owners-and-repeat-equipment-pickups)
+  [Verification](testing/equipment.md#paused-drop-owners-and-repeat-equipment-pickups)
+
+## Sword, club, spear, bow, and lock-on playback
+
+- Remote Link follows the active native clip and phase for grounded sword, club,
+  and spear attacks. Clubs have their own combo and finisher. The sword and spear
+  charge sequences include the windup, hold, and release, including both spear
+  rush thrusts. Sword charge playback takes horizontal movement from replicated
+  positions, removing the duplicated lunge that caused the snap back.
+- A held bow keeps its idle and walking pose outside lock-on. Unarmed lock-on
+  movement plays forward, backward, and side-step gaits.
+- A two-peer BOTW 1.9.0 Windows replay exercised the three melee combos,
+  the charge sequences, held and aiming bow movement, and neutral lock-on.
+  [Implementation](handoff/playback.md#sword-club-spear-bow-and-lock-on-playback)
+  [Verification](testing/playback.md#sword-club-spear-bow-and-lock-on-playback)
+
+## Remote player overhead indicators
+
+- The white attention triangle and orange lock-on arrow follow the remote
+  Link's head with clearance above the model. Names use the game's NPC
+  attention font and a subtle shadow, with no background box.
+- Two Windows peers on BOTW 1.9.0 verified standing and crouched markers,
+  close-range lock-on, and the name toggle. The map name still appears when
+  overhead names are disabled.
+  [Implementation](handoff/m2.md#remote-player-overhead-indicators)
+  [Verification](testing/m2.md#remote-player-overhead-indicators)
+
+## Remote Link ragdolls
+
+- Protocol 18 sends the owner's native Link bone transforms while ragdoll physics
+  is active. Receivers interpolate those transforms on the existing player
+  snapshot timeline and apply them to the proxy and its skinned armor. Animation
+  playback resumes when the owner leaves ragdoll.
+- Two Windows peers at 30 FPS replayed fatal falls in both directions and a
+  survivable Bomb Arrow knockdown with recovery on the same proxy.
+  [Implementation](handoff/traversal.md#remote-link-ragdolls)
+  [Verification](testing/traversal.md#remote-link-ragdolls)
+
+## Native peer drops
+
+- Held materials remain passive. Released materials, weapons, bows, and shields
+  use the stock world actor and its native Take prompt. Throws follow the owner
+  through flight and then use the receiving game's local physics.
+- The native Take action waits for the owner's claim grant. The owner retires
+  the source actor, and the collector's game handles the pickup. Equipment keeps
+  its durability and modifier.
+- The first-discovery event waits for the same claim grant. The collector then
+  gives the native event control of the drop actor for the item card and any
+  first-weapon equip.
+- Two Windows peers verified a thrown Tree Branch, a branch dropped from the
+  inventory, and a held and dropped Apple. The discovery replay checked the
+  Apple and Tree Branch cards and jingles, the repeat Apple's corner
+  notification and short pickup sound, and the first branch's auto-equip
+  followed by a return throw or an inventory drop.
+  [Implementation](handoff/equipment.md#native-peer-drops)
+  [Verification](testing/equipment.md#native-peer-drops)
+  [Discovery verification](testing/equipment.md#first-discovery-on-a-peer-drop)
+
+## Remote cooking, campfire, bow, torch, and Slate playback
+
+- Remote Link plays the cooking result animations and campfire crouch transitions.
+  Bow walking uses a leg gait with a separate upper-body pose. Grounded bow aim and release
+  use spine-only elevation so the actor and legs stay upright.
+- Protocol 16 carries the lit torch flag and the raised Slate's pose and selected rune.
+  The receiver plays the native torch flame and the Slate effects for Magnesis, Stasis,
+  Cryonis, and amiibo. Rune target and world effects still need replication.
+- The Windows build and two-peer playback fixture passed.
+  [Implementation](handoff/shield-bow.md#remote-cooking-campfire-bow-torch-and-slate-playback)
+  [Verification](testing/playback.md#remote-cooking-campfire-bow-torch-and-slate-playback)
+
+## M3 remote player actors
+
+- Remote Link uses a native active actor profile with a Link-sized physics sensor. Each peer can
+  hold ZL to lock on to another player. The overhead lobby name appears within 5 m, and
+  **Show overhead player names** controls whether it appears at all.
+- The player snapshot drives the actor's transform and animation. The receiving game uses its own
+  Link for camera, input, and inventory. Gear and armor continue to use the existing playback path.
+- Two Windows peers verified lock-on in both directions, removal on range exit and leave, and
+  reacquisition after returning. Melee swings did not produce a confirmed hit or flinch. Native
+  hit confirmation, reactions to peer attacks, and authoritative PvP damage are open.
+  [Implementation](handoff/m2.md#m3-remote-player-actors)
+  [Verification](testing/m2.md#m3-remote-player-actors)
+
+## Host pause and the environment cycle
+
+- The host's native clock and weather cycle continue in the inventory, map, and quick
+  selector while a client is connected and the host has **Sync host time and weather**
+  enabled. The clock freezes again if the host disables sync or the last client leaves
+  while the menu is still open.
+- Two Windows peers verified a clear-to-rain transition with the host paused at 30
+  and 60 FPS. The client followed the host's time, weather, and HUD forecast.
+  [Implementation](handoff/environment.md#host-pause-and-the-environment-cycle)
+  [Verification](testing/environment.md#host-pause-and-the-environment-cycle)
+
+## Native weather priority and host forecast
+
+- The recipient's scripted, regional, and cutscene weather has priority. Other weather uses
+  the host's current type through the native weather update.
+- Protocol 15 carries the host's five HUD forecast entries. The client uses them where host
+  weather is active and shows its native forecast during local weather restrictions. The HUD
+  repaints changed entries while keeping the game's forecast scroll position.
+  [Verification](testing/environment.md#native-weather-priority-and-host-forecast)
+
+## Bow aim, shrine exit, and two-handed attacks
+
+- Grounded bow playback uses the sampled arrow elevation through release.
+- Shrine exit plays Link's elevator clip and the scripted walk outside. Grounded large-sword and
+  spear playback follows the sender's phase more closely and blends weapon rotations through vertical
+  poses. The large-sword charge now uses the spin clip while the player holds the attack button.
+- Two Windows peers at 30 FPS checked bow aim up and down, both sides of the Oman Au Shrine exit,
+  the Woodcutter's Axe swing and spin, and the Traveler's Spear combo and rush.
+  [Verification](testing/playback.md#bow-aim-shrine-exit-and-two-handed-attacks)
+
+## Minimap markers
+
+- The normal HUD minimap shows peer-colored dots inside the native map mask. The dots follow
+  AppMap rotation and zoom and use the same fresh area and phase checks as full-map markers.
+- Two Windows peers on BOTW 1.9.0 at 30 FPS verified the minimap marker.
+  [Verification](testing/equipment.md#minimap-markers-and-dropped-material-pickups)
+
+## M2.5 melee and traversal equipment timing
+
+- **Implemented** Grounded sword, two-handed weapon and spear attacks use the sender's clip phase.
+  Swimming and directional wall jumps also align Link and skinned armor with the timeline of the
+  sampled equipment poses. Timed one-shots begin with their matching gear pose.
+  [Implementation notes](handoff/playback.md#m25-melee-and-traversal-equipment-timing)
+- **Checked** Two Windows peers at 30 FPS replayed a sword combo, a rightward wall jump, swim strokes
+  and a swim dash using sampled phase. The final Windows app, four multiplayer tests and a
+  playback-boundary fixture passed.
+  [Verification](testing/playback.md#m25-melee-and-traversal-equipment-timing)
+
+## M2.5 exhaustion, whistle, wall slip, and shield actions
+
+- **Implemented** Remote Link plays grounded stamina exhaustion and recovery, the horse-call whistle,
+  wall slips and slip falls, and the shield-surf attack. Lock-on movement with a drawn one-handed sword
+  and raised shield uses four battle gaits blended with the native sword guard arm pose.
+  [Traversal notes](handoff/traversal.md#m25-exhaustion-whistle-and-wall-slip)
+  [Shield notes](handoff/shield-bow.md#m25-shield-surf-attack-and-sword-guard-walk)
+- **Checked** The Windows app and multiplayer selector, core, direct invite, and WebRTC loopback tests passed.
+  The installed 1.9.0 archive resolved the clips, the movement blends, and the in-place root edits.
+  [Verification](testing/traversal.md#m25-exhaustion-whistle-wall-slip-and-shield-actions)
+- **Played** Two Windows peers at a 30 FPS cap replayed exhaustion entry and recovery, standing,
+  moving and crouched whistles, rainy wall slip and slip fall, airborne shield-surf attack, and
+  drawn-sword right strafe with the shield raised.
+
+## M2.5 ledge mantle and water transitions
+
+- **Implemented** Wall mantles use the sender's clip phase and the replicated position for the climb onto the ledge.
+  Dive, resurfacing, and swim jump have separate playback clips.
+  [Implementation notes](handoff/traversal.md#m25-ledge-mantle-and-water-transitions)
+- **Tested** Two Windows peers replayed a wall mantle from its sampled phase at 30 and 60 FPS caps. At the 60 FPS
+  cap, a fixture sent all three water actions and the receiver played the expected clips. Native activation is open.
+  [Settings and evidence](testing/traversal.md#m25-ledge-mantle-and-water-transitions)
+
+## M2.5 player names and map markers
+
+- **Implemented** Remote Links display their lobby names above their heads. Both Multiplayer settings screens
+  expose **Show overhead player names**, enabled by default. The overworld map shows a colored marker and
+  name for each peer with a fresh position in the displayed area and phase, including peers beyond proxy range.
+  The labels use the applied Link playback pose and the rendered world camera. Map markers use the native
+  AppMap pan and zoom and the newest replicated positions.
+- **Tested** Two Windows peers displayed each other's names at 30 and 60 FPS caps. A peer's map marker followed a
+  position change beyond proxy range, moved with native zoom and pan, and disappeared on disconnect.
+  In a 30 FPS Slate fast-travel replay, the host's map hid the client during loading and showed the marker
+  at the Great Plateau Tower waypoint after arrival in the same lobby. The traveler reopened the map and
+  saw the host's marker.
+  [Settings and evidence](testing/m2.md#m25-player-names-and-map-markers)
+
+## M2.5 riding and mounted combat
+
+- **Implemented** Remote Link and his horse share one playback timeline.
+  Mounted melee has clips for one-handed swords, two-handed weapons, and
+  spears. Mounted bow playback includes reload, aim, release, and the
+  nocked arrow.
+  [Implementation notes](handoff/traversal.md#m25-riding-and-mounted-combat)
+- **Tested** Two Windows peers at 30 FPS verified canter, charge and cut
+  for all three melee families, forward bow draw and release, and
+  cleanup when Link jumped off the horse. The app and multiplayer tests
+  passed.
+  [Settings and evidence](testing/traversal.md#m25-riding-and-mounted-combat)
+
+## M2.5 running and traversal playback
+
+- **Implemented** Remote run and sprint use the sender's gait phase to keep
+  Link and his armor closer to the sampled motion of stowed gear. The proxy's
+  swim dash, swim turns, wall steps and wall jumps now take movement from
+  snapshots on the axes previously duplicated by the animation.
+  [Implementation notes](handoff/playback.md#m25-running-and-traversal-playback)
+- **Tested** Two Windows peers at 30 FPS on BOTW 1.9.0 played fast forward
+  swimming, both turns, the swim dash, and upward and rightward wall jumps.
+  Run and sprint also played at 30, 60, 90, and 120 FPS caps. The peers
+  ran below the two highest caps. The Windows app and four multiplayer
+  test targets passed.
+  [Settings and evidence](testing/playback.md#m25-running-and-traversal-playback)
+
+## M2.5 fast travel and narrow climbs
+
+- **Implemented** Slate fast-travel departure and arrival, including the
+  native blue particles and the dissolve on Link and attached gear. Remote
+  Link also plays the one-handed pole hold and ladder mount, climb, wait,
+  descent, and dismount animations.
+  [Implementation notes](handoff/traversal.md#m25-fast-travel-and-narrow-climbs)
+- **Tested** on two Windows peers at 30 FPS in BOTW 1.9.0. At Great Plateau
+  Tower, the observer saw the traveler depart, reappear at the waypoint,
+  and return to idle in the same lobby. Separate replays verified the
+  one-handed hold at a conifer tip and alternating ladder steps in Gerudo
+  Canyon. The Windows build and multiplayer tests passed.
+  [Settings and evidence](testing/traversal.md#m25-fast-travel-and-narrow-climbs)
+
+## M2.5 held materials and item releases
+
+Checkpoint `e45852a` on `multiplayer/windows-test`, 2026-11-27.
+
+- **Implemented** carry and release animations, up to five held material
+  models, and visual playback of supported drops and throws.
+  [Implementation notes](handoff/equipment.md#m25-held-materials-and-item-releases)
+- **Tested** carry, far tosses, an axe drop, and spear flight on two
+  Windows peers at 30 and 60 FPS. The 30 FPS runs also covered near
+  drops, put-away, Boomerang drop and flight, and peer departure.
+  [Settings and evidence](testing/equipment.md#m25-held-materials-and-item-releases)
+- **Next** Native light and directional hit reactions, plus the remaining water and ledge cases.
+  [Next work](NEXT.md)
+
+## Matching Windows build
+
+Both peers need matching protocol 18 builds. The local Windows app is
+`build/m25-action-sync/savagewind.exe` for BOTW 1.9.0. The adjacent gamelib is
+`1440c79b7154382f` and the multiplayer source ID is
+`322bb81ba7867a0fb4f9dcfa12f67b6b843afbdf`.
+[Build compatibility](../docs/build-windows-and-appimage.md#multiplayer-build-compatibility)
+
+Linux gameplay and mixed-platform validation are tracked in [M7](MILESTONES.md#m7--deferred-manual-validation).
+Earlier checkpoints are in the [topic index](README.md).

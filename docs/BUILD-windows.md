@@ -4,20 +4,30 @@ Status: part of main. Builds and runs the game on Vulkan (with your own game fil
 release zip.
 
 ## One-time setup
-Run in PowerShell from the repo root:
+From Windows, run `build.bat` and choose **Windows**. It installs missing prerequisites and starts the
+build in MSYS2 UCRT64. The [build guide](build-windows-and-appimage.md#build-scripts) lists the menu and
+command-line options.
+
+For the manual steps below, run the setup script in PowerShell from the repo root:
 
     powershell -ExecutionPolicy Bypass -File tools\setup_windows.ps1
 
 This installs MSYS2 (UCRT64: clang, lld, make, SDL3, FFmpeg, Vulkan loader + headers, shaderc, Vulkan Memory
-Allocator, validation layers), Python 3.12 for the tools (`tools\venv`: unicorn, capstone, lz4) and switches the
-clone to LF line endings.
+Allocator, validation layers), the multiplayer build dependencies, and Python 3.12 for the tools
+(`tools\venv`: unicorn, capstone, lz4).
 
 ## Build
 From an MSYS2 UCRT64 shell, or Git Bash with MSYS2 first on PATH:
 
     export PATH="/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH"
+    pacman -S --needed git mingw-w64-ucrt-x86_64-{openssl,cmake,ninja}
+    CC=clang CXX=clang++ sh tools/build_multiplayer_deps.sh
+    export MP_RTC_PREFIX="$PWD/build/multiplayer-deps"
+    export PATH="$MP_RTC_PREFIX/bin:$PATH"
     make gen        # once: recompile the game from extracted/exefs (your own game files; see the start screen)
     make -j         # -> build/savagewind.exe and the game code library build/swgame.dll
+
+See [Multiplayer](../mods/multiplayer/README.md) for the direct invite and reply flow.
 
 NVIDIA DLSS needs no SDK at build time: `runtime/nvn/vulkan/dlss.c` loads the NVIDIA driver's NGX at run time, and
 NGX loads `nvngx_dlss.dll` and `nvngx_dlssg.dll` from the folder of `savagewind.exe`. Neither is in this repository or

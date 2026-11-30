@@ -15,6 +15,7 @@
 //
 // game_data.sav: a 0xC-byte header, then 8-byte entries (crc32 of the flag name, 32-bit value). Vectors, arrays and
 // strings are runs of entries with the same hash (x, y, z / one per element / 4 characters each).
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,7 @@
 #include "../control_mem.h"
 #include "../game_sites.h"
 #include "../hle.h"
+#include "../world_environment.h"
 
 typedef struct { const char *name; float x, y, z; const char *map_type, *map_name; } WarpPlace;
 // Positions are the game's own start positions near each place (Map/MainField/Static.smubin and
@@ -256,7 +258,7 @@ static bool time_flags(float *now, uint64_t flags[2]) {
     return true;
 }
 
-static bool write_time(float *now, float tod) {
+static bool write_time(float *now, float tod, bool override_gate) {
     uint64_t flags[2];
     if (!time_flags(now, flags)) return false;
     // Updating just the display is lost on the next calc; updating only one buffer is lost on publication.
@@ -265,9 +267,40 @@ static bool write_time(float *now, float tod) {
     // Before the paraglider, TimeMgr caps its clock at 11:00. Lift only that cached clock gate for this
     // explicit time override, so release can advance from any hour. The quest's game-data flag stays intact.
     uint8_t running = 1;
-    if (!control_mem_poke((uintptr_t)now - 0xb8 + 0x14e, &running, sizeof running)) return false;
+    if (override_gate && !control_mem_poke((uintptr_t)now - 0xb8 + 0x14e, &running, sizeof running)) return false;
     *now = tod;
     return true;
+}
+
+bool world_time_read(float *tod) {
+    float *now = time_of_day();
+    if (!now) return false;
+    *tod = *now;
+    return true;
+}
+
+void world_time_sync(float target, float step) {
+    float *now = time_of_day();
+    if (!now) return;
+    float tod = *now;
+    if (!(tod >= 0 && tod <= 360)) return;
+
+    bool capped = !*(uint8_t *)((uintptr_t)now - 0xb8 + 0x14e);
+    float gap = target - tod;
+    if (!capped) gap = remainderf(gap, 360.0f);
+    if (fabsf(gap) <= 0.025f) return;
+
+    // TimeMgr clamps the clock at 11:00 before the paraglider. Keep direct correction
+    // beyond that cap, where the game would undo each step of a gradual correction.
+    const float plateau_limit = 165.0f;
+    float corrected = target;
+    if (!capped || target <= plateau_limit) {
+        // Leave the native clock running and ease toward the host at the same rate across FPS.
+        corrected = tod + gap * (1.0f - expf(-3.0f * step));
+        if (corrected >= 360.0f) corrected -= 360.0f;
+        if (corrected < 0.0f) corrected += 360.0f;
+    }
+    write_time(now, corrected, false);
 }
 
 static void read_test_time(void) {
@@ -285,7 +318,7 @@ static void hold_time(float *now) {
         float speed, stopped = 0;
         if (!control_mem_peek(tm + 0xc4, &speed, sizeof speed) ||
             !control_mem_poke(tm + 0xc4, &stopped, sizeof stopped)) return;
-        if (!write_time(now, held_tod == 360 ? 0 : held_tod)) {
+        if (!write_time(now, held_tod == 360 ? 0 : held_tod, true)) {
             control_mem_poke(tm + 0xc4, &speed, sizeof speed);
             return;  // The world may expose its TimeMgr before the game-data handles are ready.
         }
@@ -303,7 +336,7 @@ void test_warp_set_hour(float hour) {
     pending_tod = now ? -1 : tod;
     if (!now) return;
     if (held_tod >= 0) hold_time(now);
-    if (!write_time(now, tod == 360 ? 0 : tod)) pending_tod = tod;
+    if (!write_time(now, tod == 360 ? 0 : tod, true)) pending_tod = tod;
 }
 
 // Explicit hold for freeze, goto and test fixtures; a negative hour releases it.
@@ -312,7 +345,7 @@ void test_warp_hold_hour(float hour) {
     float *now = time_of_day();
     if (hour < 0) {
         if (held_tod >= 0 && now) {
-            write_time(now, held_tod == 360 ? 0 : held_tod);
+            write_time(now, held_tod == 360 ? 0 : held_tod, true);
             uint64_t tm = (uintptr_t)now - 0xb8;
             if (frozen_manager == tm) control_mem_poke(tm + 0xc4, &saved_speed, sizeof saved_speed);
         }
@@ -323,7 +356,7 @@ void test_warp_hold_hour(float hour) {
         pending_tod = -1;
         if (now) {
             hold_time(now);
-            write_time(now, held_tod == 360 ? 0 : held_tod);
+            write_time(now, held_tod == 360 ? 0 : held_tod, true);
         }
     }
 }
@@ -346,7 +379,7 @@ void test_warp_frame(uint64_t frame) {
     float *now = time_of_day();
     if (!now) { frozen_manager = 0; return; }
     if (held_tod >= 0) hold_time(now);
-    else if (pending_tod >= 0 && !write_time(now, pending_tod == 360 ? 0 : pending_tod)) return;
+    else if (pending_tod >= 0 && !write_time(now, pending_tod == 360 ? 0 : pending_tod, true)) return;
     pending_tod = -1;
 }
 

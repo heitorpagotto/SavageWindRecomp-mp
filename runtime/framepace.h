@@ -14,6 +14,8 @@ uint64_t framepace_period_ns(void);
 bool framepace_on(void);
 // An event is running: a cutscene, a talk, an item fanfare (the game's event manager has an active event)
 bool framepace_in_event(void);
+// The active event's name, or an empty string.
+const char *framepace_event_name(void);
 // A MessageDialog layout is still drawable, including its closing animation.
 bool framepace_dialogue_ui(void);
 // The start screen or one of its menus is up (a 16:9 layout over pictures of its own)
@@ -24,6 +26,8 @@ bool framepace_dlc_ui(void);
 bool framepace_loading_ui(void);
 // The pause menu's pages or the map are up (16:9 layouts that cover the whole picture)
 bool framepace_menu_ui(void);
+// The quick equipment selector is up.
+bool framepace_quick_ui(void);
 // A shop's panes, where they are: up to max (x, y) pairs in layout units; how many
 int framepace_shop_panes(float *xy, int max);
 // The map is active, rather than the inventory (both use pause state 2).
@@ -39,6 +43,8 @@ int rt_frame_wait(void);
 void rt_vfr_update(uint64_t vfr);
 // The game's frames so far (rt_vfr_update calls, game thread): what the matrices of one frame share (the jitter)
 uint64_t framepace_game_frame(void);
+// Seconds of simulation in the current game update.
+float framepace_game_step_seconds(void);
 uint64_t framepace_shown_frame(void);  // (the game's frames that were presented: one per present, paused too)
 
 // SAVAGEWIND_SCRIPT_CLOCK=1: the frame number test scripts use, in 30ths of a second (once per presented frame);

@@ -1,11 +1,13 @@
 // Cheats > Weather in the Savage Wind overlay, and `weather` (settings.h weather): holds the weather the player picks,
 // or keeps out rain or thunderstorms. No patch in the game's code: once a frame, ksys::world::Manager's current weather
 // is replaced before the game reads it, the way the game's own setWeatherType does (mWeatherType at +0x7d1, its timer
-// at +0x794). A cutscene's own weather (mWeatherSetForDemo at +0x7d6) is left alone, so story scenes keep theirs.
+// at +0x794). A cutscene's own weather (mWeatherSetForDemo at +0x7d6) is left alone, so story scenes keep theirs, and
+// so is a module's (runtime/ext.h weather_owned: multiplayer's host weather).
 #include <stdint.h>
 #include <string.h>
 
 #include "control.h"
+#include "ext.h"
 #include "game_sites.h"
 #include "hle.h"
 #include "settings.h"
@@ -16,7 +18,7 @@ static int logged;  // (changes written to the log this boot: the first few)
 
 void weather_frame(void) {
     int w = g_settings.weather;
-    if (w <= 0 || w >= WEATHER_COUNT || !g_site.world_mgr) return;
+    if (w <= 0 || w >= WEATHER_COUNT || !g_site.world_mgr || rt_ext_weather_owned()) return;
     uint64_t wm = *(uint64_t *)(uintptr_t)g_site.world_mgr;
     if (!wm || !*(uint32_t *)(uintptr_t)(wm + 0x5c0)) return;  // (the world isn't up yet)
     if (*(volatile uint8_t *)(uintptr_t)(wm + 0x7d6)) return;   // (a cutscene's weather)

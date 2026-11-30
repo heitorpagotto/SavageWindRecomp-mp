@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "../nvn/output_scale.h"
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -27,6 +29,9 @@ void menu_render(id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> targ
 void menu_render(void *cmd, uint32_t target_w, uint32_t target_h);
 bool menu_render_needed(void);  // menu_render would draw something (it records into cmd itself: the recorder drains first)
 #endif
+// Render thread, before menu_render: where the game picture is and the world camera, for a module's overlay
+// (runtime/ext.h; output NULL: none this frame, view_projection NULL: no camera)
+void menu_overlay_set(const OutScale *output, const float *view_projection);
 
 #ifdef __cplusplus
 }

@@ -31,6 +31,69 @@ int ui_layout_map_mode(uint64_t screen) {
     return frame == 0 ? 1 : frame == end ? 0 : -1;
 }
 
+static uint64_t app_map_screen(void) {
+    if (strcmp(g_game_version, "1.9.0") || !g_site.screen_mgr) return 0;
+    uint64_t manager = LD64(g_site.screen_mgr);
+    if (!ui_range(manager, 0x38)) return 0;
+    uint32_t count = LD32(manager + 0x28);
+    uint64_t screens = LD64(manager + 0x30);
+    if (count <= 0x2f || count > 256 || !ui_range(screens, 8 * count) || LD64(screens + 8 * 0x2f)) return 0;
+    uint64_t screen = LD64(screens + 8 * 0x2a);
+    return ui_range(screen, 0x3710) && LD8(screen + 0xfe) == 2 ? screen : 0;
+}
+
+bool ui_layout_world_map_view(float view[3]) {
+    uint64_t screen = app_map_screen();
+    if (!screen || ui_layout_map_mode(screen) != 1) return false;
+
+    // The native map transform, also used for cursor navigation in pc_cursor.c.
+    uint64_t map = LD64(screen + 0x3628);
+    uint64_t data = ui_range(map, 0x8e0) ? LD64(map + 0x8d8) : 0;
+    if (!ui_range(data, 0x87c)) return false;
+    memcpy(view, (const void *)(uintptr_t)(data + 0x870), 3 * sizeof *view);
+    view[2] *= 2.0f;  // AppMap uses two map units per world metre.
+    return isfinite(view[0]) && isfinite(view[1]) && isfinite(view[2]) && view[2] > 0;
+}
+
+static uint64_t child_pane(uint64_t parent, const char *name) {
+    if (!ui_range(parent, 0xd0)) return 0;
+    uint64_t head = parent + 0x20;
+    uint64_t node = LD64(head + 8);
+    for (unsigned i = 0; i < 32 && node != head && ui_range(node - 8, 0xd0); i++, node = LD64(node + 8)) {
+        uint64_t pane = node - 8;
+        if (!memcmp((const void *)(uintptr_t)(pane + 0xb8), name, strlen(name) + 1)) return pane;
+    }
+    return 0;
+}
+
+bool ui_layout_minimap_view(float transform[6], float mask[3]) {
+    uint64_t screen = app_map_screen();
+    if (!screen || ui_layout_map_mode(screen) != 0 || !LD8(screen + 0x100) || LD8(screen + 0x102)) return false;
+    uint64_t layout = LD64(screen + 0x30);
+    uint64_t root = ui_range(layout, 0x20) ? LD64(layout + 0x18) : 0;
+    uint64_t hud = child_pane(root, "N_InOut_00");
+    uint64_t mask_pane = child_pane(hud, "N_Cut_00");
+    uint64_t capture = child_pane(child_pane(hud, "N_Cut_01"), "P_MapCapture_00");
+    if (!mask_pane || !capture || !(LD8(capture + 0x58) & 1) || LD8(capture + 0x5a) < 0x80) return false;
+
+    uint64_t map = LD64(screen + 0x3628);
+    uint64_t pane = ui_range(map, 0x140) ? LD64(map + 0x138) : 0;
+    if (!ui_range(pane, 0xd0) ||
+        memcmp((const void *)(uintptr_t)(pane + 0xb8), "N_MapT_00", sizeof "N_MapT_00")) return false;
+    // The tile pane already includes camera rotation, the map's scroll and the minimap zoom.
+    const float *matrix = (const float *)(uintptr_t)(pane + 0x70);
+    for (unsigned row = 0; row < 2; row++) {
+        transform[3 * row] = matrix[4 * row] * 2;
+        transform[3 * row + 1] = matrix[4 * row + 1] * -2;
+        transform[3 * row + 2] = matrix[4 * row + 3];
+    }
+    mask[0] = *(float *)(uintptr_t)(capture + 0x7c);
+    mask[1] = *(float *)(uintptr_t)(capture + 0x8c);
+    mask[2] = *(float *)(uintptr_t)(mask_pane + 0x50) * 0.5f;
+    for (unsigned i = 0; i < 6; i++) if (!isfinite(transform[i])) return false;
+    return isfinite(mask[0]) && isfinite(mask[1]) && mask[2] > 0 && mask[2] < 200;
+}
+
 static _Thread_local unsigned pane_draw_depth, layout_kind;  // (the scope of the layout being drawn, and its screen:)
 static _Thread_local uint64_t layout_screen;
 static _Thread_local bool layout_is_minimap;

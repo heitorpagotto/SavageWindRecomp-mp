@@ -98,6 +98,101 @@ def _quick_drop_tick(gen, a):
     assert _word(gen, a) == _sub_sp(0x60), hex(_word(gen, a))
     return ('{ extern void quick_drop_action_tick(Cpu *); quick_drop_action_tick(c); c->sp -= 0x60; }')
 
+def _mp_presence_tick(gen, a):
+    assert _word(gen, a) == 0xa9027bfd, hex(_word(gen, a))  # stp x29, x30, [sp, #0x20]
+    return ('{ extern void rt_mp_presence_tick(Cpu *); rt_mp_presence_tick(c); '
+            'ST64(c->sp + 0x20, c->x[29]); ST64(c->sp + 0x28, c->x[30]); }')
+
+
+def _mp_environment_pause(gen, a):
+    assert _word(gen, a) == 0x36000080, hex(_word(gen, a))  # tbz w0, #0, a + 0x10
+    return ('{ extern int rt_mp_environment_during_pause(void); '
+            f'if (!(c->x[0] & 1) || rt_mp_environment_during_pause()) goto L_{a + 0x10:x}; }}')
+
+
+def _mp_ragdoll_palette(gen, a):
+    assert _word(gen, a) == 0xf9402408, hex(_word(gen, a))  # ldr x8, [x0, #0x48]
+    return ('{ extern void rt_mp_ragdoll_palette(uint64_t); rt_mp_ragdoll_palette(c->x[0]); '
+            'c->x[8] = LD64(c->x[0] + 0x48); }')
+
+
+def _mp_weather_current(gen, a):
+    assert _word(gen, a) == 0xb9478001, hex(_word(gen, a))  # ldr w1, [x0, #0x780]
+    return ('{ extern int rt_mp_weather_current(Cpu *); int weather = rt_mp_weather_current(c); '
+            'if (weather >= 0) { c->x[0] = (uint32_t)weather; return; } '
+            'c->x[1] = LD32(c->x[0] + 0x780); }')
+
+
+def _mp_weather_icon(gen, a):
+    assert _word(gen, a) == 0x39400100, hex(_word(gen, a))  # ldrb w0, [x8]
+    return ('{ extern int rt_mp_weather_icon(Cpu *); int weather = rt_mp_weather_icon(c); '
+            'c->x[0] = weather >= 0 ? (uint32_t)weather : LD8(c->x[8]); }')
+
+
+def _mp_weather_refresh(gen, a):
+    assert _word(gen, a) == 0xaa0003f3, hex(_word(gen, a))  # mov x19, x0
+    return ('{ extern void rt_mp_weather_refresh(Cpu *, uint64_t); '
+            'rt_mp_weather_refresh(c, c->x[0]); c->x[19] = c->x[0]; }')
+
+
+def _mp_weather_scroll(gen, a):
+    assert _word(gen, a) == 0xf940a660, hex(_word(gen, a))  # ldr x0, [x19, #0x148]
+    return 'c->x[0] = (c->x[1] & 2) ? 0 : LD64(c->x[19] + 0x148);'
+
+
+def _mp_armor_load(gen, a):
+    assert _word(gen, a) == _sub_sp(0x100), hex(_word(gen, a))
+    return ('extern uint32_t rt_mp_armor_spawn_dye(uint64_t actor, uint64_t args); '
+            'uint32_t armor_spawn_dye = rt_mp_armor_spawn_dye(c->x[0], c->x[1]); c->sp -= 0x100;')
+
+
+def _mp_item_drop_ready(gen, a):
+    assert _word(gen, a) == 0x910e62c1, hex(_word(gen, a))  # add x1, x22, #0x398
+    return ('{ extern void rt_mp_item_drop_ready(uint64_t, int); rt_mp_item_drop_ready(c->x[22], 0); '
+            'c->x[1] = c->x[22] + 0x398; }')
+
+
+def _mp_take_material(gen, a):
+    assert _word(gen, a) == 0xd100c3ff
+    return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
+            'if (rt_mp_take(LD64(c->x[0] + 8), 0, 0)) return; c->sp -= 0x30; }')
+
+
+def _mp_take_weapon(gen, a):
+    assert _word(gen, a) == 0xa9bd7bfd
+    return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
+            'if (rt_mp_take(c->x[0], 1, (uint32_t)c->x[1])) return; '
+            'c->sp -= 0x30; ST64(c->sp, c->x[29]); ST64(c->sp + 8, c->x[30]); }')
+
+
+def _mp_take_event(gen, a):
+    assert _word(gen, a) == 0xa9be7bfd
+    return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
+            'if (rt_mp_take(LD64(c->x[0] + 8), 2, 0)) { c->x[0] = 0; return; } '
+            'c->sp -= 0x20; ST64(c->sp, c->x[29]); ST64(c->sp + 8, c->x[30]); }')
+
+
+def _mp_take_discovery(gen, a):
+    assert _word(gen, a) == 0xb40001c0 and _word(gen, a + 0x38) == 0xd65f03c0
+    return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
+            'if (!c->x[0] || rt_mp_take(c->x[0], 3, (uint32_t)c->x[1])) return; }')
+
+
+def _mp_equipped_item_drop(gen, a):
+    assert _word(gen, a) == 0xf942cc08, hex(_word(gen, a))  # ldr x8, [x0, #0x598]
+    return ('{ extern void rt_mp_item_drop_ready(uint64_t, int); rt_mp_item_drop_ready(c->x[0], 1); '
+            'c->x[8] = LD64(c->x[0] + 0x598); }')
+
+
+def _mp_armor_texture_frame(gen, a):
+    assert _word(gen, a) == 0xb9439b88, hex(_word(gen, a))  # ldr w8, [x28, #0x398]
+    return ('c->x[8] = armor_spawn_dye == UINT32_MAX ? LD32(c->x[28] + 0x398) : armor_spawn_dye;')
+
+
+def _mp_armor_material_frame(gen, a):
+    assert _word(gen, a) == 0xbd43e380, hex(_word(gen, a))  # ldr s0, [x28, #0x3e0]
+    return ('c->v[0] = armor_spawn_dye == UINT32_MAX ? LD32(c->x[28] + 0x3e0) : armor_spawn_dye;')
+
 
 def _quick_drop_actor_call(gen, a):
     assert _word(gen, a) == 0xd63f0100, hex(_word(gen, a))  # blr x8
@@ -1586,6 +1681,22 @@ PATCHES = {
     'replace_toast_tail_b': _replace_toast_exit,
     'replace_ui_draw': _replace_ui_draw,
     'quick_drop_tick': _quick_drop_tick,
+    'mp_presence_tick': _mp_presence_tick,
+    'mp_ragdoll_palette': _mp_ragdoll_palette,
+    'mp_environment_pause': _mp_environment_pause,
+    'mp_weather_current': _mp_weather_current,
+    'mp_weather_icon': _mp_weather_icon,
+    'mp_weather_refresh': _mp_weather_refresh,
+    'mp_weather_scroll': _mp_weather_scroll,
+    'mp_item_drop_ready': _mp_item_drop_ready,
+    'mp_take_material': _mp_take_material,
+    'mp_take_weapon': _mp_take_weapon,
+    'mp_take_event': _mp_take_event,
+    'mp_take_discovery': _mp_take_discovery,
+    'quick_drop_actor_method': _mp_equipped_item_drop,
+    'mp_armor_load': _mp_armor_load,
+    'mp_armor_texture_frame': _mp_armor_texture_frame,
+    'mp_armor_material_frame': _mp_armor_material_frame,
     'quick_drop_actor_call': _quick_drop_actor_call,
     'quick_sort_enter': _quick_sort_enter,
     'quick_sort_menu': _quick_sort_menu,

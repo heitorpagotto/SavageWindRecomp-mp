@@ -148,8 +148,7 @@ static unsigned char *font_archive(size_t *size) {
 static std::vector<Cell> g_game_cells;  // (game_fonts_add's glyphs, until game_fonts_fill)
 
 void game_fonts_add(ImFontAtlas *atlas, const char *const *fonts, int n, const unsigned *chars, int nchars, ImFont **out) {
-    for (int i = 0; i < n; i++) out[i] = nullptr;
-    g_game_cells.clear();
+    for (int i = 0; i < n; i++) out[i] = nullptr;  // (cells add up until game_fonts_fill: several overlays per atlas)
     size_t size;
     unsigned char *archive = font_archive(&size);
     if (!archive) return;
