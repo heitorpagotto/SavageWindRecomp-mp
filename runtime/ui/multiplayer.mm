@@ -13,6 +13,7 @@
 #include <cfloat>
 #include <stdio.h>
 #include <string.h>
+#include <vector>
 extern "C" {
 #include "../ext.h"
 #include "../rt.h"
