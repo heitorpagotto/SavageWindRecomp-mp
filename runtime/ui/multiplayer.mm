@@ -174,7 +174,9 @@ static void indicators_draw(const SwmpIndicatorOverlay &overlay, float scale) {
         const ImVec2 point(overlay.points[i][0], overlay.points[i][1]);
         const char *name = overlay.names[i];
         if (!overlay.map) {
-            overhead_name_draw(draw, g_name_font, name, point, scale);
+            // (the name font only while it is in the atlas: the menu builds it again for a language or other glyphs)
+            ImFont *name_font = ImGui::GetIO().Fonts->Fonts.contains(g_name_font) ? g_name_font : nullptr;
+            overhead_name_draw(draw, name_font, name, point, scale);
             continue;
         }
         const ImVec2 text = font->CalcTextSizeA(size, FLT_MAX, 0, name);

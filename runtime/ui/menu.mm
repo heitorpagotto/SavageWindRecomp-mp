@@ -3044,7 +3044,7 @@ static int game_pages(UiNavPage *out) {
     // (Cheats, Teleport: only when started with -dev or SAVAGEWIND_DEV=1: cheats are developer mode, as the
     // console's give, tp and time)
     if (control_enabled()) out[n++] = {10, "Cheats", ICON_MAGIC, 0, true}, out[n++] = {11, "Teleport", ICON_LOCATION, 0, true};
-    for (int i = 0; i < rt_ext_page_count() && n < 6; i++) {  // (a module's pages: runtime/ext.h)
+    for (int i = 0; i < rt_ext_page_count() && n < 7; i++) {  // (a module's pages, room left for the 8 settings and Quit)
         const RtExt *ext = rt_ext_page(i);
         out[n++] = {MENU_EXT_PAGE + i, ext->page_name, ext->page_icon, 0, true};
     }
@@ -3372,7 +3372,7 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool gyro_scene_show;
     float pointer_box[4];
     bool pointer_hover;
-    if (!menu_draws(&pointer_hover, pointer_box, &gyro_scene_show, &gyro_scene)) {
+    if (!menu_draws(&pointer_hover, pointer_box, &gyro_scene_show, &gyro_scene) && !g_overlay_on) {  // (or a module's overlay)
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }

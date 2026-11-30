@@ -78,6 +78,30 @@ Getters were renamed from `fs_multiplayer_*` to `swmp_romfs_*`.
   (0 missing, 0 unused).
 - Not run: the Windows build, `make gen` and the gamelib against 0.7.0's `-O2` generator, and gameplay.
 
+## Follow-up (2026-11-30): review fixes and a Linux smoke run
+
+Fixes in the working tree (not committed):
+- `runtime/ui/menu.mm`: `menu_render` returned early unless the F1 menu had something of its own to draw, so the
+  multiplayer overlay (names, markers, notices) would never show by itself. It now also draws while
+  `g_overlay_on`.
+- `runtime/ui/multiplayer.mm`: the name font is used only while it's still in the current atlas.
+- `runtime/ui/menu.mm`: the sidebar has room for module pages next to the developer pages (`n < 7`).
+
+Linux single-instance run (RTX 3070 Ti, 60 FPS cap, BOTW 1.9.0 + DLC 3.0, no peer):
+- The game code came from the player's own exefs, inside the container, into `build/mp070-check/generated`
+  (337 sites). `swgame.so` ID `7b67c3adb62784f9` matches the app.
+- Scratch data root `build/mp070-run`: game folders symlinked, a copy of the whole `save/save_0` (slot 0
+  alone leaves the title without Continue), and its own savagewind.ini. Screenshots go to
+  `<data root>/build/frames`.
+- Log: `remote Link interaction resources ready`, 194 equipment aliases, 305 item aliases, 632 new RomFS
+  files, `game fonts for the overlay`. With `SAVAGEWIND_INPUT=1200:A:8,1500:A:8,1800:A:8` and
+  `SAVAGEWIND_TEST_WARP=plateau`, Link loaded into MainField/D-6 (about 588k draws per log line). It ran for
+  about 60 s in the world with no errors and no crash.
+- The player's session has `SAVAGEWIND_ROMFS_OVERLAY=~/.local/share/SWMM/overlay` (left by old SWMM's loader:
+  5 files in Pack, System, aoc). Every run had that layer, and the remote Link files were still made.
+- Not seen: `start_at_continue = 1` stayed on the title with Continue selected. The F1 page didn't show up in
+  the frame screenshots, which seem to capture only the game picture. Check the page in a visible window.
+
 ## Next
 
 1. Windows: `bash build.sh windows --game <extracted>` (regenerates the game code: 0.7.0 builds it with `-O2`
