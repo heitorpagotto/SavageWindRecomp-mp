@@ -3,11 +3,14 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-Usage: bash build.sh [linux | windows [--game GAME_FOLDER | --app-only]]
+Usage: bash build.sh [linux | windows [--game GAME_FOLDER | --app-only] | windows-portable]
 With no arguments, choose a platform from the menu.
 Linux: x86-64 AppImage via Podman, under build/dist/.
 Windows: native UCRT64 build, under build/windows-local/.
          Default game folder: extracted/. Set JOBS to change the build job count.
+Windows Portable: optimized release ZIP (PGO + ThinLTO when the installed Clang reads
+         the bundled profile), under build/dist/. Extract it and run savagewind.exe; the
+         start screen builds the game library from the player's own files. No game code inside.
 USAGE
 }
 
@@ -173,13 +176,95 @@ build_windows() {
     printf 'Runtime DLLs, UI fonts and game setup tools staged next to savagewind.exe.\n'
 }
 
+build_windows_portable() {
+    (( $# == 0 )) || { usage >&2; exit 2; }
+    case $(uname -s) in
+        MSYS*|MINGW*) ;;
+        *) echo 'Build the Windows portable ZIP on an x86-64 Windows host using build.bat or Windows Bash.' >&2; exit 1 ;;
+    esac
+    if [[ $(uname -m) != x86_64 ]]; then
+        echo 'The Windows portable build requires x86-64 MSYS2 UCRT64.' >&2
+        exit 1
+    fi
+    # make dist refuses these too, but only after the long dependency builds.
+    if [[ -f extracted/romfs/Pack/Bootup.pack || -f runtime/game_place_table.inc ]]; then
+        echo 'Use a source-only checkout for packaging. This checkout has game data used by the place table build.' >&2
+        exit 1
+    fi
+
+    if ! windows_tools_ready || ! command -v nasm >/dev/null; then
+        if [[ ${SAVAGEWIND_WINDOWS_SETUP_DONE:-} == 1 ]]; then
+            echo 'Windows build prerequisites are still unavailable after setup. See docs/BUILD-windows.md.' >&2
+            exit 1
+        fi
+        command -v powershell.exe >/dev/null || { echo 'Windows PowerShell is required for setup.' >&2; exit 1; }
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w tools/setup_windows.ps1)"
+        export SAVAGEWIND_WINDOWS_SETUP_DONE=1
+        export MSYSTEM=UCRT64 CHERE_INVOKING=1
+        exec /c/msys64/usr/bin/bash.exe -l ./build.sh windows-portable
+    fi
+
+    local rtc_prefix pgo shim_dir keep_dir entry zip
+    export JOBS=${JOBS:-8}
+    export MP_RTC_PREFIX=build/multiplayer-deps
+    rtc_prefix="$PWD/$MP_RTC_PREFIX"
+    CC=clang CXX=clang++ sh tools/build_multiplayer_deps.sh "$rtc_prefix"
+    export PATH="$rtc_prefix/bin:$PATH"
+
+    # LGPL FFmpeg, the frozen generator and the compiler the start screen builds the game library with.
+    make deps-windows
+    PYINSTALLER_CONFIG_DIR="$PWD/build/pyinstaller-cache" make gen-helper
+    ZIG_TARGET=x86_64-windows bash tools/fetch_zig.sh
+    if [[ ! -f build/fsr-dlls/amd_fidelityfx_loader_vk.dll ]]; then
+        tools/venv/Scripts/python.exe tools/fetch_fsr_dlls.py ||
+            echo 'AMD FSR 4 DLLs could not be downloaded; the ZIP will not include them.' >&2
+    fi
+
+    # The bundled runtime profile only fits the Clang that wrote it (tools/pgo/README.md).
+    pgo=use
+    if ! printf 'int main(void) { return 0; }\n' |
+            clang -O2 -fprofile-instr-use=tools/pgo/runtime.profdata -x c -c - -o /dev/null >/dev/null 2>&1; then
+        echo 'The installed Clang cannot read tools/pgo/runtime.profdata; building with ThinLTO only.' >&2
+        pgo=
+    fi
+
+    # make dist writes the update manifest with python3, which MSYS2 UCRT64 setup does not install.
+    if ! python3 -c '' >/dev/null 2>&1; then
+        shim_dir="$PWD/build/portable-bin"
+        mkdir -p "$shim_dir"
+        printf '#!/bin/sh\nexec %q "$@"\n' "$PWD/tools/venv/Scripts/python.exe" > "$shim_dir/python3"
+        chmod +x "$shim_dir/python3"
+        export PATH="$shim_dir:$PATH"
+    fi
+
+    # make dist recreates build/dist/. Keep anything else there, such as an AppImage.
+    keep_dir=
+    if [[ -d build/dist ]]; then
+        keep_dir=$(mktemp -d build/dist-keep.XXXXXX)
+        for entry in build/dist/* build/dist/.[!.]*; do
+            [[ -e $entry && ${entry##*/} != 'Savage Wind' ]] || continue
+            mv -- "$entry" "$keep_dir/"
+        done
+        trap "$(printf 'mkdir -p build/dist; for e in %q/* %q/.[!.]*; do [ -e "$e" ] && mv -n -- "$e" build/dist/; done; rmdir -- %q' \
+            "$keep_dir" "$keep_dir" "$keep_dir")" EXIT
+    fi
+
+    make dist DIST_PGO="$pgo" DIST_LTO=thin MP_RTC_PREFIX="$MP_RTC_PREFIX"
+
+    zip="build/dist/SavageWind-$(make -s print-version)-windows.zip"
+    [[ -f $zip ]] || { echo "Expected $zip after make dist." >&2; exit 1; }
+    printf 'Windows portable ZIP: %s\n' "$zip"
+    printf 'Extract it to a writable folder and run savagewind.exe.\n'
+}
+
 if (( $# == 0 )); then
-    printf 'Choose a build platform:\n  1  Linux (AppImage)\n  2  Windows\n'
-    printf 'Platform [1/2]: '
+    printf 'Choose a build platform:\n  1  Linux (AppImage)\n  2  Windows\n  3  Windows Portable (ZIP)\n'
+    printf 'Platform [1/2/3]: '
     IFS= read -r platform || exit 1
     case $platform in
         1) set -- linux ;;
         2) set -- windows ;;
+        3) set -- windows-portable ;;
         *) usage >&2; exit 2 ;;
     esac
 fi
@@ -189,6 +274,7 @@ shift
 case ${platform,,} in
     linux) build_linux "$@" ;;
     windows) build_windows "$@" ;;
+    windows-portable) build_windows_portable "$@" ;;
     --help|-h) usage ;;
     *) usage >&2; exit 2 ;;
 esac

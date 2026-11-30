@@ -32,6 +32,13 @@ that mode directly. Set `JOBS=4` before the command if the compiler runs out of 
 `build/windows-local/`. The script stages the runtime DLLs for Explorer launches and the compiler, generator,
 and build headers for **Set up game files**. To play with game files stored elsewhere, follow the launch step below.
 
+The Windows Portable target (`windows-portable`, menu option 3) builds the release ZIP that players
+extract and run: `build/dist/SavageWind-<version>-windows.zip`. It runs the setup check, builds the LGPL
+FFmpeg, the generator helper and the compiler, downloads AMD's FSR 4 DLLs when it can, and runs `make dist`
+with PGO and ThinLTO. If the installed Clang cannot read `tools/pgo/runtime.profdata`, it builds with ThinLTO
+only. It contains no game code and needs a source-only checkout. Other files in `build/dist/`, such as an
+AppImage, are kept.
+
 The manual steps below give the individual build commands and include the optional Windows ZIP workflow.
 
 ## Multiplayer build compatibility
