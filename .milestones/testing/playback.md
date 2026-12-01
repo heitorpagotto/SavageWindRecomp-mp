@@ -1,5 +1,53 @@
 # Movement and animation playback
 
+## Held weapon on the hand, slope slides, and armor cloth coverage
+
+- Setup (2026-12-01): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, driver 620.73.04, gamelib
+  `1c66827b18bd503a`, two local peers through `build/m28-bombs/gear_duo.py`.
+- Floating weapon (30 FPS cap, `save_gear`, Windcleaver):
+  - The sender's weapon matched `Weapon_R` exactly through every S1/SF frame (gap 0.0000 in 1006
+    samples), so the sender's `weapon_in_hand` was not the cause.
+  - On the receiver, the alias was 0.1–1.9 m from the proxy's hand during S1/SF (`[rhand]`). In the
+    skinning hook, the weapon's bone 0 equalled the previous tick's placement and the proxy's hand
+    equalled this tick's.
+  - After the fix, the hook corrected every weapon palette (250 of 250, none skipped). The proxy's
+    palette always came first. Screenshots (`ghand6` with the fix, `ghand7` without, same framing):
+    without the fix the sword hung away from the hands in the SF frame, with it the sword stayed in the
+    hands in all 15 frames.
+- Final build (`ghf_*`, 30 FPS cap, `[handfix]` counter in the patched fixture copy only): Windcleaver,
+  Traveler's Sword and Traveler's Spear swings and combos each had 400 of 400 weapon palettes corrected,
+  none skipped. The largest moves were 1.84, 1.85 and 1.60 m. The spear and sword stayed in hand in
+  the screenshots.
+- Three peers (`gtrio1`, `gear_trio.py`, 30 FPS cap): Windcleaver host, spear client, sword third.
+  Each peer logged both remote Links, their weapons and all three armor pieces as ready. Palettes
+  corrected: host 300, client 400, third 600 (two armed remotes), none skipped. No crash or fatal line.
+- Slide (30 FPS cap, Kakariko bank at 1831.3, 222, 1001.8):
+  - Forward: the sender traced `Slide|Slide_F_0` → `SlideForward` and `SlideLand|Slide_Land_F` →
+    `SlideLandForward`. The receiver played Fall, Land, `SlideForward`, `SlideLandForward`, Idle.
+  - Backward (`gslide5`, host turned uphill before the drop): `Slide_B_50`/`Slide_B_0` →
+    `SlideBack`, then `Slide_Land_B_50` → `SlideLandBack`. The receiver played both, and a screenshot
+    shows the backward skid.
+  - Brake did not occur. With the stick held during the slide, Link walked off the shallow bank.
+- Cloth (60 FPS cap, host on CPUs 0–7, client on 8–15, eight host circles, the last 40 s of the
+  client's `[vk]` lines):
+
+  | Run | Save | Cloth | Remote present | Mean FPS | Mean max frame |
+  | --- | --- | --- | --- | --- | --- |
+  | `gpin_on1` | Hylian | on | yes | 18.9 | 170 ms |
+  | `gpin_off1` | Hylian | off | yes | 19.9 | 165 ms |
+  | `gpin_on3` | Hylian | on | yes | 20.4 | 169 ms |
+  | `gset14` | set 014 | on | yes | 19.3 | 168 ms |
+  | `gpin_off3` | Hylian | off | intermittent | 47.2 | 66 ms |
+
+  `gpin_off3` held 60 FPS (17–18 ms) while the remote was removed and dropped to 8–11 FPS (160–200 ms)
+  while it was present. The `gpin_*2` runs never connected and are excluded. Physics objects on the
+  receiver: Hylian head and upper, set 014 head, upper and lower (the native lower has physics too), and
+  the default hair (`save_bare`).
+- Unit and build: `test-multiplayer`, `test-multiplayer-animations` (eight slide cases),
+  `test-multiplayer-direct`, `test-multiplayer-webrtc`, `test_game_sites.py`, `test_layout.py`,
+  `git diff --check`.
+- Not checked: Windows, 90/120 FPS, the brake clips in play, and the stall source.
+
 ## Slope gaits, large-sword charge styles, swing trails, and armor cloth
 
 - Setup (2026-12-01): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, driver 620.73.04, gamelib

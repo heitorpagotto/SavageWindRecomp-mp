@@ -1,6 +1,55 @@
 # Current multiplayer handoff
 
-## Slope gaits, large-sword charges, swing trails, and armor cloth (uncommitted, Linux)
+## Held weapon on the hand, slope slides, and armor cloth coverage (uncommitted, Linux)
+
+- **Protocol is now 22** (six new action values). Rebuild both peers. No site change, so the gamelib
+  ID is unchanged.
+- **Floating large sword fixed.** The weapon alias's model builds its bones from the actor matrix of the
+  previous presence tick. The proxy's palette already has this frame's hand, so fast swings left the
+  Windcleaver 0.1–1.9 m off the hands. A placement made during the presence tick cannot catch up. The
+  skinning hook (`rt_mp_ragdoll_palette`) now records the proxy's `Weapon_R` and moves the weapon's
+  bones onto it in the same frame. The proxy's palette always ran before the weapon's (200 of 200).
+- **Slide mapped.** Native `Slide`/`SlideLand` now play `Slide_F_50`/`Slide_B_50`, their `_Brake_50`
+  variants, and `Slide_Land_F_50`/`B_50`. The base clip picks the facing and the brake. These used to
+  play Idle.
+- **Armor cloth on other sets.** 317 armor packs carry cloth (`.hkcl`). The Hylian set (head and upper),
+  set 014 (head, upper and lower) and the default hair built physics objects on the receiver, matching
+  the native armor.
+- **Cloth cost.** No measurable cost: the receiver ran at 18.9 and 20.4 FPS with cloth and 19.9 FPS
+  without, at a 60 FPS cap with the peers pinned to separate cores. The receiver dropped from 60 FPS to
+  8–30 FPS, with 160–200 ms frames every few seconds, whenever a remote Link was present. That happened
+  with or without cloth. It is not explained yet: the remote itself, or the host sharing the laptop GPU.
+- **Checked on Linux** (BOTW 1.9.0, RTX 4050, 30 and 60 FPS caps, two local peers): the four
+  multiplayer tests (new slide cases), `test_game_sites.py`, `test_layout.py`, `git diff --check`.
+  Before/after Windcleaver S1/SF screenshots: the sword left the hand in the SF frame without the fix and
+  stayed on it with the fix. The final build replayed the Windcleaver, Traveler's Sword and Traveler's
+  Spear: every weapon palette was corrected (400 of 400 each, none skipped, moves up to 1.85 m), and the
+  spear and sword stayed in hand in screenshots.
+- **Three peers** (Windcleaver host, spear client, sword third, both swinging at once): every peer
+  spawned both remotes with their weapons and armor. The hook corrected 300, 400 and 600 palettes with
+  none skipped (the third had two armed remotes). No crash.
+- **Slides in play** (Kakariko bank): forward (`Slide_F_0` → `SlideForward`, `SlideLandForward`) and
+  backward (`Slide_B_50` → `SlideBack`, `Slide_Land_B_50` → `SlideLandBack`, with a screenshot of the
+  backward skid).
+- **Not checked:** Windows. Braking in play: the bank is too shallow, and holding the stick makes Link
+  walk off instead of braking. Brake is covered by the unit tests only.
+- **Next:** Windows build and a two-peer check of the hand fix and slides. Find the cause of the
+  receiver's stalls while a remote is present (profile one peer with the other on another machine).
+  Then the remaining large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
+  [Implementation](handoff/playback.md#held-weapon-on-the-hand-slope-slides-and-armor-cloth-coverage)
+  [Verification](testing/playback.md#held-weapon-on-the-hand-slope-slides-and-armor-cloth-coverage)
+- **Harness additions** (ignored, local, `build/m28-bombs/`): `gear_duo.py` takes `HAND=1` (sender
+  `[hand]` and receiver `[rhand]` weapon-to-hand gaps), `NOFIX=1` (needs a temporary runtime switch; the
+  switch is removed), `NOCLOTH=1` (same), and a `drop x,y,z` step that films a landing. `peers.py` pins a
+  peer with `PIN_HOST`/`PIN_CLIENT` (taskset CPU lists). Saves `save_hylian`, `save_set14`, `save_bare`.
+  Kakariko slide: `OBS=1836.5,996.5 gear_duo.py goto 1831.0,218,999.5 face drop 1831.3,222,1001.8`.
+  `backdrop x,y,z dx dz bx bz` turns the host with the stick first: `0 1` (uphill there) gives `Slide_B`.
+  `gear_trio.py` runs three armed peers (`Peer(save=...)` per peer). `handrun.sh` replays the three
+  weapon families. `fixture/mkpatched.sh` adds a `[handfix]` counter (corrected, skipped, largest move)
+  to the patched copy only.
+  The `gpin_*2` runs never connected; check `remote animation` lines before trusting a cost run.
+
+## Slope gaits, large-sword charges, swing trails, and armor cloth (committed `4eadf86`, Linux)
 
 - **Protocol is now 21** (trail bit in the weapon-state byte, new action values). Rebuild both peers.
   There is no site change, so the gamelib ID is unchanged.
@@ -24,10 +73,7 @@
   show the katana hold, the trail on a Traveler's Sword, and the cap cloth.
 - **Not checked:** Windows, other frame-rate caps, three peers, Korok Leaf, a clean screenshot of a
   slope gait (the Kakariko test spot is beside water), and the cost of more cloth actors.
-- **Found, not fixed:** the remote Windcleaver sometimes floats away from the hands during S1/SF
-  swings. Native `Slide` on very steep ground maps to Idle.
-- **Next:** Windows build and two-peer check of all four. Then the floating large sword, then `Slide`
-  and the remaining large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
+- **Found:** the floating Windcleaver and the `Slide` gap, both fixed in the entry above.
   [Implementation](handoff/playback.md#slope-gaits-large-sword-charge-styles-swing-trails-and-armor-cloth)
   [Verification](testing/playback.md#slope-gaits-large-sword-charge-styles-swing-trails-and-armor-cloth)
 - **Harness additions** (ignored, local, `build/m28-bombs/`): `tools/mksave_gear.py` (a save with pouch
@@ -414,7 +460,7 @@ Checkpoint `e45852a` on `multiplayer/windows-test`, 2026-11-27.
 
 ## Matching Windows build
 
-Both peers need matching protocol 21 builds. The local Windows app is
+Both peers need matching protocol 22 builds. The local Windows app is
 `build/windows-local/savagewind.exe` for BOTW 1.9.0. Its adjacent gamelib `7fabf547b7759883`
 predates the `mp_effect_matrix` site, so regenerate and rebuild before the next Windows run. The
 Linux build is `build/savagewind` with gamelib `1c66827b18bd503a`. The multiplayer source ID is

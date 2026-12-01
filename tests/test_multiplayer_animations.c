@@ -200,6 +200,15 @@ int main(void) {
     expect_action(swmp_proxy_slope_action(SWMP_PROXY_IDLE, 1), SWMP_PROXY_IDLE);
     expect_action(swmp_proxy_carry_action(SWMP_PROXY_WALK_DOWN, 1), SWMP_PROXY_WALK_HOLD_FEW);
     expect_action(swmp_proxy_carry_action(SWMP_PROXY_DASH_UP, 4), SWMP_PROXY_RUN_HOLD_MANY);
+    // Native Slide on ground too steep to run on. The base clip gives the facing and the brake.
+    expect_action(swmp_proxy_slide_action("Slide", "Slide_F_70"), SWMP_PROXY_SLIDE_FORWARD);
+    expect_action(swmp_proxy_slide_action("Slide", "Slide_B_50"), SWMP_PROXY_SLIDE_BACK);
+    expect_action(swmp_proxy_slide_action("Slide", "Slide_B_Brake_0"), SWMP_PROXY_SLIDE_BRAKE_BACK);
+    expect_action(swmp_proxy_slide_action("Slide", "Slide_F_Brake_50"), SWMP_PROXY_SLIDE_BRAKE_FORWARD);
+    expect_action(swmp_proxy_slide_action("SlideLand", "Slide_Land_B_50"), SWMP_PROXY_SLIDE_LAND_BACK);
+    expect_action(swmp_proxy_slide_action("SlideLand", "Slide_Land_F"), SWMP_PROXY_SLIDE_LAND_FORWARD);
+    expect_action(swmp_proxy_slide_action("SlippingDown", "Slide_F_50"), SWMP_PROXY_IDLE);
+    expect_action(swmp_proxy_slide_action("Move", "Nml_Move_Run"), SWMP_PROXY_IDLE);
     // The Windcleaver holds its charge. The base clip separates the large-sword charge styles.
     SwmpGearSet cleaver = {.id = {SWMP_GEAR_ID(LSWORD, 74)}};
     expect_action(swmp_proxy_sample_action("CutChargeWait", "", cleaver, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),

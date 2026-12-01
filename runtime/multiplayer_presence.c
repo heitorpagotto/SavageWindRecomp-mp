@@ -64,6 +64,19 @@ static pthread_mutex_t ragdoll_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint ragdoll_peers, aim_peers;
 static RagdollPlayback ragdolls[SWMP_MAX_PEERS];
 
+// The weapon model builds its bones from the actor matrix of the previous presence tick, while the proxy's
+// palette already has this frame's hand. The skinning hook moves the weapon's bones onto that hand.
+typedef struct {
+    uint64_t body, body_resource;
+    RagdollRig weapon;
+    float placed[16], previous[16];  // the weapon actor's matrix from this and the previous tick (column-major)
+    float hand[16];  // Weapon_R from the proxy's palette in hand_frame
+    uint32_t hand_frame;
+} HandPlayback;
+
+static atomic_uint hand_peers, palette_frame;
+static HandPlayback hands[SWMP_MAX_PEERS];
+
 typedef struct {
     uint64_t event;
     uint32_t id;
@@ -81,6 +94,7 @@ typedef struct {
     uint8_t armor_visible, warp_amount;
     bool retained, visible, proxy, has_hand, hold_weapon;
     float hand[12];  // Weapon_R relative to the actor transform of the latest skeleton pose
+    RagdollRig body;
 } Placeholder;
 
 typedef struct {
@@ -228,6 +242,8 @@ RT_ON_RESET(multiplayer_presence_reset) {
     atomic_store(&ragdoll_peers, 0);
     atomic_store(&aim_peers, 0);
     memset(ragdolls, 0, sizeof ragdolls);
+    atomic_store(&hand_peers, 0);
+    memset(hands, 0, sizeof hands);
     memset(gear_slots, 0, sizeof gear_slots);
     memset(gear_storage, 0, sizeof gear_storage);
     memset(item_storage, 0, sizeof item_storage);
@@ -299,8 +315,17 @@ static unsigned posed_peers(void) {
     return atomic_load(&ragdoll_peers) | atomic_load(&aim_peers);
 }
 
+static void clear_hand(uint8_t peer) {
+    if (!(atomic_load(&hand_peers) & (1u << peer))) return;
+    pthread_mutex_lock(&ragdoll_lock);
+    atomic_fetch_and(&hand_peers, ~(1u << peer));
+    hands[peer] = (HandPlayback){0};
+    pthread_mutex_unlock(&ragdoll_lock);
+}
+
 static void retire_gear(Cpu *cpu, uint8_t peer, unsigned kind, uint64_t retry_at) {
     GearActor *slot = &gear_slots[kind][peer];
+    if (kind == SWMP_GEAR_WEAPON) clear_hand(peer);
     if (kind >= SWMP_FIRST_ARMOR_SLOT && (posed_peers() & (1u << peer))) {
         pthread_mutex_lock(&ragdoll_lock);
         ragdolls[peer].armor[kind - SWMP_FIRST_ARMOR_SLOT] = (RagdollRig){0};
@@ -336,6 +361,7 @@ static void retire(Cpu *cpu, uint8_t peer, uint64_t now, const char *reason) {
     Placeholder *slot = &slots[peer];
     clear_ragdoll(peer);
     clear_aim(peer);
+    clear_hand(peer);
     for (unsigned kind = 0; kind < SWMP_VISUAL_SLOTS; kind++)
         if (gear_slots[kind][peer].gear) retire_gear(cpu, peer, kind, now + retry_ns);
     release_actor(cpu, storage + peer * SLOT_SIZE, slot->retained);
@@ -885,6 +911,11 @@ static SwmpProxyAction sample_action(Cpu *cpu, uint64_t actor, uint64_t heap_siz
     }
     if (can_catch && !strcmp(upper, "WeaponThrowCatch")) {
         return swmp_proxy_throw_action(upper, family, 0);
+    }
+    if (!strcmp(g_game_version, "1.9.0")) {
+        SwmpProxyAction slide = swmp_proxy_slide_action(state,
+            animation_clip(animation_track(controller, heap_size), heap_size));
+        if (slide != SWMP_PROXY_IDLE) return slide;
     }
     SwmpProxyAction action = swmp_proxy_sample_action(state, upper, gear, weapon_pose, bow_pose,
                                                       shield_raised, sample->bow_animation, clip_duration);
@@ -2228,7 +2259,7 @@ static void move_gear(Cpu *source, uint64_t actor, const Pose *pose, const SwmpG
     place_gear(source, actor, pose, gear, false);
 }
 
-static void move_on_hand(Cpu *source, uint64_t actor, const Placeholder *link) {
+static void move_on_hand(Cpu *source, uint8_t peer, uint64_t actor, const Placeholder *link) {
     Pose root = link->applied;
     root.position[1] += link->model_lift;
     float transform[12], matrix[12];
@@ -2244,6 +2275,25 @@ static void move_on_hand(Cpu *source, uint64_t actor, const Placeholder *link) {
     cpu.sp -= 0x40;
     memcpy((void *)(uintptr_t)(cpu.sp + 0x10), matrix, sizeof matrix);
     publish_matrix(&cpu, actor, false);
+
+    RagdollRig weapon = g_site.mp_ragdoll_palette && !strcmp(g_game_version, "1.9.0") && link->body.count ?
+        ragdoll_rig(actor, kernel_heap_size()) : (RagdollRig){0};
+    if (!weapon.count) {
+        clear_hand(peer);
+        return;
+    }
+    pthread_mutex_lock(&ragdoll_lock);
+    HandPlayback *play = &hands[peer];
+    if (play->body != link->body.skeleton || play->body_resource != link->body.resource) play->hand_frame = 0;
+    play->body = link->body.skeleton;
+    play->body_resource = link->body.resource;
+    play->weapon = weapon;
+    memcpy(play->previous, play->placed, sizeof play->previous);
+    for (unsigned column = 0; column < 4; column++)
+        for (unsigned row = 0; row < 4; row++)
+            play->placed[column * 4 + row] = row == 3 ? column == 3 : matrix[row * 4 + column];
+    atomic_fetch_or(&hand_peers, 1u << peer);
+    pthread_mutex_unlock(&ragdoll_lock);
 }
 
 static bool retain_actor(Cpu *cpu, uint64_t addr) {
@@ -2632,6 +2682,7 @@ static void sample_proxy_hand(uint64_t actor, Placeholder *slot) {
     const float *hand = bone_matrix(actor, kernel_heap_size(), WEAPON_R_BONE, "Weapon_R");
     const float *root = (const float *)(uintptr_t)(actor + 0x398);
     slot->has_hand = hand != NULL;
+    slot->body = hand ? ragdoll_rig(actor, kernel_heap_size()) : (RagdollRig){0};
     if (!hand) return;
     for (unsigned row = 0; row < 3; row++) {
         for (unsigned column = 0; column < 4; column++) {
@@ -2904,9 +2955,11 @@ static void update_visual(Cpu *cpu, uint8_t peer, unsigned kind, uint64_t now, u
             } else if (id == SWMP_PARAGLIDER_ASSET)
                 move_actor(cpu, actor, &link->applied, 2.0f);
             else if (kind == SWMP_GEAR_WEAPON && link->hold_weapon && link->has_hand)
-                move_on_hand(cpu, actor, link);
-            else
+                move_on_hand(cpu, peer, actor, link);
+            else {
+                if (kind == SWMP_GEAR_WEAPON) clear_hand(peer);
                 move_gear(cpu, actor, &link->applied, &slot->pose);
+            }
             if (slot->effect_key != effect) {
                 update_effect(cpu, actor, &slot->effect, effect);
                 slot->effect_key = effect;
@@ -3288,12 +3341,68 @@ uint32_t rt_mp_armor_spawn_dye(uint64_t actor, uint64_t args) {
     return UINT32_MAX;
 }
 
+// Column-major 4x4 product of two affine matrices.
+static void affine_multiply(float *out, const float *a, const float *b) {
+    float result[16];
+    for (unsigned column = 0; column < 4; column++) {
+        for (unsigned row = 0; row < 3; row++) {
+            float value = column == 3 ? a[12 + row] : 0;
+            for (unsigned k = 0; k < 3; k++) value += a[k * 4 + row] * b[column * 4 + k];
+            result[column * 4 + row] = value;
+        }
+        result[column * 4 + 3] = column == 3;
+    }
+    memcpy(out, result, sizeof result);
+}
+
+static bool affine_inverse(float *out, const float *m) {
+    float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], i = m[10];
+    float det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    if (!(fabsf(det) > 1e-6f)) return false;
+    float inv[9] = {
+        (e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det,
+        (f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det,
+        (d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det,
+    };
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned column = 0; column < 3; column++) out[column * 4 + row] = inv[row * 3 + column];
+        out[12 + row] = -(inv[row * 3] * m[12] + inv[row * 3 + 1] * m[13] + inv[row * 3 + 2] * m[14]);
+        out[row * 4 + 3] = 0;
+    }
+    out[15] = 1;
+    return true;
+}
+
+static void apply_hand_palette(HandPlayback *play, uint64_t skeleton) {
+    uint32_t frame = atomic_load(&palette_frame);
+    uint64_t heap_size = kernel_heap_size();
+    if (skeleton == play->body && LD64(skeleton) == play->body_resource) {
+        uint64_t world = LD64(skeleton + 0x20);
+        if (!heap_object(world, heap_size, SWMP_RAGDOLL_BONES * 64)) return;
+        memcpy(play->hand, (const void *)(uintptr_t)(world + WEAPON_R_BONE * 64), sizeof play->hand);
+        play->hand_frame = frame;
+        return;
+    }
+    if (skeleton != play->weapon.skeleton || LD64(skeleton) != play->weapon.resource || play->hand_frame != frame)
+        return;
+    uint64_t world = LD64(skeleton + 0x20);
+    float inverse[16], correction[16];
+    if (!heap_object(world, heap_size, play->weapon.count * 64) || !affine_inverse(inverse, play->previous)) return;
+    float (*matrix)[16] = (void *)(uintptr_t)world;
+    // The weapon's root bone sits at its actor matrix. Leave a model built from any other placement alone.
+    float dx = matrix[0][12] - play->previous[12], dy = matrix[0][13] - play->previous[13],
+        dz = matrix[0][14] - play->previous[14];
+    if (!(dx * dx + dy * dy + dz * dz < 1e-4f)) return;
+    affine_multiply(correction, play->hand, inverse);
+    for (unsigned bone = 0; bone < play->weapon.count; bone++) affine_multiply(matrix[bone], correction, matrix[bone]);
+}
+
 void rt_mp_ragdoll_palette(uint64_t skeleton) {
 #ifdef SW_MULTIPLAYER
-    if (!posed_peers()) return;
+    if (!posed_peers() && !atomic_load(&hand_peers)) return;
     pthread_mutex_lock(&ragdoll_lock);
     unsigned ragdoll = atomic_load(&ragdoll_peers), aim = atomic_load(&aim_peers);
-    for (unsigned peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+    for (unsigned peer = 0; (ragdoll | aim) && peer < SWMP_MAX_PEERS; peer++) {
         if (!((ragdoll | aim) & (1u << peer))) continue;
         RagdollPlayback *play = &ragdolls[peer];
         const RagdollRig *rig = NULL;
@@ -3306,6 +3415,9 @@ void rt_mp_ragdoll_palette(uint64_t skeleton) {
         else apply_aim_palette(play, rig);
         break;
     }
+    unsigned held = atomic_load(&hand_peers);
+    for (unsigned peer = 0; held && peer < SWMP_MAX_PEERS; peer++)
+        if (held & (1u << peer)) apply_hand_palette(&hands[peer], skeleton);
     pthread_mutex_unlock(&ragdoll_lock);
 #else
     (void)skeleton;
@@ -3320,6 +3432,8 @@ void rt_mp_presence_tick(Cpu *cpu) {
         (cpu->sp & 15) || !guest_range(cpu->sp - 0x80, 0xe0)) return;
 
     uint64_t now = plat_now_ns(), now_ms = now / UINT64_C(1000000);
+    // The skinning hook moves a held weapon only onto a hand from the same frame.
+    atomic_fetch_add(&palette_frame, 1);
     uint64_t player = 0;
     SwmpGearSet gear = {0};
     ItemRef equipped[SWMP_GEAR_SLOTS] = {0};

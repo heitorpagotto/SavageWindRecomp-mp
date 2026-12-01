@@ -21,9 +21,12 @@ Appearance. The owner will validate Linux manually and report issues.
 
 - Check slope gaits, large-sword charge styles, swing trails and armor cloth on Windows and at
   60 FPS. Take a clean slope screenshot on dry ground.
-- Fix the remote large sword drifting off the hands in S1/SF. Map native `Slide`. Add the remaining
-  large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
-  [Checkpoint](handoff/playback.md#slope-gaits-large-sword-charge-styles-swing-trails-and-armor-cloth)
+- Check the held-weapon palette fix and the slide actions (protocol 22) on Windows. Find a slope steep
+  enough to show the slide brake.
+- Find why the receiver stalls (160–200 ms frames) while a remote Link is present. Armor cloth is not
+  the cause.
+- Add the remaining large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
+  [Checkpoint](handoff/playback.md#held-weapon-on-the-hand-slope-slides-and-armor-cloth-coverage)
 
 ## Remote Bomb follow-up
 

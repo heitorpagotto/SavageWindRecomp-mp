@@ -1,5 +1,29 @@
 # Movement and animation playback
 
+## Held weapon on the hand, slope slides, and armor cloth coverage
+
+- **Why the weapon floated.** `move_on_hand` places the weapon alias from the proxy's `Weapon_R` read
+  during the presence tick. In the skinning hook, the proxy's palette already matches that placement.
+  The weapon's bone 0, however, still equals the placement from the previous tick: its model copies the
+  actor matrix one tick late. A fast large-sword swing moves the hand 0.1–1.9 m per frame at the
+  low frame rates of two local peers.
+- **Fix** (`runtime/multiplayer_presence.c`). `HandPlayback` per peer, under `ragdoll_lock`:
+  - `move_on_hand` records the proxy and weapon skeletons, this tick's placement and the previous one,
+    and sets `hand_peers`. Any other weapon placement, retirement or reset clears it.
+  - `rt_mp_ragdoll_palette` copies the proxy's `Weapon_R` world matrix when the proxy's skeleton
+    arrives, tagged with `palette_frame` (incremented each presence tick).
+  - When the weapon's skeleton arrives in the same frame, and its bone 0 still sits at the previous
+    placement (within 1 cm), every weapon bone is multiplied by `hand × previous⁻¹`.
+  - No new site. Gated to 1.9.0 with `mp_ragdoll_palette`, like ragdoll and aim.
+- **Slide.** `swmp_proxy_slide_action` (`runtime/multiplayer_assets.c`) maps any `Slide*` state from its
+  base clip: `Slide_B*`/`Slide_Land_B*` faces back, `_Brake` brakes, `SlideLand` lands. Six actions
+  (`SlideForward`, `SlideBack`, `SlideBrakeForward`, `SlideBrakeBack`, `SlideLandForward`,
+  `SlideLandBack`) play the 50-degree clips with `ROOT_TRANSLATION` removed. `SlippingDown` (tumble) is
+  separate. Protocol 22.
+- **Cloth coverage.** The cloth copy from the previous checkpoint is generic. Every armor pack whose
+  native actor has `Physics/*.hkcl` or `.bphyssb` gets them (317 packs, including `Armor_Default_Head`).
+  [Verification](../testing/playback.md#held-weapon-on-the-hand-slope-slides-and-armor-cloth-coverage)
+
 ## Slope gaits, large-sword charge styles, swing trails, and armor cloth
 
 - **Slope gaits.** Native `Move` blends the level gait with 45-degree clips on steep ground:

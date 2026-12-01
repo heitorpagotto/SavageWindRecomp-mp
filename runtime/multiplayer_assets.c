@@ -907,6 +907,13 @@ static const ProxyAction proxy_actions[SWMP_PROXY_ACTION_COUNT] = {
     [SWMP_PROXY_FAN_CHARGE_START] = ACTION(FanChargeStart, "Lsword_Uchiwa_Charge", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_FAN_CHARGE_READY] = ACTION(FanChargeReady, "Lsword_Uchiwa_Charge_Wait", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_FAN_CHARGE] = ACTION(FanCharge, "Lsword_Uchiwa_Attack_Charge", NULL, PROXY_GEAR_NONE),
+    // Native Slide blends the 0, 50 and 70-degree clips. The proxy plays the middle one.
+    [SWMP_PROXY_SLIDE_FORWARD] = ACTION(SlideForward, "Slide_F_50", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SLIDE_BACK] = ACTION(SlideBack, "Slide_B_50", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SLIDE_BRAKE_FORWARD] = ACTION(SlideBrakeForward, "Slide_F_Brake_50", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SLIDE_BRAKE_BACK] = ACTION(SlideBrakeBack, "Slide_B_Brake_50", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SLIDE_LAND_FORWARD] = ACTION(SlideLandForward, "Slide_Land_F_50", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SLIDE_LAND_BACK] = ACTION(SlideLandBack, "Slide_Land_B_50", NULL, PROXY_GEAR_NONE),
 };
 
 // Native upper-slot clips that play over a separate base gait. The upper clips
@@ -1045,6 +1052,14 @@ SwmpProxyAction swmp_proxy_slope_action(SwmpProxyAction gait, int slope) {
     for (unsigned i = slope > 0 ? 0 : 1; i < sizeof slopes / sizeof *slopes; i += 2)
         if (gait == slopes[i][0]) return slopes[i][1];
     return gait;
+}
+
+SwmpProxyAction swmp_proxy_slide_action(const char *state, const char *clip) {
+    if (!state || strncmp(state, "Slide", 5)) return SWMP_PROXY_IDLE;
+    bool back = clip && (!strncmp(clip, "Slide_B", 7) || !strncmp(clip, "Slide_Land_B", 12));
+    if (!strcmp(state, "SlideLand")) return back ? SWMP_PROXY_SLIDE_LAND_BACK : SWMP_PROXY_SLIDE_LAND_FORWARD;
+    if (clip && strstr(clip, "_Brake")) return back ? SWMP_PROXY_SLIDE_BRAKE_BACK : SWMP_PROXY_SLIDE_BRAKE_FORWARD;
+    return back ? SWMP_PROXY_SLIDE_BACK : SWMP_PROXY_SLIDE_FORWARD;
 }
 
 SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count) {
@@ -1684,6 +1699,12 @@ uint8_t *swmp_proxy_animation(const uint8_t *src, size_t size, size_t *out_size)
         {SWMP_PROXY_RUN_DOWN, ROOT_TRANSLATION},
         {SWMP_PROXY_DASH_UP, ROOT_TRANSLATION},
         {SWMP_PROXY_DASH_DOWN, ROOT_TRANSLATION},
+        {SWMP_PROXY_SLIDE_FORWARD, ROOT_TRANSLATION},
+        {SWMP_PROXY_SLIDE_BACK, ROOT_TRANSLATION},
+        {SWMP_PROXY_SLIDE_BRAKE_FORWARD, ROOT_TRANSLATION},
+        {SWMP_PROXY_SLIDE_BRAKE_BACK, ROOT_TRANSLATION},
+        {SWMP_PROXY_SLIDE_LAND_FORWARD, ROOT_TRANSLATION},
+        {SWMP_PROXY_SLIDE_LAND_BACK, ROOT_TRANSLATION},
     };
     uint8_t *raw = in_place_animation(src, size, out_size, proxy_actions, root_motion, sizeof root_motion / sizeof *root_motion);
     if (!raw) return NULL;

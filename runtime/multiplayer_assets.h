@@ -369,6 +369,12 @@ typedef enum {
     SWMP_PROXY_FAN_CHARGE_START,
     SWMP_PROXY_FAN_CHARGE_READY,
     SWMP_PROXY_FAN_CHARGE,
+    SWMP_PROXY_SLIDE_FORWARD,
+    SWMP_PROXY_SLIDE_BACK,
+    SWMP_PROXY_SLIDE_BRAKE_FORWARD,
+    SWMP_PROXY_SLIDE_BRAKE_BACK,
+    SWMP_PROXY_SLIDE_LAND_FORWARD,
+    SWMP_PROXY_SLIDE_LAND_BACK,
     SWMP_PROXY_ACTION_COUNT,
 } SwmpProxyAction;
 
@@ -390,6 +396,9 @@ SwmpProxyAction swmp_proxy_battle_action(SwmpProxyAction action, const char *cli
 SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count);
 // The walk, run or sprint on a steep slope. slope is 1 uphill, -1 downhill and 0 on level ground.
 SwmpProxyAction swmp_proxy_slope_action(SwmpProxyAction gait, int slope);
+// Skidding down ground too steep to run on. The base clip gives Link's facing and whether he brakes.
+// IDLE outside the native Slide states.
+SwmpProxyAction swmp_proxy_slide_action(const char *state, const char *clip);
 // Remote Bomb creation, carry, release, and detonation over the native base and upper states.
 // shape is the bomb in Link's hands, or the one he just released. IDLE when no bomb state applies.
 SwmpProxyAction swmp_proxy_bomb_action(const char *state, const char *upper, SwmpBombShape shape);
