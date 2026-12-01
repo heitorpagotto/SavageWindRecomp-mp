@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 18u
+#define SWMP_PROTOCOL_VERSION 19u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -228,6 +228,7 @@ typedef enum {
     SWMP_RUNE_STASIS,
     SWMP_RUNE_CRYONIS,
     SWMP_RUNE_AMIIBO,
+    SWMP_RUNE_SCOPE,  // the Slate held up for the scope, with no rune effect
     SWMP_RUNE_COUNT,
 } SwmpRune;
 
@@ -273,6 +274,7 @@ typedef struct {
     SwmpGearPose horse_pose;      // horse actor relative to the same Link snapshot as equipment
     uint8_t rune;                 // SwmpRune, nonzero while the Slate is raised
     bool torch_lit;               // visible flame on the equipped torch
+    bool weapon_in_hand;          // the weapon actor sits on Link's Weapon_R bone
     SwmpGearPose rune_pose;       // native Slate actor relative to Link
     bool ragdoll;
     SwmpRagdollBone bones[SWMP_RAGDOLL_BONES];

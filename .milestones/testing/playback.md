@@ -1,5 +1,54 @@
 # Movement and animation playback
 
+## Battle stance, layered upper-body states, held weapon, and bow torso
+
+- Setup (2026-11-30): Windows, BOTW 1.9.0 from the player's own files, gamelib `7fabf547b7759883`
+  (`bash build.sh windows --game ...`), RTX 4050 Laptop GPU, NVIDIA 610.88, 30 FPS cap. Host
+  960×540 at 50% render scale, observer 1600×900 at 100%.
+- Native probes (single instance, control socket and memory reads):
+  - The post-attack sequence ran `CutS3` → `WaitAttention`/`Nml_LockonBattle_Wait` for about 2 s →
+    `Wait`/`Nml_LockonBattleToWait` → `Nml_Wait`.
+  - The crouched whistle was `SquatWait`/`Squat_Wait_FootL` with `HorseCall` in the upper slot.
+  - The scope was `WaitAttention` + `ItemScopeReady` (`Nml_Lockon_Wait`), and moving with it was
+    `MoveAttention` (`Nml_Lockon_Run_F`).
+  - A drawn weapon's matrix equalled `Weapon_R` exactly across 50+ samples.
+  - Pressing L in that save did not raise a rune, so the rune states come from earlier records.
+- Archive check: `Horse_Call_Squat`, `Item_IceMaker_Ready` and `Item_Scope_Ready` animate the upper
+  bones with standing legs and waist. The plain `Sword_*`, `Sword_Blunt_*`, `Lsword_*` and
+  `Spear_Attack_*` clips have no Root curves; only the `_Advance` ones do.
+- Passed: `test-multiplayer` (weapon-state byte round trip and range), `test-multiplayer-animations`
+  (whistle, rune, Magnesis, scope and battle mappings), `test-multiplayer-direct`,
+  `test-multiplayer-webrtc`, and the Windows app build.
+- Two peers through a local fixture (`build/m26-animation/`: `mp_fixture` control command and a
+  file clipboard patched into copies of `control_game.c` and `multiplayer.c`):
+  - The remote Link spawns with the shared state files. Before the dedupe it did not spawn.
+  - Observed from the front: the branch stayed on the remote hand while drawn and mid-swing, and the
+    crouched battle stance played after the combo.
+  - Tall grass hid the hands during the stance.
+  - The Ja Baij spot put a Guardian between camera and host, and Oman Au started a voice event that
+    blocked attacks. The warp spot works with a camera pitch of -20 to -28°.
+- Follow-up (same setup, observer framed through `frame()`):
+  - The test save is early in the game: no achievements, no bow equipped (ZR plays `WeaponEquipNG`
+    with `Equip_EmptyBow_On_Natural`) and no runes (L does nothing). `give` adds items (`[items]
+    NormalArrow: value 30`), but D-pad Right opens the weapon ring, so the given bow was not equipped.
+  - Rune, Magnesis and bow aim used the fixture's sender override (`mp_fixture force <idle> <walk>
+    [pitch°]`, test build only). The crouched whistle, walking whistle and scope used real inputs.
+  - The first masks failed. `Spine` (absent from ASSetting) and `SpineHalf` (no arms) left the scope,
+    rune walk and Magnesis walk with hanging arms. Forced walking aim and the real walking whistle
+    showed the same on the older layers.
+  - With `Upper`, `ArmLR_SpineHalf` and `ArmLR`:
+    - The remote Link stayed crouched with a hand at the mouth while whistling.
+    - He raised the rune while walking and held Magnesis up while walking.
+    - He held the Slate in both hands for the scope, standing and sidestepping, with the Slate
+      model in his hands.
+    - He kept the drawn-bow arms while walking and aiming, and raised his hand to whistle while
+      running.
+  - Forced aim at 0°, +35°, -35° and +60° turned the arms and upper body level, up and down
+    smoothly, with the hips steady.
+  - The four multiplayer test targets passed after the mask change.
+  - Not checked: the camera rune (no runes in the save), the torch walk, and the bow and arrow
+    models together with the turned torso.
+
 ## Sword, club, spear, bow, and lock-on playback
 
 - The Windows app and multiplayer animation selector, core, direct invite, and

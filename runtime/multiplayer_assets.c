@@ -550,6 +550,7 @@ static uint8_t *pack_files(PackFile *files, unsigned count, size_t *size) {
     write32(out + 16, 0x100);
     memcpy(out + 20, "SFAT\x0c\0", 6);
     out[26] = (uint8_t)count;
+    out[27] = (uint8_t)(count >> 8);
     write32(out + 28, 0x65);
     memcpy(out + names - 8, "SFNT\x08\0\0\0", 8);
     for (unsigned i = 0, name_offset = 0, data_offset = 0; i < count; i++) {
@@ -784,7 +785,7 @@ static const ProxyAction proxy_actions[SWMP_PROXY_ACTION_COUNT] = {
     [SWMP_PROXY_STAMINA_OUT_WAIT] = ACTION(StaminaOutWait, "Nml_Tired_Wait", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_STAMINA_OUT_END] = ACTION(StaminaOutEnd, "Nml_Tired_Wait_Ed", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_WHISTLE] = ACTION(Whistle, "Horse_Call", NULL, PROXY_GEAR_NONE),
-    [SWMP_PROXY_WHISTLE_CROUCH] = ACTION(WhistleCrouch, "Horse_Call_Squat", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_WHISTLE_CROUCH] = ACTION(WhistleCrouch, "Squat_Wait_FootL", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_WHISTLE_MOVE] = ACTION(WhistleMove, "Horse_Call", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_CLIMB_SLIP] = ACTION(ClimbSlip, "Climb_Slip_FootL", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_CLIMB_SLIP_FALL] = ACTION(ClimbSlipFall, "Climb_AirToWall_Fall", NULL, PROXY_GEAR_NONE),
@@ -853,6 +854,48 @@ static const ProxyAction proxy_actions[SWMP_PROXY_ACTION_COUNT] = {
     [SWMP_PROXY_LOCKON_WALK_LEFT] = ACTION(LockonWalkLeft, "Nml_Lockon_Walk_L", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_LOCKON_WALK_RIGHT] = ACTION(LockonWalkRight, "Nml_Lockon_Walk_R", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_BOW_HELD] = ACTION(BowHeld, "A_Pose_BowNoArrow_Wait", NULL, PROXY_GEAR_BOW),
+    // These gaits carry an upper-body clip from layered_actions.
+    [SWMP_PROXY_SWORD_BATTLE_WAIT] = ACTION(SwordBattleWait, "Nml_LockonBattle_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_AXE_BATTLE_WAIT] = ACTION(AxeBattleWait, "Nml_LockonBattle_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SPEAR_BATTLE_WAIT] = ACTION(SpearBattleWait, "Nml_LockonBattle_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SWORD_BATTLE_END] = ACTION(SwordBattleEnd, "Nml_LockonBattleToWait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_AXE_BATTLE_END] = ACTION(AxeBattleEnd, "Nml_LockonBattleToWait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SPEAR_BATTLE_END] = ACTION(SpearBattleEnd, "Nml_LockonBattleToWait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_BOW_BATTLE_END] = ACTION(BowBattleEnd, "Nml_LockonBattleToWait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_WHISTLE_CROUCH_MOVE] = ACTION(WhistleCrouchMove, "Squat_Move_Walk", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUNE_WALK] = ACTION(RuneWalk, "Nml_Move_Walk", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUNE_RUN] = ACTION(RuneRun, "Nml_Move_Run", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_MAGNESIS_WALK] = ACTION(MagnesisWalk, "Nml_Move_Walk", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SCOPE_WAIT] = ACTION(ScopeWait, "Nml_Lockon_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SCOPE_WALK_FORWARD] = ACTION(ScopeWalkForward, "Nml_Lockon_Walk_F", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SCOPE_WALK_BACK] = ACTION(ScopeWalkBack, "Nml_Lockon_Walk_B", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SCOPE_WALK_LEFT] = ACTION(ScopeWalkLeft, "Nml_Lockon_Walk_L", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_SCOPE_WALK_RIGHT] = ACTION(ScopeWalkRight, "Nml_Lockon_Walk_R", NULL, PROXY_GEAR_NONE),
+};
+
+// Native upper-slot clips that play over a separate base gait. The upper clips
+// keep standing legs, so playing them alone stands Link up or slides him.
+static const struct {
+    SwmpProxyAction action;
+    const char *upper, *mask;
+} layered_actions[] = {
+    {SWMP_PROXY_SWORD_BATTLE_WAIT, "Sword_Lockon_Wait", "ArmLR"},
+    {SWMP_PROXY_AXE_BATTLE_WAIT, "Lsword_Lockon_Wait", "ArmLR"},
+    {SWMP_PROXY_SPEAR_BATTLE_WAIT, "Spear_Lockon_Wait", "ArmLR"},
+    {SWMP_PROXY_SWORD_BATTLE_END, "A_Pose_Sword_Wait", "ArmLR"},
+    {SWMP_PROXY_AXE_BATTLE_END, "A_Pose_Lsword_Wait", "ArmLR"},
+    {SWMP_PROXY_SPEAR_BATTLE_END, "A_Pose_Spear_Wait", "ArmLR"},
+    {SWMP_PROXY_BOW_BATTLE_END, "A_Pose_BowNoArrow_Wait", "ArmLR"},
+    {SWMP_PROXY_WHISTLE_CROUCH, "Horse_Call_Squat", "ArmLR_SpineHalf"},
+    {SWMP_PROXY_WHISTLE_CROUCH_MOVE, "Horse_Call_Squat", "ArmLR_SpineHalf"},
+    {SWMP_PROXY_RUNE_WALK, "Item_IceMaker_Ready", "Upper"},
+    {SWMP_PROXY_RUNE_RUN, "Item_IceMaker_Ready", "Upper"},
+    {SWMP_PROXY_MAGNESIS_WALK, "MagneCatch_Wait", "ArmLR_SpineHalf"},
+    {SWMP_PROXY_SCOPE_WAIT, "Item_Scope_Ready", "Upper"},
+    {SWMP_PROXY_SCOPE_WALK_FORWARD, "Item_Scope_Ready", "Upper"},
+    {SWMP_PROXY_SCOPE_WALK_BACK, "Item_Scope_Ready", "Upper"},
+    {SWMP_PROXY_SCOPE_WALK_LEFT, "Item_Scope_Ready", "Upper"},
+    {SWMP_PROXY_SCOPE_WALK_RIGHT, "Item_Scope_Ready", "Upper"},
 };
 
 static const ProxyAction horse_actions[] = {
@@ -990,6 +1033,26 @@ SwmpProxyAction swmp_proxy_throw_action(const char *state, SwmpGearFamily family
     return SWMP_PROXY_IDLE;
 }
 
+SwmpProxyAction swmp_proxy_battle_action(SwmpProxyAction action, const char *clip, SwmpGearFamily family) {
+    // After an attack the base plays the battle stance in WaitAttention, then its return in Wait.
+    static const struct {
+        SwmpProxyAction ready, wait, end;
+    } stances[SWMP_GEAR_FAMILY_COUNT] = {
+        [SWMP_GEAR_FAMILY_LSWORD] = {SWMP_PROXY_AXE_READY, SWMP_PROXY_AXE_BATTLE_WAIT, SWMP_PROXY_AXE_BATTLE_END},
+        [SWMP_GEAR_FAMILY_SWORD] = {SWMP_PROXY_SWORD_READY, SWMP_PROXY_SWORD_BATTLE_WAIT, SWMP_PROXY_SWORD_BATTLE_END},
+        [SWMP_GEAR_FAMILY_SPEAR] = {SWMP_PROXY_SPEAR_READY, SWMP_PROXY_SPEAR_BATTLE_WAIT, SWMP_PROXY_SPEAR_BATTLE_END},
+    };
+    if (!clip) return action;
+    bool end = !strcmp(clip, "Nml_LockonBattleToWait");
+    // The bow's own stance is BowReady. Only its return to the idle needs the base clip.
+    if (action == SWMP_PROXY_BOW_HELD || action == SWMP_PROXY_BOW_READY)
+        return end ? SWMP_PROXY_BOW_BATTLE_END : action;
+    if ((unsigned)family >= SWMP_GEAR_FAMILY_COUNT || !stances[family].ready || action != stances[family].ready)
+        return action;
+    if (!strcmp(clip, "Nml_LockonBattle_Wait")) return stances[family].wait;
+    return end ? stances[family].end : action;
+}
+
 SwmpProxyAction swmp_proxy_sample_action(const char *state, const char *upper, SwmpGearSet gear,
                                          const SwmpGearPose *weapon_pose, const SwmpGearPose *bow_pose,
                                          bool shield_raised, SwmpBowAnimation bow_animation, float clip_duration) {
@@ -1001,18 +1064,24 @@ SwmpProxyAction swmp_proxy_sample_action(const char *state, const char *upper, S
         return clip_duration == 20.0f ? SWMP_PROXY_STAMINA_OUT_START : SWMP_PROXY_STAMINA_OUT_WAIT;
     if (!strcmp(state, "StaminaOutEd")) return SWMP_PROXY_STAMINA_OUT_END;
     if (!strcmp(upper, "HorseCall")) {
-        if (!strcmp(state, "SquatWait") || !strcmp(state, "SquatMove")) return SWMP_PROXY_WHISTLE_CROUCH;
+        if (!strcmp(state, "SquatWait")) return SWMP_PROXY_WHISTLE_CROUCH;
+        if (!strcmp(state, "SquatMove")) return SWMP_PROXY_WHISTLE_CROUCH_MOVE;
         if (!strcmp(state, "Move") || !strcmp(state, "Dash")) return SWMP_PROXY_WHISTLE_MOVE;
         if (!strcmp(state, "Wait") || !strcmp(state, "WaitAttention")) return SWMP_PROXY_WHISTLE;
     }
+    // A raised Slate plays in the upper slot over the base locomotion state.
+    bool moving = !strcmp(state, "Move") || !strcmp(state, "Dash") || !strcmp(state, "MoveAttention");
     if (!strcmp(state, "ItemCommonReady") || !strcmp(upper, "ItemCommonReady"))
-        return SWMP_PROXY_RUNE_READY;
+        return moving ? SWMP_PROXY_RUNE_WALK : SWMP_PROXY_RUNE_READY;
     if (!strcmp(state, "ItemCommonStart") || !strcmp(upper, "ItemCommonStart"))
         return SWMP_PROXY_RUNE_CAST;
     if (!strcmp(state, "ItemMagneCatchStart") || !strcmp(upper, "ItemMagneCatchStart"))
         return SWMP_PROXY_MAGNESIS_START;
     if (!strcmp(state, "MagneCatchWait") || !strcmp(upper, "MagneCatchWait"))
-        return SWMP_PROXY_MAGNESIS_HOLD;
+        return moving ? SWMP_PROXY_MAGNESIS_WALK : SWMP_PROXY_MAGNESIS_HOLD;
+    // The scope keeps the lock-on gaits (WaitAttention and MoveAttention) under the Slate.
+    if (!strcmp(state, "ItemScopeReady") || !strcmp(upper, "ItemScopeReady"))
+        return moving ? SWMP_PROXY_SCOPE_WALK_FORWARD : SWMP_PROXY_SCOPE_WAIT;
     if (!strcmp(state, "Demo007_1-C01-Link-A-0")) return SWMP_PROXY_CAMP_SIT;
     if (!strcmp(state, "Demo007_1-C02-Link-A-0")) return SWMP_PROXY_CAMP_STAND;
     if (!strcmp(state, "SwimJumpSt")) return SWMP_PROXY_SWIM_JUMP;
@@ -1153,8 +1222,9 @@ enum {
     PROXY_ANIM_STATE_SIZE = 448,
 };
 
+// files[i] names the state file of actions[i]. NULL uses each action's own file.
 static size_t proxy_anim_list(uint8_t *out, const ProxyAction *actions, unsigned count,
-                              const char *const *archives, unsigned resources) {
+                              const char *const *archives, unsigned resources, const char *const *files) {
     enum { ROOT = 52, ADD_RES = ROOT + 12, DEFINES = ADD_RES + 12,
            RES_OBJECT = DEFINES + 12 };
     unsigned first_state = RES_OBJECT + 8 * resources;
@@ -1179,7 +1249,7 @@ static size_t proxy_anim_list(uint8_t *out, const ProxyAction *actions, unsigned
         unsigned param = params + 8 * resources + 16 * i;
         aamp_object(out, first_state + 8 * i, entry, param, 2);
         end = aamp_string(out, param, "Name", end, order[i]->state);
-        end = aamp_string(out, param + 8, "Filename", end, order[i]->file);
+        end = aamp_string(out, param + 8, "Filename", end, files ? files[order[i] - actions] : order[i]->file);
     }
     aamp_header(out, end, 3, resources + count, resources + 2 * count, 0, end - strings);
     return end;
@@ -1589,10 +1659,9 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
     unsigned resources = 1;
     if (shrine_exit) archives[resources++] = SWMP_SHRINE_EXIT_ANIMATION;
     if (campfire) archives[resources++] = SWMP_CAMP_ANIMATION;
-    PackFile files[6 + SWMP_PROXY_ACTION_COUNT] = {
-        link, model, {path, list, proxy_anim_list(list, proxy_actions, SWMP_PROXY_ACTION_COUNT,
-                                                archives, resources)},
-    };
+    PackFile files[6 + SWMP_PROXY_ACTION_COUNT] = {link, model};
+    const char *state_files[SWMP_PROXY_ACTION_COUNT];
+    unsigned owners[SWMP_PROXY_ACTION_COUNT], states = 0, count = 3;  // the action each state file came from
     for (unsigned i = 0; i < SWMP_PROXY_ACTION_COUNT; i++) {
         const char *gait = NULL;
         const char *clip = proxy_actions[i].clip;
@@ -1601,9 +1670,10 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
         if (i == SWMP_PROXY_RUN_HOLD_FEW || i == SWMP_PROXY_RUN_HOLD_MANY)
             gait = proxy_actions[SWMP_PROXY_RUN].clip;
         const char *mask = "Lift";
+        // ASSetting's SpineHalf group leaves the arms out. These layers need the arm groups.
         if (i == SWMP_PROXY_WHISTLE_MOVE) {
             gait = proxy_actions[SWMP_PROXY_RUN].clip;
-            mask = "SpineHalf";
+            mask = "ArmLR_SpineHalf";
         }
         if (i == SWMP_PROXY_BOW_WALK || i == SWMP_PROXY_BOW_WALK_AIM ||
             i == SWMP_PROXY_TORCH_WALK || i == SWMP_PROXY_TORCH_RUN) {
@@ -1611,15 +1681,21 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
             clip = i == SWMP_PROXY_BOW_WALK ? "BowNoArrow_Move_Run_Upper" :
                 i == SWMP_PROXY_BOW_WALK_AIM ? proxy_actions[SWMP_PROXY_BOW_AIM].clip :
                 proxy_actions[SWMP_PROXY_TORCH_WAIT].clip;
-            mask = i == SWMP_PROXY_BOW_WALK ? "ArmLR" : "SpineHalf";
+            mask = i == SWMP_PROXY_BOW_WALK_AIM ? "Upper" : "ArmLR";
         }
         if (i == SWMP_PROXY_BOW_HELD) {
             gait = proxy_actions[SWMP_PROXY_IDLE].clip;
-            mask = "SpineHalf";
+            mask = "ArmLR";
+        }
+        for (unsigned j = 0; j < sizeof layered_actions / sizeof *layered_actions; j++) {
+            if (layered_actions[j].action != i) continue;
+            gait = clip;
+            clip = layered_actions[j].upper;
+            mask = layered_actions[j].mask;
         }
         if (i == SWMP_PROXY_BOW_WALK_AIM_DOWN || i == SWMP_PROXY_BOW_WALK_AIM_UP) {
             gait = proxy_actions[SWMP_PROXY_WALK].clip;
-            mask = "SpineHalf";
+            mask = "Upper";
         }
         if (!in_place && i >= SWMP_PROXY_BOW_AIM_DOWN && i <= SWMP_PROXY_BOW_WALK_AIM_UP) {
             clip = proxy_actions[i == SWMP_PROXY_BOW_SHOOT_DOWN || i == SWMP_PROXY_BOW_SHOOT_UP ?
@@ -1639,9 +1715,18 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
             mask = "ArmLR";
         }
         size_t bytes = gait ? proxy_masked_state(clips[i], gait, clip, mask) : proxy_anim_state(clips[i], clip);
-        files[3 + i] = (PackFile){proxy_actions[i].path, clips[i], bytes};
+        // Actions with identical states share one file. BOTW 1.9.0 failed to create the actor
+        // from a pack of 215 files, while 206 worked.
+        unsigned shared = i;
+        for (unsigned j = 0; j < states && shared == i; j++)
+            if (files[3 + j].size == bytes && !memcmp(clips[owners[j]], clips[i], bytes)) shared = owners[j];
+        state_files[i] = proxy_actions[shared].file;
+        if (shared != i) continue;
+        owners[states++] = i;
+        files[count++] = (PackFile){proxy_actions[i].path, clips[i], bytes};
     }
-    unsigned count = 3 + SWMP_PROXY_ACTION_COUNT;
+    files[2] = (PackFile){path, list, proxy_anim_list(list, proxy_actions, SWMP_PROXY_ACTION_COUNT,
+                                                      archives, resources, state_files)};
     if (interaction) {
         memcpy(files + count, interaction, 3 * sizeof *files);
         count += 3;
@@ -1841,7 +1926,8 @@ static uint8_t *horse_pack(const SwmpGearAsset *asset, uint8_t *link, size_t lin
     uint8_t list[124 + COUNT * (24 + 2 * 64)] = {0}, clips[COUNT][PROXY_ANIM_STATE_SIZE] = {{0}};
     PackFile files[3 + COUNT] = {
         {asset->actor_link, animated, link_size}, model,
-        {path, list, proxy_anim_list(list, horse_actions, COUNT, (const char *const[]){SWMP_PROXY_HORSE_ANIMATION}, 1)},
+        {path, list, proxy_anim_list(list, horse_actions, COUNT, (const char *const[]){SWMP_PROXY_HORSE_ANIMATION}, 1,
+                                     NULL)},
     };
     for (unsigned i = 0; i < COUNT; i++)
         files[3 + i] = (PackFile){horse_actions[i].path, clips[i], proxy_anim_state(clips[i], horse_actions[i].clip)};

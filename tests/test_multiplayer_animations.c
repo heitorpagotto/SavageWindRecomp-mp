@@ -209,6 +209,44 @@ int main(void) {
                   SWMP_PROXY_HORSE_BOW_SHOOT);
     expect_action(swmp_horse_rider_action(SWMP_HORSE_TROT, "HorseRun", "", "HorseBowEndUpper", SWMP_GEAR_FAMILY_NONE, false),
                   SWMP_PROXY_HORSE_BOW_END);
+    // Upper-slot states over crouching, walking and lock-on gaits.
+    SwmpGearSet none = {0};
+    expect_action(swmp_proxy_sample_action("SquatWait", "HorseCall", none, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_WHISTLE_CROUCH);
+    expect_action(swmp_proxy_sample_action("SquatMove", "HorseCall", none, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_WHISTLE_CROUCH_MOVE);
+    expect_action(swmp_proxy_sample_action("Wait", "ItemCommonReady", none, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_RUNE_READY);
+    expect_action(swmp_proxy_sample_action("Move", "ItemCommonReady", none, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_RUNE_WALK);
+    expect_action(swmp_proxy_sample_action("Move", "MagneCatchWait", none, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_MAGNESIS_WALK);
+    expect_action(swmp_proxy_sample_action("WaitAttention", "ItemScopeReady", none, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_SCOPE_WAIT);
+    expect_action(swmp_proxy_sample_action("MoveAttention", "ItemScopeReady", none, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_SCOPE_WALK_FORWARD);
+    // The post-attack battle stance plays in WaitAttention and returns through Wait.
+    SwmpGearSet sword = {.id = {SWMP_GEAR_ID(SWORD, 2)}};
+    SwmpGearPose drawn = {.offset_mm = {-120, 800, 150}};
+    SwmpProxyAction ready = swmp_proxy_sample_action("WaitAttention", "WaitAttentionUpper", sword, &drawn, NULL, false,
+                                                     SWMP_BOW_ANIM_NONE, 0);
+    expect_action(ready, SWMP_PROXY_SWORD_READY);
+    expect_action(swmp_proxy_battle_action(ready, "Nml_LockonBattle_Wait", SWMP_GEAR_FAMILY_SWORD),
+                  SWMP_PROXY_SWORD_BATTLE_WAIT);
+    expect_action(swmp_proxy_battle_action(ready, "Nml_LockonBattleToWait", SWMP_GEAR_FAMILY_SWORD),
+                  SWMP_PROXY_SWORD_BATTLE_END);
+    expect_action(swmp_proxy_battle_action(SWMP_PROXY_AXE_READY, "Nml_LockonBattle_Wait", SWMP_GEAR_FAMILY_LSWORD),
+                  SWMP_PROXY_AXE_BATTLE_WAIT);
+    expect_action(swmp_proxy_battle_action(SWMP_PROXY_SPEAR_READY, "Nml_LockonBattleToWait", SWMP_GEAR_FAMILY_SPEAR),
+                  SWMP_PROXY_SPEAR_BATTLE_END);
+    expect_action(swmp_proxy_battle_action(SWMP_PROXY_BOW_HELD, "Nml_LockonBattleToWait", SWMP_GEAR_FAMILY_NONE),
+                  SWMP_PROXY_BOW_BATTLE_END);
+    expect_action(swmp_proxy_battle_action(SWMP_PROXY_BOW_READY, "BowNoArrorw_Lockon_Wait", SWMP_GEAR_FAMILY_NONE),
+                  SWMP_PROXY_BOW_READY);
+    expect_action(swmp_proxy_battle_action(ready, "Nml_Wait", SWMP_GEAR_FAMILY_SWORD), SWMP_PROXY_SWORD_READY);
+    expect_action(swmp_proxy_battle_action(SWMP_PROXY_LOCKON_WAIT, "Nml_LockonBattle_Wait", SWMP_GEAR_FAMILY_NONE),
+                  SWMP_PROXY_LOCKON_WAIT);
+    expect_action(swmp_proxy_battle_action(ready, NULL, SWMP_GEAR_FAMILY_SWORD), SWMP_PROXY_SWORD_READY);
     if (!failures) puts("multiplayer animation selector: ok");
     return failures != 0;
 }

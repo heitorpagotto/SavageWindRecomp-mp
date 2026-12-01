@@ -53,10 +53,15 @@ typedef struct {
 typedef struct {
     RagdollRig body, armor[SWMP_ARMOR_SLOTS];
     float bones[SWMP_RAGDOLL_BONES][16];
+    // Bow aim turns the body bones above each spine joint. aim_chain is 1 below Spine_2, 2 from it.
+    uint64_t aim_resource;
+    uint8_t aim_chain[SWMP_RAGDOLL_BONES];
+    int16_t aim_spine[2];
+    float aim_pitch, aim_yaw, aim_pivot[2][3];
 } RagdollPlayback;
 
 static pthread_mutex_t ragdoll_lock = PTHREAD_MUTEX_INITIALIZER;
-static atomic_uint ragdoll_peers;
+static atomic_uint ragdoll_peers, aim_peers;
 static RagdollPlayback ragdolls[SWMP_MAX_PEERS];
 
 typedef struct {
@@ -74,7 +79,8 @@ typedef struct {
     float animation_phase, animation_blend;
     EffectHandle warp_effect;
     uint8_t armor_visible, warp_amount;
-    bool retained, visible, proxy;
+    bool retained, visible, proxy, has_hand, hold_weapon;
+    float hand[12];  // Weapon_R relative to the actor transform of the latest skeleton pose
 } Placeholder;
 
 typedef struct {
@@ -189,6 +195,7 @@ RT_ON_RESET(multiplayer_presence_reset) {
     memset(slots, 0, sizeof slots);
     memset(playback, 0, sizeof playback);
     atomic_store(&ragdoll_peers, 0);
+    atomic_store(&aim_peers, 0);
     memset(ragdolls, 0, sizeof ragdolls);
     memset(gear_slots, 0, sizeof gear_slots);
     memset(gear_storage, 0, sizeof gear_storage);
@@ -252,9 +259,14 @@ static const SwmpArmorAsset *find_armor(SwmpArmorSlot part, uint32_t id) {
     return NULL;
 }
 
+// Peers whose bone palettes the skinning hook edits (ragdoll or bow aim).
+static unsigned posed_peers(void) {
+    return atomic_load(&ragdoll_peers) | atomic_load(&aim_peers);
+}
+
 static void retire_gear(Cpu *cpu, uint8_t peer, unsigned kind, uint64_t retry_at) {
     GearActor *slot = &gear_slots[kind][peer];
-    if (kind >= SWMP_FIRST_ARMOR_SLOT && (atomic_load(&ragdoll_peers) & (1u << peer))) {
+    if (kind >= SWMP_FIRST_ARMOR_SLOT && (posed_peers() & (1u << peer))) {
         pthread_mutex_lock(&ragdoll_lock);
         ragdolls[peer].armor[kind - SWMP_FIRST_ARMOR_SLOT] = (RagdollRig){0};
         pthread_mutex_unlock(&ragdoll_lock);
@@ -277,9 +289,18 @@ static void clear_ragdoll(uint8_t peer) {
     pthread_mutex_unlock(&ragdoll_lock);
 }
 
+static void clear_aim(uint8_t peer) {
+    if (!(atomic_load(&aim_peers) & (1u << peer))) return;
+    pthread_mutex_lock(&ragdoll_lock);
+    atomic_fetch_and(&aim_peers, ~(1u << peer));
+    if (!(atomic_load(&ragdoll_peers) & (1u << peer))) ragdolls[peer] = (RagdollPlayback){0};
+    pthread_mutex_unlock(&ragdoll_lock);
+}
+
 static void retire(Cpu *cpu, uint8_t peer, uint64_t now, const char *reason) {
     Placeholder *slot = &slots[peer];
     clear_ragdoll(peer);
+    clear_aim(peer);
     for (unsigned kind = 0; kind < SWMP_VISUAL_SLOTS; kind++)
         if (gear_slots[kind][peer].gear) retire_gear(cpu, peer, kind, now + retry_ns);
     release_actor(cpu, storage + peer * SLOT_SIZE, slot->retained);
@@ -325,6 +346,32 @@ static RagdollRig ragdoll_rig(uint64_t actor, uint64_t heap_size) {
     if (!count || count > SWMP_RAGDOLL_BONES || !guest_range(resource, 0x42) ||
         LD32(resource) != 0x4c4b5346 || LD16(resource + 0x3c) != count) return (RagdollRig){0};
     return (RagdollRig){.skeleton = skeleton, .resource = resource, .count = count};
+}
+
+static const char *ragdoll_bone_name(uint64_t bones, unsigned i);
+
+enum { WEAPON_R_BONE = 50, HEAD_BONE = 53 };
+
+// World matrix of one bone of Link's skeleton from its latest pose (column-major 4x4).
+static const float *bone_matrix(uint64_t actor, uint64_t heap_size, unsigned index, const char *name) {
+    RagdollRig rig = ragdoll_rig(actor, heap_size);
+    if (rig.count != SWMP_RAGDOLL_BONES) return NULL;
+    uint64_t bones = LD64(rig.resource + 0x18);
+    uint64_t world = LD64(rig.skeleton + 0x20);
+    if (!guest_range(bones, rig.count * 0x50) || strcmp(ragdoll_bone_name(bones, index), name) ||
+        !heap_object(world, heap_size, rig.count * 64)) return NULL;
+    return (const float *)(uintptr_t)(world + index * 64);
+}
+
+static bool weapon_in_hand(uint64_t actor, uint64_t item, uint64_t heap_size) {
+    const float *hand = bone_matrix(actor, heap_size, WEAPON_R_BONE, "Weapon_R");
+    if (!hand) return false;
+    const float *placed = (const float *)(uintptr_t)(item + 0x398);
+    for (unsigned row = 0; row < 3; row++)
+        for (unsigned column = 0; column < 4; column++)
+            if (!(fabsf(placed[row * 4 + column] - hand[column * 4 + row]) < (column == 3 ? 0.005f : 0.01f)))
+                return false;
+    return true;
 }
 
 static void sample_ragdoll(uint64_t actor, uint64_t heap_size, SwmpPlayerSnapshot *sample) {
@@ -771,6 +818,10 @@ static SwmpProxyAction sample_action(Cpu *cpu, uint64_t actor, uint64_t heap_siz
     }
     SwmpProxyAction action = swmp_proxy_sample_action(state, upper, gear, weapon_pose, bow_pose,
                                                       shield_raised, sample->bow_animation, clip_duration);
+    // The post-attack battle stance and its return share these states with the drawn idle.
+    if ((!strcmp(state, "WaitAttention") || !strcmp(state, "Wait")) && !strcmp(g_game_version, "1.9.0"))
+        action = swmp_proxy_battle_action(action, animation_clip(animation_track(controller, heap_size), heap_size),
+                                          family);
     if (action >= SWMP_PROXY_COOK_GOOD && action <= SWMP_PROXY_COOK_BAD) {
         float frame, duration;
         if (animation_frame(controller, heap_size, &frame, &duration) &&
@@ -906,6 +957,10 @@ static SwmpProxyAction sample_motion(const float pos[3], uint64_t now, SwmpProxy
         SWMP_PROXY_LOCKON_WALK_FORWARD, SWMP_PROXY_LOCKON_WALK_BACK,
         SWMP_PROXY_LOCKON_WALK_LEFT, SWMP_PROXY_LOCKON_WALK_RIGHT,
     };
+    static const SwmpProxyAction scope_walk[] = {
+        SWMP_PROXY_SCOPE_WALK_FORWARD, SWMP_PROXY_SCOPE_WALK_BACK,
+        SWMP_PROXY_SCOPE_WALK_LEFT, SWMP_PROXY_SCOPE_WALK_RIGHT,
+    };
     if (state != local_motion_state) local_motion_at = 0;
     uint64_t elapsed = now - local_motion_at;
     if (local_motion_at && elapsed < UINT64_C(100000000)) return local_motion_action;
@@ -931,8 +986,9 @@ static SwmpProxyAction sample_motion(const float pos[3], uint64_t now, SwmpProxy
         } else if (state == SWMP_PROXY_SHIELD_WALK_FORWARD || state == SWMP_PROXY_SWORD_GUARD_WALK_FORWARD) {
             if (speed >= 0.1f && speed < 10.0f)
                 action = lock_direction(dx, dz, state == SWMP_PROXY_SHIELD_WALK_FORWARD ? shield_walk : sword_guard_walk);
-        } else if (state == SWMP_PROXY_LOCKON_WALK_FORWARD) {
-            if (speed >= 0.1f && speed < 10.0f) action = lock_direction(dx, dz, lockon_walk);
+        } else if (state == SWMP_PROXY_LOCKON_WALK_FORWARD || state == SWMP_PROXY_SCOPE_WALK_FORWARD) {
+            if (speed >= 0.1f && speed < 10.0f)
+                action = lock_direction(dx, dz, state == SWMP_PROXY_SCOPE_WALK_FORWARD ? scope_walk : lockon_walk);
         } else if (speed < 10.0f) {
             // The native Move state blends walking, running and sprinting. Lower exit thresholds avoid flicker.
             if (speed >= (local_motion_action == SWMP_PROXY_DASH ? 5.7f : 6.2f)) action = SWMP_PROXY_DASH;
@@ -1035,6 +1091,8 @@ static SwmpGearSet sample_gear(Cpu *cpu, uint64_t actor, uint64_t heap_size, con
         // Lock-on alone leaves the shield stowed. A raised shield is in front of Link.
         if (slot == SWMP_GEAR_SHIELD) *shield_raised = pose.offset_mm[2] >= 175;
         if (!gear.id[slot]) continue;
+        // Native attachment copies the hand bone, so a held weapon matches it exactly.
+        if (slot == SWMP_GEAR_WEAPON) sample->weapon_in_hand = weapon_in_hand(actor, item, heap_size);
         sample->gear_pose[slot] = pose;
         sample->flags |= swmp_gear_pose_flag(slot);
         if (gear.id[slot] == SWMP_GEAR_ID(SWORD, 43) && g_site.mp_torch_chemical_slot) {
@@ -1099,16 +1157,26 @@ static bool directed_bow_action(SwmpProxyAction action) {
     return action == SWMP_PROXY_BOW_AIM || action == SWMP_PROXY_BOW_SHOOT || action == SWMP_PROXY_BOW_WALK_AIM;
 }
 
+static bool scope_action(SwmpProxyAction action) {
+    return action >= SWMP_PROXY_SCOPE_WAIT && action <= SWMP_PROXY_SCOPE_WALK_RIGHT;
+}
+
+static bool slate_action(SwmpProxyAction action) {
+    return (action >= SWMP_PROXY_RUNE_READY && action <= SWMP_PROXY_MAGNESIS_HOLD) ||
+        (action >= SWMP_PROXY_RUNE_WALK && action <= SWMP_PROXY_MAGNESIS_WALK) || scope_action(action);
+}
+
 static void sample_rune(Cpu *cpu, uint64_t actor, uint64_t heap_size, const float pos[3], SwmpPlayerSnapshot *sample) {
-    if (sample->action < SWMP_PROXY_RUNE_READY || sample->action > SWMP_PROXY_MAGNESIS_HOLD ||
-        !g_site.mp_rune_manager) return;
+    if (!slate_action(sample->action) || !g_site.mp_rune_manager) return;
     uint64_t manager = LD64(g_site.mp_rune_manager);
     if (!heap_object(manager, heap_size, 0x24c)) return;
     static const uint8_t runes[] = {
         [2] = SWMP_RUNE_MAGNESIS, [3] = SWMP_RUNE_STASIS, [4] = SWMP_RUNE_CRYONIS, [7] = SWMP_RUNE_AMIIBO,
     };
     unsigned selected = LD32(manager + 0x248);
-    if (selected >= sizeof runes || !runes[selected]) return;
+    // The scope raises the Slate whichever rune is selected.
+    uint8_t rune = scope_action(sample->action) ? SWMP_RUNE_SCOPE : selected < sizeof runes ? runes[selected] : 0;
+    if (!rune) return;
 
     // The Sheikah Slate is attached through Link's extra-armor index 5.
     uint64_t index = actor + 0x2440;
@@ -1121,7 +1189,7 @@ static void sample_rune(Cpu *cpu, uint64_t actor, uint64_t heap_size, const floa
     if (heap_object(slate, heap_size, 0x3c8) && LD64(link + 8) == slate && LD8(slate + 0x64) == 1 &&
         !(LD32(slate + 0x78) & 1) && action_named(LD64(slate + 0x10), "Item_Conductor") &&
         sample_gear_pose(slate, pos, sample->rotation[1], &sample->rune_pose))
-        sample->rune = runes[selected];
+        sample->rune = rune;
     call(&scratch, g_site.actor_link_release, link, 0, 0);
 }
 
@@ -1228,7 +1296,7 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
         local_bow_pitch = 0;
     if (directed_bow_action(sample.action)) sample.rotation[0] = local_bow_pitch;
     if (sample.action == SWMP_PROXY_CROUCH_IDLE || sample.action == SWMP_PROXY_CROUCH_MOVE ||
-        sample.action == SWMP_PROXY_WHISTLE_CROUCH ||
+        sample.action == SWMP_PROXY_WHISTLE_CROUCH || sample.action == SWMP_PROXY_WHISTLE_CROUCH_MOVE ||
         (sample.action >= SWMP_PROXY_CAMP_SIT && sample.action <= SWMP_PROXY_CAMP_STAND))
         sample.flags |= SWMP_PLAYER_CROUCHING;
     bool shield_walk = sample.action == SWMP_PROXY_SHIELD_WALK_FORWARD || sample.action == SWMP_PROXY_SWORD_GUARD_WALK_FORWARD;
@@ -1244,9 +1312,14 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
         sample.action = sample_step(p, now, sample.action);
     else if (sample.action == SWMP_PROXY_WALK || sample.action == SWMP_PROXY_CLIMB_MOVE ||
              (has_facing && (sample.action == SWMP_PROXY_SWIM_MOVE || sample.action == SWMP_PROXY_SWIM_LOCK_FORWARD ||
-                             shield_walk || sample.action == SWMP_PROXY_LOCKON_WALK_FORWARD)))
+                             shield_walk || sample.action == SWMP_PROXY_LOCKON_WALK_FORWARD ||
+                             sample.action == SWMP_PROXY_SCOPE_WALK_FORWARD)))
         sample.action = sample_motion(p, now, sample.action);
-    else {
+    else if (sample.action == SWMP_PROXY_RUNE_WALK) {
+        // The raised Slate follows the native walk and run blend.
+        SwmpProxyAction gait = sample_motion(p, now, SWMP_PROXY_WALK);
+        if (gait == SWMP_PROXY_RUN || gait == SWMP_PROXY_DASH) sample.action = SWMP_PROXY_RUNE_RUN;
+    } else {
         local_motion_at = 0;
         if (sample.action == SWMP_PROXY_SWIM_LOCK_FORWARD) sample.action = SWMP_PROXY_SWIM_WAIT;
         if (sample.action == SWMP_PROXY_SHIELD_WALK_FORWARD) sample.action = SWMP_PROXY_SHIELD_GUARD;
@@ -1978,6 +2051,24 @@ static void move_gear(Cpu *source, uint64_t actor, const Pose *pose, const SwmpG
     publish_matrix(&cpu, actor);
 }
 
+static void move_on_hand(Cpu *source, uint64_t actor, const Placeholder *link) {
+    Pose root = link->applied;
+    root.position[1] += link->model_lift;
+    float transform[12], matrix[12];
+    copy_transform((uint64_t)(uintptr_t)transform, &root, 0);
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned column = 0; column < 4; column++) {
+            float value = column == 3 ? transform[row * 4 + 3] : 0;
+            for (unsigned k = 0; k < 3; k++) value += transform[row * 4 + k] * link->hand[k * 4 + column];
+            matrix[row * 4 + column] = value;
+        }
+    }
+    Cpu cpu = *source;
+    cpu.sp -= 0x40;
+    memcpy((void *)(uintptr_t)(cpu.sp + 0x10), matrix, sizeof matrix);
+    publish_matrix(&cpu, actor);
+}
+
 static bool retain_actor(Cpu *cpu, uint64_t addr) {
     // Taking the completed actor clears its creation suspension.
     uint64_t actor = call(cpu, g_site.mp_presence_take, addr, 0, 0);
@@ -2136,20 +2227,31 @@ static const char *ragdoll_bone_name(uint64_t bones, unsigned i) {
 }
 
 static bool proxy_head_position(uint64_t actor, float position[3]) {
-    enum { head = 53 };
-    uint64_t heap_size = kernel_heap_size();
-    RagdollRig rig = ragdoll_rig(actor, heap_size);
-    if (rig.count != SWMP_RAGDOLL_BONES) return false;
-    uint64_t bones = LD64(rig.resource + 0x18);
-    uint64_t world = LD64(rig.skeleton + 0x20);
-    if (!guest_range(bones, rig.count * 0x50) || strcmp(ragdoll_bone_name(bones, head), "Head") ||
-        !heap_object(world, heap_size, rig.count * 64)) return false;
-    memcpy(position, (const void *)(uintptr_t)(world + head * 64 + 48), 3 * sizeof(float));
+    const float *head = bone_matrix(actor, kernel_heap_size(), HEAD_BONE, "Head");
+    if (!head) return false;
+    memcpy(position, head + 12, 3 * sizeof(float));
     return valid_position(position);
 }
 
+// The skeleton was posed with the actor's previous transform. Keep the hand in that model space
+// so the weapon follows this update's transform instead of trailing it by a frame.
+static void sample_proxy_hand(uint64_t actor, Placeholder *slot) {
+    const float *hand = bone_matrix(actor, kernel_heap_size(), WEAPON_R_BONE, "Weapon_R");
+    const float *root = (const float *)(uintptr_t)(actor + 0x398);
+    slot->has_hand = hand != NULL;
+    if (!hand) return;
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned column = 0; column < 4; column++) {
+            float value = 0;
+            for (unsigned k = 0; k < 3; k++)
+                value += root[k * 4 + row] * (hand[column * 4 + k] - (column == 3 ? root[k * 4 + 3] : 0));
+            slot->hand[row * 4 + column] = value;
+        }
+    }
+}
+
 static void update_ragdoll_armor(uint8_t peer, unsigned part, uint64_t actor) {
-    if (!(atomic_load(&ragdoll_peers) & (1u << peer))) return;
+    if (!(posed_peers() & (1u << peer))) return;
     RagdollRig rig = ragdoll_rig(actor, kernel_heap_size());
     pthread_mutex_lock(&ragdoll_lock);
     RagdollPlayback *play = &ragdolls[peer];
@@ -2218,6 +2320,104 @@ static void apply_ragdoll_palette(const RagdollPlayback *play, const RagdollRig 
         else if (ancestor >= 0)
             move_ragdoll_child(matrix[bone], matrix[ancestor], play->bones[rig->source[ancestor]]);
     }
+}
+
+// The proxy plays the level bow clips. Its torso takes the sender's arrow elevation here.
+static bool update_aim(uint8_t peer, uint64_t actor, const Pose *pose, bool aiming) {
+    RagdollRig rig = {0};
+    uint64_t bones = 0;
+    if (aiming && g_site.mp_ragdoll_palette && !strcmp(g_game_version, "1.9.0") &&
+        !(atomic_load(&ragdoll_peers) & (1u << peer))) {
+        rig = ragdoll_rig(actor, kernel_heap_size());
+        if (rig.count == SWMP_RAGDOLL_BONES) bones = LD64(rig.resource + 0x18);
+    }
+    if (!guest_range(bones, SWMP_RAGDOLL_BONES * 0x50)) {
+        clear_aim(peer);
+        return false;
+    }
+    pthread_mutex_lock(&ragdoll_lock);
+    RagdollPlayback *play = &ragdolls[peer];
+    if (play->body.resource != rig.resource)
+        memset(play->armor, 0, sizeof play->armor);
+    play->body = rig;
+    if (play->aim_resource != rig.resource) {
+        play->aim_spine[0] = play->aim_spine[1] = -1;
+        for (unsigned bone = 0; bone < rig.count; bone++) {
+            const char *name = ragdoll_bone_name(bones, bone);
+            unsigned parent = LD16(bones + bone * 0x50 + 0x1a);
+            uint8_t chain = parent < bone ? play->aim_chain[parent] : 0;
+            for (unsigned joint = 0; joint < 2; joint++) {
+                if (strcmp(name, joint ? "Spine_2" : "Spine_1")) continue;
+                play->aim_spine[joint] = (int16_t)bone;
+                chain = (uint8_t)(joint + 1);
+            }
+            play->aim_chain[bone] = chain;
+        }
+        play->aim_resource = rig.resource;
+    }
+    play->aim_pitch = fmaxf(-1.2f, fminf(1.2f, pose->pitch));
+    play->aim_yaw = pose->yaw;
+    bool ready = play->aim_spine[0] >= 0 && play->aim_spine[1] >= 0;
+    if (ready) atomic_fetch_or(&aim_peers, 1u << peer);
+    pthread_mutex_unlock(&ragdoll_lock);
+    if (!ready) clear_aim(peer);
+    return ready;
+}
+
+static void turn_bone(float *bone, const float turn[3][3], const float pivot[3]) {
+    float out[12];
+    for (unsigned column = 0; column < 4; column++) {
+        const float *input = bone + column * 4;
+        for (unsigned row = 0; row < 3; row++) {
+            float value = 0;
+            for (unsigned k = 0; k < 3; k++)
+                value += turn[row][k] * (input[k] - (column == 3 ? pivot[k] : 0));
+            out[column * 3 + row] = value + (column == 3 ? pivot[row] : 0);
+        }
+    }
+    for (unsigned column = 0; column < 4; column++)
+        memcpy(bone + column * 4, out + column * 3, 3 * sizeof(float));
+}
+
+static void apply_aim_palette(RagdollPlayback *play, const RagdollRig *rig) {
+    uint64_t world = LD64(rig->skeleton + 0x20);
+    if (!heap_object(world, kernel_heap_size(), rig->count * 64)) return;
+    float (*matrix)[16] = (void *)(uintptr_t)world;
+    bool body = rig == &play->body;
+    uint8_t chain[SWMP_RAGDOLL_BONES];
+    int spine[2] = {-1, -1};
+    for (unsigned bone = 0; bone < rig->count; bone++) {
+        int source = body ? (int)bone : rig->source[bone] >= 0 ? rig->source[bone] :
+            rig->ancestor[bone] >= 0 ? rig->source[rig->ancestor[bone]] : -1;
+        chain[bone] = source >= 0 ? play->aim_chain[source] : 0;
+        for (unsigned joint = 0; joint < 2; joint++)
+            if ((body || rig->source[bone] >= 0) && source == play->aim_spine[joint]) spine[joint] = (int)bone;
+    }
+    // Armor without spine joints turns about the body's joints from its latest palette.
+    float pivot[2][3];
+    for (unsigned joint = 0; joint < 2; joint++)
+        memcpy(pivot[joint], spine[joint] >= 0 ? matrix[spine[joint]] + 12 : play->aim_pivot[joint], sizeof pivot[joint]);
+    if (body) memcpy(play->aim_pivot, pivot, sizeof pivot);
+
+    // Half of the elevation turns at each spine joint, about Link's lateral axis.
+    float angle = -0.5f * play->aim_pitch, c = cosf(angle), s = sinf(angle);
+    float axis[3] = {cosf(play->aim_yaw), 0, -sinf(play->aim_yaw)};
+    float turn[3][3];
+    for (unsigned row = 0; row < 3; row++)
+        for (unsigned column = 0; column < 3; column++)
+            turn[row][column] = (row == column ? c : 0) + (1 - c) * axis[row] * axis[column];
+    turn[0][1] -= s * axis[2]; turn[0][2] += s * axis[1];
+    turn[1][0] += s * axis[2]; turn[1][2] -= s * axis[0];
+    turn[2][0] -= s * axis[1]; turn[2][1] += s * axis[0];
+    float upper[3];
+    for (unsigned row = 0; row < 3; row++) {
+        upper[row] = pivot[0][row];
+        for (unsigned k = 0; k < 3; k++) upper[row] += turn[row][k] * (pivot[1][k] - pivot[0][k]);
+    }
+    for (unsigned bone = 0; bone < rig->count; bone++)
+        if (chain[bone]) turn_bone(matrix[bone], turn, pivot[0]);
+    for (unsigned bone = 0; bone < rig->count; bone++)
+        if (chain[bone] == 2) turn_bone(matrix[bone], turn, upper);
 }
 
 static void set_armor_visibility(Cpu *source, uint64_t body, uint64_t cover, bool visible) {
@@ -2310,6 +2510,8 @@ static void update_visual(Cpu *cpu, uint8_t peer, unsigned kind, uint64_t now, u
                 move_actor(cpu, actor, &link->applied, link->model_lift);
             } else if (id == SWMP_PARAGLIDER_ASSET)
                 move_actor(cpu, actor, &link->applied, 2.0f);
+            else if (kind == SWMP_GEAR_WEAPON && link->hold_weapon && link->has_hand)
+                move_on_hand(cpu, actor, link);
             else
                 move_gear(cpu, actor, &link->applied, &slot->pose);
             if (slot->effect_key != effect) {
@@ -2356,6 +2558,9 @@ static void update_gear(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
                         const SwmpPlayerSnapshot *sample, const SwmpEquipment *gear, SwmpProxyAction action,
                         bool interpolating) {
     bool matching_revision = gear->revision == sample->equipment_revision;
+    // A held weapon follows the remote Link's hand through every swing instead of its sampled pose.
+    slots[peer].hold_weapon = matching_revision && sample->weapon_in_hand &&
+        (sample->flags & SWMP_PLAYER_WEAPON_POSE);
     for (unsigned kind = 0; kind < SWMP_GEAR_SLOTS; kind++) {
         // The reliable update can arrive before or after its pose reaches playback.
         unsigned id = matching_revision ? gear->gear.id[kind] : gear_slots[kind][peer].gear;
@@ -2388,9 +2593,9 @@ static void update_gear(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
         [SWMP_RUNE_MAGNESIS] = "Item_Magne", [SWMP_RUNE_STASIS] = "Item_BitaLock",
         [SWMP_RUNE_CRYONIS] = "Item_IceMaker", [SWMP_RUNE_AMIIBO] = "Item_Amiibo",
     };
-    const char *rune_effect = sample->rune < SWMP_RUNE_COUNT ? rune_effects[sample->rune] : NULL;
-    update_visual(cpu, peer, SWMP_RUNE_SLOT, now, context, rune_effect ? SWMP_RUNE_ASSET : SWMP_GEAR_NONE,
-                  &sample->rune_pose, NULL, 0, -1, false, rune_effect);
+    bool slate = sample->rune && sample->rune < SWMP_RUNE_COUNT;
+    update_visual(cpu, peer, SWMP_RUNE_SLOT, now, context, slate ? SWMP_RUNE_ASSET : SWMP_GEAR_NONE,
+                  &sample->rune_pose, NULL, 0, -1, false, slate ? rune_effects[sample->rune] : NULL);
 
     const SwmpArmorCatalog *catalog = swmp_romfs_armor_catalog();
     if (!catalog) return;
@@ -2511,6 +2716,7 @@ static void poll_actor(Cpu *cpu, uint8_t peer, uint64_t now, const Pose *pose, c
         bool active = actor && LD8(actor + 0x64) == 1 && !(LD32(actor + 0x78) & 1);
         if (active && slot->proxy) {
             update_ragdoll(peer, actor, pose, sample);
+            sample_proxy_hand(actor, slot);
             update_proxy(cpu, actor, slot, pose);
             update_warp_effect(cpu, actor, slot, sample);
             SwmpProxyAction action = swmp_proxy_carry_action(pose->action, sample->held_materials);
@@ -2520,7 +2726,9 @@ static void poll_actor(Cpu *cpu, uint8_t peer, uint64_t now, const Pose *pose, c
                 [SWMP_PROXY_BOW_WALK_AIM] = SWMP_PROXY_BOW_WALK_AIM_DOWN,
             };
             SwmpProxyAction to = action;
-            if (directed_bow_action(action) && fabsf(pose->pitch) >= 0.25f)
+            // Without the palette hook, three pitched clips approximate the elevation.
+            bool aimed = update_aim(peer, actor, pose, directed_bow_action(action));
+            if (directed_bow_action(action) && !aimed && fabsf(pose->pitch) >= 0.25f)
                 to = pitched[action] + (pose->pitch > 0);
             bool pitch_changed = directed_bow_action(action) && slot->animation != to &&
                 (slot->animation == action || slot->animation == pitched[action] ||
@@ -2686,23 +2894,21 @@ uint32_t rt_mp_armor_spawn_dye(uint64_t actor, uint64_t args) {
 
 void rt_mp_ragdoll_palette(uint64_t skeleton) {
 #ifdef SW_MULTIPLAYER
-    if (!atomic_load(&ragdoll_peers)) return;
+    if (!posed_peers()) return;
     pthread_mutex_lock(&ragdoll_lock);
-    unsigned active = atomic_load(&ragdoll_peers);
+    unsigned ragdoll = atomic_load(&ragdoll_peers), aim = atomic_load(&aim_peers);
     for (unsigned peer = 0; peer < SWMP_MAX_PEERS; peer++) {
-        if (!(active & (1u << peer))) continue;
-        const RagdollPlayback *play = &ragdolls[peer];
-        if (play->body.skeleton == skeleton && LD64(skeleton) == play->body.resource) {
-            apply_ragdoll_palette(play, &play->body);
-            break;
-        }
-        for (unsigned part = 0; part < SWMP_ARMOR_SLOTS; part++) {
-            const RagdollRig *rig = &play->armor[part];
-            if (rig->skeleton == skeleton && LD64(skeleton) == rig->resource) {
-                apply_ragdoll_palette(play, rig);
-                break;
-            }
-        }
+        if (!((ragdoll | aim) & (1u << peer))) continue;
+        RagdollPlayback *play = &ragdolls[peer];
+        const RagdollRig *rig = NULL;
+        if (play->body.skeleton == skeleton && LD64(skeleton) == play->body.resource) rig = &play->body;
+        for (unsigned part = 0; !rig && part < SWMP_ARMOR_SLOTS; part++)
+            if (play->armor[part].skeleton == skeleton && LD64(skeleton) == play->armor[part].resource)
+                rig = &play->armor[part];
+        if (!rig) continue;
+        if (ragdoll & (1u << peer)) apply_ragdoll_palette(play, rig);
+        else apply_aim_palette(play, rig);
+        break;
     }
     pthread_mutex_unlock(&ragdoll_lock);
 #else

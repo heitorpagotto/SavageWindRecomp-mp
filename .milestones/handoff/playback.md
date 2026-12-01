@@ -1,5 +1,50 @@
 # Movement and animation playback
 
+## Battle stance, layered upper-body states, held weapon, and bow torso
+
+- **Battle stance.** After an attack, the native base state is `WaitAttention` playing
+  `Nml_LockonBattle_Wait` (36-frame loop, about 2 s), then `Wait` playing `Nml_LockonBattleToWait`
+  (10 frames). The arms come from `WaitAttentionUpper` (`Sword_Lockon_Wait`, `Lsword_Lockon_Wait`,
+  `Spear_Lockon_Wait`). The sender reads the base clip for `Wait` and `WaitAttention`, and
+  `swmp_proxy_battle_action` turns the drawn ready pose into `*BattleWait` or `*BattleEnd`. The bow
+  keeps `BowReady` (`BowNoArrorw_Lockon_Wait`) and gains `BowBattleEnd`.
+- **Layered states** (`layered_actions` in `runtime/multiplayer_assets.c`). These native upper clips
+  keep standing legs, so they now play over a gait:
+  - `Horse_Call_Squat` over `Squat_Wait_FootL` / `Squat_Move_Walk` (crouched whistle; it used to stand
+    Link up).
+  - `Item_IceMaker_Ready` over walk and run (Cryonis, Stasis, amiibo), `MagneCatch_Wait` over walk.
+  - `Item_Scope_Ready` over `Nml_Lockon_Wait` and the four `Nml_Lockon_Walk_*` gaits. The native
+    scope plays `ItemScopeReady` in the upper slot over `WaitAttention` / `MoveAttention`.
+  - The scope shows the Slate model with no effect (`SWMP_RUNE_SCOPE`). The camera rune is assumed
+    to share `ItemScopeReady`; that is not checked.
+- **Bone masks.** The `BlenderBone` names come from the global `Actor/ASSetting.bassetting` groups:
+  `ArmLR`, `ArmL`, `ArmR`, `ArmLR_Half`, `Lift`, `Upper`, `HandLR`, `ArmLR_SpineHalf`, `SpineHalf`
+  and others. There is no `Spine` group, and a missing name plays the gait alone. `SpineHalf` leaves
+  the arms out, so every older layer that used it lost its upper clip's arms (walking aim and its
+  pitched variants, held bow, walking whistle, torch walk and run). Masks now in use:
+  - `Upper`: walking aim, raised rune, scope.
+  - `ArmLR_SpineHalf`: walking whistle, crouched whistle, Magnesis.
+  - `ArmLR`: held bow, torch, battle stance.
+- **Held weapon on the hand bone.** A drawn weapon's matrix equals local Link's `Weapon_R` bone
+  (bone 50) exactly: identity rotation, 0 mm. On the back it is 743 mm away. The sender sets
+  `weapon_in_hand` when they match. The receiver stores the proxy's `Weapon_R` in model space
+  before moving the actor (`sample_proxy_hand`), then places the weapon from the current transform
+  (`move_on_hand`) instead of the separately interpolated pose. The plain attack clips have no Root
+  motion, so position was not applied twice.
+- **Bow torso.** With the palette hook (`mp_ragdoll_palette`), aiming plays the level clips. The
+  sender's arrow elevation is applied by rotating the body and armor bones below `Spine_1` and
+  `Spine_2`, half at each joint, about Link's lateral axis (`update_aim`, `apply_aim_palette`).
+  Positive pitch is up (sender stores `-arrow pitch`). The ±0.61 rad pitched clips remain the
+  fallback when the hook is unavailable.
+- **Protocol 19.** The old torch byte is a weapon-state byte (bit 0 lit torch, bit 1 weapon on the
+  hand bone). `SWMP_RUNE_SCOPE` was added, and older peers reject unknown rune values.
+- **Actor pack file limit.** BOTW 1.9.0 failed to create the proxy from a pack of 215 files, while
+  206 worked (a 64 KB padding file did not matter, so the limit is the file count). Actions whose
+  AS bytes are identical now share one file through the ASList `Filename`. The pack is at
+  about 204 files after this change, so check the count before adding more actions. The SFAT node
+  count is now written as 16 bits.
+  [Verification](../testing/playback.md#battle-stance-layered-upper-body-states-held-weapon-and-bow-torso)
+
 ## Sword, club, spear, bow, and lock-on playback
 
 - The 1.9.0 sampler reads the active base track's skeletal clip name alongside

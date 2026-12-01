@@ -1,5 +1,41 @@
 # Current multiplayer handoff
 
+## Battle stance, Slate and scope walking, crouched whistle, held weapon, and bow torso (uncommitted)
+
+- **Done in the working tree, not committed:**
+  - Post-attack battle stance and its return for swords, two-handed weapons and spears, and the
+    bow's return.
+  - Crouched and crouch-walking whistle layered over the squat.
+  - Raised rune (Cryonis, Stasis, amiibo) walk and run, Magnesis walk.
+  - Scope idle and four-way walk with the Slate held in both hands.
+  - A held weapon placed on the remote Link's own `Weapon_R` bone.
+  - Continuous bow-aim torso pitch through the palette hook.
+  - Arm masks fixed for the older layers (walking aim, held bow, walking whistle, torch). The
+    `SpineHalf` group they used leaves the arms out.
+- **Protocol is now 19,** so both peers need this build. Identical proxy AS states share one file
+  because the actor pack fails above about 206 files.
+- **Checked:**
+  - The four multiplayer tests, the Windows build, and native probes.
+  - Two-peer captures of: the weapon in hand through a swing, the battle stance, the crouched and
+    walking whistles, the scope standing and sidestepping, walking aim arms, and aim pitch at
+    0°/±35°/60°.
+  - Rune, Magnesis and aim used a test-only sender override. The test save has no runes and no
+    equipped bow.
+- **Next:**
+  - Check the camera rune (assumed to use `ItemScopeReady`) with a save that has runes.
+  - Check the torch walk, and the bow and arrow models against the turned torso, with a save that
+    has a bow and arrows equipped.
+  - Then commit.
+  [Implementation](handoff/playback.md#battle-stance-layered-upper-body-states-held-weapon-and-bow-torso)
+  [Verification](testing/playback.md#battle-stance-layered-upper-body-states-held-weapon-and-bow-torso)
+- **Test harness** (ignored, local) in `build/m26-animation/`:
+  - `fixture/` patches `mp_fixture` (host, join, copy, paste, leave, status, and
+    `force <idle> <walk> [pitch]`) and a file clipboard into a separate exe.
+  - `fixture/build.sh` takes the make commands from `mkn.sh`.
+  - `duo.py` runs two hidden peers with an observer framing (`frame('front'|'side')`).
+  - `live.py` probes native AS states and clips.
+  - `clips.py`, `bones.py` and `root.py` read the player's own `Player_Animation.sbfres`.
+
 ## Rebase onto Savage Wind 0.7.0-beta.1
 
 - Branch `multiplayer/0.7.0-beta.1` is based on upstream `v0.7.0-beta.1`. It holds the fork's work through
@@ -248,10 +284,10 @@ Checkpoint `e45852a` on `multiplayer/windows-test`, 2026-11-27.
 
 ## Matching Windows build
 
-Both peers need matching protocol 18 builds. The local Windows app is
-`build/m25-action-sync/savagewind.exe` for BOTW 1.9.0. The adjacent gamelib is
-`1440c79b7154382f` and the multiplayer source ID is
-`322bb81ba7867a0fb4f9dcfa12f67b6b843afbdf`.
+Both peers need matching protocol 19 builds. The local Windows app is
+`build/windows-local/savagewind.exe` for BOTW 1.9.0 (rebuilt from the working tree). The adjacent
+gamelib is `7fabf547b7759883` and the multiplayer source ID is
+`a13d9443753c788985e187c478adb65815190c1c`.
 [Build compatibility](../docs/build-windows-and-appimage.md#multiplayer-build-compatibility)
 
 Linux gameplay and mixed-platform validation are tracked in [M7](MILESTONES.md#m7--deferred-manual-validation).

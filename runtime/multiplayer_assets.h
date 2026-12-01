@@ -327,6 +327,22 @@ typedef enum {
     SWMP_PROXY_LOCKON_WALK_LEFT,
     SWMP_PROXY_LOCKON_WALK_RIGHT,
     SWMP_PROXY_BOW_HELD,
+    SWMP_PROXY_SWORD_BATTLE_WAIT,
+    SWMP_PROXY_AXE_BATTLE_WAIT,
+    SWMP_PROXY_SPEAR_BATTLE_WAIT,
+    SWMP_PROXY_SWORD_BATTLE_END,
+    SWMP_PROXY_AXE_BATTLE_END,
+    SWMP_PROXY_SPEAR_BATTLE_END,
+    SWMP_PROXY_BOW_BATTLE_END,
+    SWMP_PROXY_WHISTLE_CROUCH_MOVE,
+    SWMP_PROXY_RUNE_WALK,
+    SWMP_PROXY_RUNE_RUN,
+    SWMP_PROXY_MAGNESIS_WALK,
+    SWMP_PROXY_SCOPE_WAIT,
+    SWMP_PROXY_SCOPE_WALK_FORWARD,
+    SWMP_PROXY_SCOPE_WALK_BACK,
+    SWMP_PROXY_SCOPE_WALK_LEFT,
+    SWMP_PROXY_SCOPE_WALK_RIGHT,
     SWMP_PROXY_ACTION_COUNT,
 } SwmpProxyAction;
 
@@ -336,6 +352,8 @@ SwmpProxyAction swmp_proxy_sample_action(const char *state, const char *upper, S
                                          const SwmpGearPose *weapon_pose, const SwmpGearPose *bow_pose,
                                          bool shield_raised, SwmpBowAnimation bow_animation, float clip_duration);
 SwmpProxyAction swmp_proxy_throw_action(const char *state, SwmpGearFamily family, float clip_duration);
+// The base clip separates the post-attack battle stance and its return from the drawn idle.
+SwmpProxyAction swmp_proxy_battle_action(SwmpProxyAction action, const char *clip, SwmpGearFamily family);
 SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count);
 const char *swmp_horse_gait_name(SwmpHorseGait gait);
 SwmpHorseGait swmp_horse_gait(const char *state);
