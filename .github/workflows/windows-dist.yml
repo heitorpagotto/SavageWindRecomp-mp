@@ -1,10 +1,14 @@
 # The portable Windows release (`make dist`, docs/BUILD-windows.md) built on a GitHub Windows runner, for a branch of
-# your choice: Actions > Windows dist > Run workflow, or `gh workflow run windows-dist.yml --ref <branch>`.
+# your choice: Actions > Windows dist > Run workflow, or `gh workflow run windows-dist.yml --ref <branch>` (GitHub lists
+# it for manual runs once the file is on the default branch). A push that changes this file also runs it, with the
+# default inputs.
 # The zip (build/dist/SavageWind-<version>-windows.zip) is uploaded as the run's artifact. It holds no game code and
 # no Nintendo data: the start screen builds the game code from the player's own files on first launch.
 name: Windows dist
 
 on:
+  push:
+    paths: ['.github/workflows/windows-dist.yml']
   workflow_dispatch:
     inputs:
       pgo:
@@ -71,7 +75,7 @@ jobs:
       - name: Fetch zig
         run: tools/fetch_zig.sh
       - name: Fetch AMD FSR 4 DLLs
-        if: ${{ inputs.fsr4 }}
+        if: ${{ inputs.fsr4 != false }}
         run: python3 tools/fetch_fsr_dlls.py
       - name: Package (make dist)
         run: |
