@@ -33,12 +33,24 @@
   alias. The carrier gives authority back only after the owner's snapshot shows it held for 1 s
   past the carrier's last hold. A carried peer bomb is never observed as the carrier's own item.
   Only the owner detonates. Its blast pose is where the carrier left the bomb.
+- **Claim pose for third peers.** The owner's stock bomb ignores the follow moves while a peer holds
+  it. Its physics body keeps its own position, and the owner's matrix write is overwritten before
+  the next sample. `follow_bomb_claims` stores the held claim's position and rotation on the
+  `LocalItem`. While the claim is held, `sample_items` publishes those instead of `actor + 0x398`.
+  A blast during the carry is then at the carrier's hands.
 - **Explosion on receivers.** A native detonation of a non-owned bomb was not found. Forcing the
   root AI (`actor + 0x558`, child 3 is the `BombExplode`/`Delete` sequence) enters for one frame and
   returns. The player detonates through a player-item message that the root validates against the
   owner link at `root + 0x140`. On the `exploded` bit, each receiver spawns the stock `Explode`
   bullet at the blast pose (native damage, knockback and a dust puff, about 2 hearts at 1 m, none
   at 5 m). It also emits `BombAppear` on its stock bomb and removes it after 0.35 s.
+- **ELink data.** `ELink2/ELink2DB.sbelnk` (in `Pack/Bootup.pack`) keys users by the CRC32 of the
+  user name. A sorted hash table starts at `0x60`, followed by u64 user offsets. Actor names are not
+  user names: there is no `RemoteBomb` user. The stock bomb's user is `Bomb`, with the keys
+  `BombAppear`, `Glow`, `Cancel`, `ReactionEffect`, and the `Chemical_*` reactions, including
+  `Chemical_Explosion`/`_Inside`/`_00`/`_01`, which showed nothing when emitted. The `Explode`
+  user has the explosion keys, and its asset choice probably depends on a property of the spawning
+  actor. That is the next place to look for the blue sphere.
 - **Protocol 20.** Item flag byte: bit 0 collectible, bit 1 released, bit 2 exploded (requires
   released, not collectible), bits 3–6 `carried_for` (0–8, excludes collectible and exploded).
   `SWMP_RUNE_BOMB` was added. Older peers reject both.

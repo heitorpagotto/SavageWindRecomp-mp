@@ -109,6 +109,10 @@ typedef struct {
     // A Remote Bomb keeps its last pose for a moment after it detonates.
     bool bomb;
     uint64_t exploded_at, claim_held_at;  // a peer last held this bomb at claim_held_at
+    // Where that peer holds it. The bomb's physics body ignores the moves that follow the carrier.
+    bool claim_posed;
+    float claim_pos[3];
+    int16_t claim_rotation[3];
     SwmpItemPose pose;
     float last_pos[3];
 } LocalItem;
@@ -1586,6 +1590,10 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
             float matrix[12];
             memcpy(matrix, (const void *)(uintptr_t)(actor + 0x398), sizeof matrix);
             float pos[] = {matrix[3], matrix[7], matrix[11]};
+            // Publish where the carrier holds a claimed bomb, not where its physics body fell.
+            bool claimed = !item->held && item->claim_posed && item->claim_held_at &&
+                now - item->claim_held_at < bomb_claim_ns;
+            if (claimed) memcpy(pos, item->claim_pos, sizeof pos);
             float offset[3];
             bool valid = model && action_named(name, model->name) && valid_position(pos);
             for (unsigned axis = 0; axis < 3; axis++) {
@@ -1610,7 +1618,8 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
                     item->settled = false;
                 }
                 for (unsigned axis = 0; axis < 3; axis++) pose->offset_cm[axis] = (int16_t)lroundf(offset[axis]);
-                matrix_turns(matrix, 0, pose->rotation);
+                if (claimed) memcpy(pose->rotation, item->claim_rotation, sizeof pose->rotation);
+                else matrix_turns(matrix, 0, pose->rotation);
                 item->pose = *pose;
                 memcpy(item->last_pos, pos, sizeof item->last_pos);
             } else {
@@ -2305,7 +2314,13 @@ static void follow_bomb_claims(Cpu *cpu, const SwmpPlayerSnapshot *sample, const
                     target.position[axis] = carrier->position[axis] + claim->offset_cm[axis] / 100.0f;
                 SwmpGearPose orientation = {0};
                 memcpy(orientation.rotation, claim->rotation, sizeof orientation.rotation);
-                if (valid_position(target.position)) place_gear(&scratch, actor, &target, &orientation, true);
+                bool valid = valid_position(target.position);
+                if (valid) place_gear(&scratch, actor, &target, &orientation, true);
+                if (!claim->released) {
+                    item->claim_posed = valid;
+                    memcpy(item->claim_pos, target.position, sizeof item->claim_pos);
+                    memcpy(item->claim_rotation, claim->rotation, sizeof item->claim_rotation);
+                }
             }
             call(&scratch, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
         }

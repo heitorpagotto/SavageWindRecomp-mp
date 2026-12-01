@@ -1,8 +1,8 @@
 # Current multiplayer handoff
 
-## Remote Bomb rune (uncommitted)
+## Remote Bomb rune
 
-- **Done in the working tree, not committed:**
+- **Committed in `dbf6e3e`:**
   - Remote Link plays bomb creation (Slate shown), the overhead carry standing, walking and running,
     throw, put-down, and detonation, for round and cube bombs.
   - Each peer sees the owner's bomb: an alias while it is in the owner's hands, then the stock
@@ -11,28 +11,45 @@
     knocks back its own Link. The owner's game handles the owner's Link natively.
   - A peer can pick up another player's bomb with the native prompt, carry it, and throw or put it
     down. The owner's real bomb follows the carrier's claim, and only the owner detonates it.
-- **Protocol is now 20,** so both peers need this build. Item flags gained `exploded` and
-  `carried_for`, and `SWMP_RUNE_BOMB` was added. The proxy pack is 271 files.
-- **Checked:** the four multiplayer tests, the Windows build, and two Windows peers at 30 FPS:
-  create, hold, walk, throw and detonate, a client standing on the blast (3 → 1 hearts, thrown
-  about 11 m), the client carrying and throwing the host's cube with the host detonating it at the
-  landing point, and the host watching the client's round bomb.
+- **Uncommitted fix (`runtime/multiplayer_presence.c`):** while a peer holds the owner's bomb, the
+  owner now publishes the claim pose instead of its bomb actor's matrix. The physics body ignores the
+  follow moves, so third peers had seen the carried bomb sink from 251.5 m to 250.8 m. They now see
+  it steady at the carrier's 251.8 m.
+- **Protocol 20,** unchanged by the fix. Item flags have `exploded` and `carried_for`, and
+  `SWMP_RUNE_BOMB` exists.
+- **Checked after the fix:** the four multiplayer tests and the Windows build. Local Windows peers on
+  BOTW 1.9.0 ran these checks:
+  - Three peers at 30 FPS: the host's cube, a client carrying the host's cube while the third peer
+    watched, and the host carrying the client's round bomb.
+  - Lv2 cube and round bombs.
+  - The full two-peer route at 60/90/120 FPS caps. Two peers on one laptop measured only 45–55 FPS.
 - **Known gaps:**
   - Receivers show the `Explode` dust and a small `BombAppear` burst instead of the native blue
-    sphere. A native detonation needs the player-item message validated at the bomb's root AI
-    (`root + 0x140`).
+    sphere. The stock bomb's ELink user is `Bomb`, and the last session tried its reaction keys. The
+    sphere probably comes from the `Explode` user through an actor property, or from a real
+    detonation, which needs the player-item message validated at the bomb's root AI
+    (`root + 0x140`). Not solved.
   - Receiver explosion sound was not checked.
-  - While a peer holds the owner's bomb, the owner sees only its glow trail.
-- **Next:** Check a third peer, a carried round bomb, the Lv2 bombs, and 60/90/120 FPS. Then look for
-  the native blast effect and commit.
+  - The owner probably still sees only the glow trail while a peer holds its bomb. The fix changes
+    what peers receive, not the owner's view.
+  - At the 60 FPS cap, one run's host lost its Vulkan device during boot, before any bomb input.
+    The rerun passed.
+- **Next:** Commit the claim-pose fix. Then the native blast (see the ELink notes), the owner's view
+  of a carried bomb, and the receiver sound.
   [Implementation](handoff/equipment.md#remote-bomb-rune)
   [Verification](testing/equipment.md#remote-bomb-rune)
 - **Test harness** (ignored, local) in `build/m27-bombs/`:
   - `fixture/` extends the m26 fixture with `mp_fixture spawn <actor> <ahead> <up>`, `anim`,
-    `effect`, `ai <child>` (1.9.0 address), and logs of proxy clips, bomb poses and claim following.
-  - `save/` is the bomb-rune scratch save. Set `PlayerEquipItemType=1` in the host copy for a cube.
-  - `route4.py` runs all rounds with `build/m26-animation/duo.py`. `duo_full.py` runs both peers at
-    100% scale.
+    `effect`, `ai <child>` (1.9.0 address), `invite` for a third peer, and logs of proxy clips,
+    bomb poses and claim following. Build with `fixture/build.sh` and `make-n.txt` from `mkn.sh`.
+    Run both from MSYS2 bash with `MSYSTEM=UCRT64`. A dry run from Git Bash rewrites
+    `build/windows-local/runtime_config` and forces a full rebuild.
+  - `trio.py` runs two or three peers: `--fps N`, `--peers 2|3`, `--flags side=Flag=V,...`. It sets
+    the rune flags through `SAVAGEWIND_TEST_FLAGS`, so no patched save is needed. Lv2 adds
+    `IsGet_Obj_RemoteBombLv2=1,IsGet_Obj_RemoteBombCube2=1`.
+  - Routes: `route_trio.py` (cube, cube carry, round carry), `route_round.py`, `route_lv2.py`.
+    Round bombs roll downhill on the plateau, so the carry step walks to the bomb's logged position.
+    Wait about 14 s between detonations for the rune to recharge.
 
 ## Battle stance, Slate and scope walking, crouched whistle, held weapon, and bow torso (uncommitted)
 

@@ -2,6 +2,35 @@
 
 ## Remote Bomb rune
 
+### Third peer, carried round bomb, Lv2 and frame rates
+
+- The claim-pose fix in `runtime/multiplayer_presence.c` is uncommitted. The Windows app rebuilt
+  against gamelib `7fabf547b7759883` (BOTW 1.9.0). The multiplayer core, animation selector, direct
+  invite and WebRTC loopback tests passed.
+- `build/m27-bombs/trio.py` ran local peers with dynamic resolution off. The rune flags came from
+  `SAVAGEWIND_TEST_FLAGS`. Host and client used the RTX 4050 Laptop GPU (driver 610.88). The third
+  peer used the AMD Radeon integrated GPU.
+- Three peers at 30 FPS (`trio2`, `trio3`, `round1`):
+  - The host created, threw and detonated a cube. Both other peers logged the blast at the same
+    point.
+  - The client carried and threw the host's cube, and the host detonated it. Before the fix, the
+    third peer received the held cube at 251.5 m, sinking to 250.8 m, while the owner placed it at
+    251.82 m (`trio2`). After the fix, the third peer received 251.82 m throughout (`trio3`).
+  - The host carried the client's round bomb after it rolled about 10 m downhill, then threw it.
+    The client detonated it, and all three peers logged the blast at −1053.4, 1827.9. The observer
+    received the held bomb at 251.18 m, matching the owner's follow.
+- Lv2 at 30 FPS, two peers (`lv2a`): `RemoteBombCube2` and `RemoteBomb2` appeared on the receivers
+  as the alias in hand, then the stock actor after release, then the blast.
+- 60, 90 and 120 FPS caps, two peers (`fps60`, `fps90`, `fps120`): the host's cube, the client
+  carrying the host's cube, and the host carrying the client's round bomb all completed, with
+  matching blast points. Both peers ran on one laptop GPU and measured 45–55 FPS, so the caps were
+  not reached. The first 60 FPS attempt lost the host's Vulkan device during boot, before any input,
+  after a 494 ms vsync stall. The rerun passed.
+- Not checked: Linux, the native blast effect, receiver sound, and the owner's own view of a carried
+  bomb after the fix.
+
+### First two-peer runs
+
 - The Windows app built from the working tree. The multiplayer core, animation selector, direct
   invite and WebRTC loopback tests passed, including new item flag and bomb state cases.
 - Test saves are scratch copies of the local save with `IsGet_Obj_RemoteBomb`,

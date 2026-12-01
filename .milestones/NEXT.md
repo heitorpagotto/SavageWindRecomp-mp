@@ -22,7 +22,7 @@ Appearance. The owner will validate Linux manually and report issues.
 - Replace the receiver's `Explode` dust and burst with the native blue blast. Detonation reaches the
   bomb as a player-item message that its root AI validates against `root + 0x140`.
 - Draw the owner's own bomb while a peer holds it (only its glow trail shows).
-- Check a third peer, a carried round bomb, the Lv2 bombs, receiver explosion sound, and 60/90/120 FPS.
+- Check the receiver explosion sound. The third peer, carried round bomb, Lv2 bombs and 60/90/120 FPS caps passed (uncommitted claim-pose fix).
   [Bomb checkpoint](handoff/equipment.md#remote-bomb-rune)
 
 ## Other open work
