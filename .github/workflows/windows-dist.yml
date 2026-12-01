@@ -1,0 +1,87 @@
+# The portable Windows release (`make dist`, docs/BUILD-windows.md) built on a GitHub Windows runner, for a branch of
+# your choice: Actions > Windows dist > Run workflow, or `gh workflow run windows-dist.yml --ref <branch>`.
+# The zip (build/dist/SavageWind-<version>-windows.zip) is uploaded as the run's artifact. It holds no game code and
+# no Nintendo data: the start screen builds the game code from the player's own files on first launch.
+name: Windows dist
+
+on:
+  workflow_dispatch:
+    inputs:
+      pgo:
+        description: Profile-guided runtime (tools/pgo; needs a clang compatible with the one that wrote the profile)
+        type: boolean
+        default: false
+      fsr4:
+        description: Bundle AMD's FSR 4 DLLs (tools/fetch_fsr_dlls.py)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dist:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      # python.org CPython 3.12 for the frozen generator (prebuilt unicorn / capstone wheels; MSYS2's can't build them)
+      - id: py
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make zip unzip
+            mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader
+            mingw-w64-ucrt-x86_64-vulkan-memory-allocator
+            mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-curl mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+
+      - name: Restore LGPL FFmpeg
+        uses: actions/cache@v6
+        with:
+          path: build/deps-win
+          key: deps-win-${{ hashFiles('tools/build_deps_windows.sh') }}
+      - name: Restore multiplayer dependency
+        uses: actions/cache@v6
+        with:
+          path: build/multiplayer-deps
+          key: mp-deps-win-${{ hashFiles('tools/build_multiplayer_deps.sh') }}
+
+      - name: Build multiplayer dependency (libdatachannel)
+        run: CC=clang CXX=clang++ JOBS=$(nproc) sh tools/build_multiplayer_deps.sh
+      - name: Build LGPL FFmpeg (make deps-windows)
+        run: make deps-windows
+      - name: Freeze the game code generator (make gen-helper)
+        run: make gen-helper GEN_PY="$(cygpath -u '${{ steps.py.outputs.python-path }}')"
+      - name: Fetch zig
+        run: tools/fetch_zig.sh
+      - name: Fetch AMD FSR 4 DLLs
+        if: ${{ inputs.fsr4 }}
+        run: python3 tools/fetch_fsr_dlls.py
+      - name: Package (make dist)
+        run: |
+          make -j$(nproc) dist MP_RTC_PREFIX="$PWD/build/multiplayer-deps" \
+              DIST_PGO=${{ inputs.pgo && 'use' || '' }}
+          ls -l build/dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SavageWind-windows-${{ github.sha }}
+          path: build/dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
