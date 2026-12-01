@@ -1699,12 +1699,8 @@ uint8_t *swmp_proxy_animation(const uint8_t *src, size_t size, size_t *out_size)
         {SWMP_PROXY_RUN_DOWN, ROOT_TRANSLATION},
         {SWMP_PROXY_DASH_UP, ROOT_TRANSLATION},
         {SWMP_PROXY_DASH_DOWN, ROOT_TRANSLATION},
-        {SWMP_PROXY_SLIDE_FORWARD, ROOT_TRANSLATION},
-        {SWMP_PROXY_SLIDE_BACK, ROOT_TRANSLATION},
-        {SWMP_PROXY_SLIDE_BRAKE_FORWARD, ROOT_TRANSLATION},
-        {SWMP_PROXY_SLIDE_BRAKE_BACK, ROOT_TRANSLATION},
-        {SWMP_PROXY_SLIDE_LAND_FORWARD, ROOT_TRANSLATION},
-        {SWMP_PROXY_SLIDE_LAND_BACK, ROOT_TRANSLATION},
+        // The Slide clips have no Root curves. Listing a clip without root motion rejects the whole
+        // file, and the proxy then plays every gait with the stock root motion.
     };
     uint8_t *raw = in_place_animation(src, size, out_size, proxy_actions, root_motion, sizeof root_motion / sizeof *root_motion);
     if (!raw) return NULL;

@@ -75,7 +75,7 @@ jobs:
       - name: Fetch zig
         run: tools/fetch_zig.sh
       - name: Fetch AMD FSR 4 DLLs
-        if: ${{ inputs.fsr4 != false }}
+        if: ${{ github.event_name == 'push' || inputs.fsr4 }}
         run: python3 tools/fetch_fsr_dlls.py
       - name: Package (make dist)
         run: |

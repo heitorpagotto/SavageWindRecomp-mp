@@ -1,5 +1,19 @@
 # Current multiplayer handoff
 
+## Remote Link runs ahead and snaps back (fix uncommitted, Linux)
+
+- **Cause:** `800bd7b` listed the six `Slide_*_50` clips in `swmp_proxy_animation`'s root-motion table.
+  Those clips have a Root bone with no curves (identity base), so `remove_root_motion` returned false and
+  `in_place_animation` rejected the whole `Player_Animation` file. The log said
+  `in-place locomotion resources unavailable`, and the proxy played every gait with its stock root
+  motion. The skinned body ran off its actor (gear and name tag stayed at the network pose) and snapped
+  back on every loop. Every harness run since `gslide1` logged it, which the slide checks missed.
+- **Fix:** the slide entries are removed. The slides still play in place.
+- **Checked on Linux:** `test-multiplayer`, `-animations`, `-direct`, `-webrtc` pass. `-rendezvous`
+  needs `openssl` in the container. Two-peer run `grunfix`: no `unavailable` line on either peer, and
+  the client played Walk/Run/Dash. Not yet seen on screen (camera faced away), not checked on Windows.
+- **Check after asset changes:** grep both peers' logs for `in-place locomotion resources unavailable`.
+
 ## Held weapon on the hand, slope slides, and armor cloth coverage (uncommitted, Linux)
 
 - **Protocol is now 22** (six new action values). Rebuild both peers. No site change, so the gamelib
