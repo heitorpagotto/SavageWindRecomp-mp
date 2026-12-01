@@ -1,5 +1,32 @@
 # Melee weapons and equipment groundwork
 
+## Remote Bomb rune
+
+- The Windows app built from the working tree. The multiplayer core, animation selector, direct
+  invite and WebRTC loopback tests passed, including new item flag and bomb state cases.
+- Test saves are scratch copies of the local save with `IsGet_Obj_RemoteBomb`,
+  `IsGet_Obj_RemoteBombCube`, `IsGet_Obj_DRStone_A_01` set to 1 and `PlayerEquipItemType` set to 0
+  (round) or 1 (cube). The rune items are not pouch entries, and the loader drops them from `PorchItem`.
+- Two local peers on BOTW 1.9.0 (gamelib `7fabf547b7759883`) ran on the Great Plateau at a 30 FPS cap
+  with dynamic resolution off. The host ran at 960×540 and 50% render scale, the client at 1600×900
+  and 100%. Both used the RTX 4050 Laptop GPU (driver 610.88) and measured 30 FPS. The host used the
+  cube and the client the round bomb. The fixture exe adds test commands and logs only.
+- Verified in the final run (`build/m27-bombs/duo11/`) and the earlier runs (`duo4`–`duo10`):
+  - The host created, held, walked with, threw and detonated a cube. The client saw the Slate
+    during creation, the cube steady above the proxy's head with the arm raised, the throw, the cube
+    in flight, and the blast. Close side view: `duo9/client/h1-hold.png`–`h3-walk.png`.
+  - The client stood on a cube the host put down. The host detonated it. The client lost 2 of 3
+    hearts and was thrown about 11 m (`duo4/client/b3-after.png`).
+  - The client picked the host's cube up with the native prompt, walked, and threw it. The host's
+    cube followed the claim through hold, walk and flight. The host detonated it, and the blast was
+    where the client's throw landed: −1042.7, 1824.9 on both peers (`duo5`, `duo6` logs).
+  - The client created, threw and detonated a round bomb. The host saw the alias in hand, the
+    stock bomb after release, and the blast.
+- **Known gaps.** Receivers show the `Explode` dust puff and a small `BombAppear` burst, not the
+  native blue sphere. Explosion sound on receivers was not checked. The owner's own bomb shows only
+  its glow trail while a peer holds it (the model is drawn again in flight). A third peer, a round
+  bomb carried by a peer, the Lv2 bombs, other frame rates, and Linux are unchecked.
+
 ## Paused drop owners and repeat equipment pickups
 
 - The Windows build, game-site, layout, multiplayer core, animation selector,

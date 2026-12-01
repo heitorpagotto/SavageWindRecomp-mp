@@ -1,5 +1,49 @@
 # Melee weapons and equipment groundwork
 
+## Remote Bomb rune
+
+- **Native states (1.9.0).** L with a bomb rune selected plays `ItemBombReady` in the upper slot over
+  `Wait`/`Move`. The bomb then sits at `player + 0x88` while the upper slot plays `GrabWait`. The base
+  plays `GrabThrow` for R and `GrabPut`, then `GrabStand`, for A. A second L plays `ItemBombStart` in
+  both slots. About 80 ms later the bomb hides its model (`actor + 0x518` bit `0x20`), and the game
+  deletes it about 0.7 s later. The actors are `RemoteBomb`, `RemoteBombCube`, and the `…2` upgrades.
+  The selected rune is the s32 game-data flag `PlayerEquipItemType` (0 round, 1 cube). The rune
+  manager's `+0x248` copies it every frame.
+- **Sender.** `swmp_proxy_bomb_action` maps those states to `BOMB_READY`, `BOMB/CUBE_HOLD`, `_WALK`,
+  `_RUN` (split by speed like the raised Slate), `_THROW`, `_PUT`, and detonation to the existing
+  `RUNE_CAST` clip. The shape is kept through the throw and put after the actor leaves the hand.
+  `SWMP_RUNE_BOMB` shows the Slate during creation and detonation. Link's own held bomb is observed
+  as an item (`sample_items`). It stays tracked after release. When it hides or dies within 2 s of
+  `ItemBombStart`, the item keeps its last world pose for 1 s with the new `exploded` bit.
+- **Proxy clips.** The carry states layer `Lift_Up_Bomb`/`Lift_Up_BombCube` over the gait with the
+  `Lift` mask. Like the native `GrabWait`, the layer has `Extend/FrameCtrl/FrameCtrl0 {StartFrame 30}`,
+  which holds the lifted pose. Without it the 13-frame lift looped and the arms dropped. Throw and
+  put use `Lift_Throw_Bomb*`/`Lift_Put_Bomb*`. The pack is now 268 files (271 with interaction). The
+  earlier 206-file note no longer limits it (the SFAT count is 16-bit).
+- **Receiver.** A bomb its owner holds uses the passive alias. A released bomb is the stock
+  `RemoteBomb*` actor, so the local Link gets the native pick-up prompt. The local L does not
+  detonate it. Stock bombs follow the owner's pose with `place_gear(..., reset_motion)`. The native
+  matrix setter's fourth argument bit 0 also resets the physics body's motion. Without it, gravity
+  accumulated between moves and a held bomb sank to the ground.
+- **Carrying a peer's bomb.** When the local Link holds a peer's stock bomb, the slot is `carried`.
+  The local game owns its pose and stops following the owner. The carrier publishes a claim item
+  (owner instance, `carried_for` = owner peer + 1, `released` = not in hand) in a free item slot.
+  Other peers do not display claims. The owner moves its real bomb to the claim pose
+  (`follow_bomb_claims`) and reports it as held while the claim is held, so third peers use the
+  alias. The carrier gives authority back only after the owner's snapshot shows it held for 1 s
+  past the carrier's last hold. A carried peer bomb is never observed as the carrier's own item.
+  Only the owner detonates. Its blast pose is where the carrier left the bomb.
+- **Explosion on receivers.** A native detonation of a non-owned bomb was not found. Forcing the
+  root AI (`actor + 0x558`, child 3 is the `BombExplode`/`Delete` sequence) enters for one frame and
+  returns. The player detonates through a player-item message that the root validates against the
+  owner link at `root + 0x140`. On the `exploded` bit, each receiver spawns the stock `Explode`
+  bullet at the blast pose (native damage, knockback and a dust puff, about 2 hearts at 1 m, none
+  at 5 m). It also emits `BombAppear` on its stock bomb and removes it after 0.35 s.
+- **Protocol 20.** Item flag byte: bit 0 collectible, bit 1 released, bit 2 exploded (requires
+  released, not collectible), bits 3–6 `carried_for` (0–8, excludes collectible and exploded).
+  `SWMP_RUNE_BOMB` was added. Older peers reject both.
+  [Verification](../testing/equipment.md#remote-bomb-rune)
+
 ## Paused drop owners and repeat equipment pickups
 
 - Presence continues to process incoming claims and publish world items in

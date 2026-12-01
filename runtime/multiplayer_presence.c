@@ -106,6 +106,11 @@ typedef struct {
     float resting_pos[3];
     uint16_t instance;
     bool held, discarded, settled;
+    // A Remote Bomb keeps its last pose for a moment after it detonates.
+    bool bomb;
+    uint64_t exploded_at, claim_held_at;  // a peer last held this bomb at claim_held_at
+    SwmpItemPose pose;
+    float last_pos[3];
 } LocalItem;
 
 typedef struct {
@@ -113,7 +118,18 @@ typedef struct {
     uint32_t model;
     uint16_t instance;
     bool retained, visible, native, settled, taken;
+    // A peer's Remote Bomb is a stock actor. While this player carries it, or after they
+    // throw or put it down, the local physics owns its pose and the owner follows that.
+    bool bomb, carried, exploded;
+    uint64_t held_at;  // Link last held this stock bomb
+    ItemRef ref;
 } RemoteItem;
+
+// Each receiver plays its own explosion: the native damage and knockback, and a blue burst.
+typedef struct {
+    uint64_t deadline;
+    bool requested;
+} Explosion;
 
 enum { TAKE_MATERIAL, TAKE_WEAPON, TAKE_EVENT, TAKE_DISCOVERY };
 typedef struct {
@@ -135,8 +151,11 @@ static Placeholder slots[SWMP_MAX_PEERS];
 static RemotePlayback playback[SWMP_MAX_PEERS];
 static GearActor gear_slots[SWMP_VISUAL_SLOTS][SWMP_MAX_PEERS];
 static uint64_t storage, gear_storage[SWMP_VISUAL_SLOTS], lobby_generation;
-static uint64_t item_storage[SWMP_ITEM_SLOTS];
+static uint64_t item_storage[SWMP_ITEM_SLOTS], explosion_storage[SWMP_ITEM_SLOTS];
 static RemoteItem remote_items[SWMP_MAX_PEERS][SWMP_ITEM_SLOTS];
+static Explosion explosions[SWMP_MAX_PEERS][SWMP_ITEM_SLOTS];
+static uint64_t local_detonated_at;
+static SwmpBombShape local_bomb_shape;
 static LocalItem local_items[SWMP_ITEM_SLOTS];
 static uint16_t next_item_instance;
 static uint64_t local_pouch_at;
@@ -200,7 +219,11 @@ RT_ON_RESET(multiplayer_presence_reset) {
     memset(gear_slots, 0, sizeof gear_slots);
     memset(gear_storage, 0, sizeof gear_storage);
     memset(item_storage, 0, sizeof item_storage);
+    memset(explosion_storage, 0, sizeof explosion_storage);
     memset(remote_items, 0, sizeof remote_items);
+    memset(explosions, 0, sizeof explosions);
+    local_detonated_at = 0;
+    local_bomb_shape = SWMP_BOMB_NONE;
     memset(local_items, 0, sizeof local_items);
     memset(pending_items, 0, sizeof pending_items);
     memset(equipped_items, 0, sizeof equipped_items);
@@ -414,6 +437,13 @@ static ItemRef item_ref(uint64_t actor, uint64_t heap_size) {
         return (ItemRef){0};
     // The native actor index identifies the process unit and its allocation ID.
     return (ItemRef){LD64(actor + 0x68), LD32(actor + 0x60)};
+}
+
+// The name of an active actor, or NULL.
+static const char *actor_name(uint64_t actor, uint64_t heap_size) {
+    if (!heap_object(actor, heap_size, 0x7c) || LD8(actor + 0x64) != 1 || (LD32(actor + 0x78) & 1)) return NULL;
+    uint64_t name = LD64(actor + 0x10);
+    return guest_range(name, 48) && memchr((const void *)(uintptr_t)name, 0, 48) ? (const char *)(uintptr_t)name : NULL;
 }
 
 enum { POUCH_FIRST_INDEX = 0xa0, POUCH_SLOT_SIZE = 0x128 };
@@ -804,6 +834,14 @@ static SwmpProxyAction sample_action(Cpu *cpu, uint64_t actor, uint64_t heap_siz
         SwmpProxyAction mounted = sample_horse_rider(cpu, actor, controller, heap_size, state, upper, family, pos, sample);
         if (mounted != SWMP_PROXY_IDLE) return mounted;
     }
+    // The bomb leaves Link's hands early in the throw and put. Keep its shape until those states end.
+    SwmpBombShape held_bomb = swmp_bomb_shape(actor_name(LD64(actor + 0x88), heap_size));
+    if (held_bomb) local_bomb_shape = held_bomb;
+    else if (strcmp(state, "GrabThrow") && strcmp(state, "GrabPut") && strcmp(state, "GrabStand"))
+        local_bomb_shape = SWMP_BOMB_NONE;
+    if (!strcmp(state, "ItemBombStart") || !strcmp(upper, "ItemBombStart")) local_detonated_at = now;
+    SwmpProxyAction bomb_action = swmp_proxy_bomb_action(state, upper, local_bomb_shape);
+    if (bomb_action != SWMP_PROXY_IDLE) return bomb_action;
     if (pouch_count && !strcmp(upper, "GrabPouchUpper")) {
         local_pouch_at = now;
         sample->held_materials = pouch_count;
@@ -1163,7 +1201,8 @@ static bool scope_action(SwmpProxyAction action) {
 
 static bool slate_action(SwmpProxyAction action) {
     return (action >= SWMP_PROXY_RUNE_READY && action <= SWMP_PROXY_MAGNESIS_HOLD) ||
-        (action >= SWMP_PROXY_RUNE_WALK && action <= SWMP_PROXY_MAGNESIS_WALK) || scope_action(action);
+        (action >= SWMP_PROXY_RUNE_WALK && action <= SWMP_PROXY_MAGNESIS_WALK) || scope_action(action) ||
+        action == SWMP_PROXY_BOMB_READY;
 }
 
 static void sample_rune(Cpu *cpu, uint64_t actor, uint64_t heap_size, const float pos[3], SwmpPlayerSnapshot *sample) {
@@ -1171,6 +1210,7 @@ static void sample_rune(Cpu *cpu, uint64_t actor, uint64_t heap_size, const floa
     uint64_t manager = LD64(g_site.mp_rune_manager);
     if (!heap_object(manager, heap_size, 0x24c)) return;
     static const uint8_t runes[] = {
+        [0] = SWMP_RUNE_BOMB, [1] = SWMP_RUNE_BOMB,
         [2] = SWMP_RUNE_MAGNESIS, [3] = SWMP_RUNE_STASIS, [4] = SWMP_RUNE_CRYONIS, [7] = SWMP_RUNE_AMIIBO,
     };
     unsigned selected = LD32(manager + 0x248);
@@ -1232,6 +1272,8 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
         local_pouch_at = 0;
         local_armor_at = 0;
         memset(&local_armor, 0, sizeof local_armor);
+        local_bomb_shape = SWMP_BOMB_NONE;
+        local_detonated_at = 0;
     }
     for (unsigned i = 0; i < 3; i++) sample.position_mm[i] = (int32_t)lround((double)p[i] * 1000);
     bool has_facing = sample_facing(actor, heap_size, p);
@@ -1319,6 +1361,10 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
         // The raised Slate follows the native walk and run blend.
         SwmpProxyAction gait = sample_motion(p, now, SWMP_PROXY_WALK);
         if (gait == SWMP_PROXY_RUN || gait == SWMP_PROXY_DASH) sample.action = SWMP_PROXY_RUNE_RUN;
+    } else if (sample.action == SWMP_PROXY_BOMB_WALK || sample.action == SWMP_PROXY_CUBE_WALK) {
+        // A carried bomb follows the same native walk and run blend.
+        SwmpProxyAction gait = sample_motion(p, now, SWMP_PROXY_WALK);
+        if (gait == SWMP_PROXY_RUN || gait == SWMP_PROXY_DASH) sample.action++;
     } else {
         local_motion_at = 0;
         if (sample.action == SWMP_PROXY_SWIM_LOCK_FORWARD) sample.action = SWMP_PROXY_SWIM_WAIT;
@@ -1425,6 +1471,32 @@ static bool released_item_settled(Cpu *cpu, LocalItem *item, uint64_t actor, con
     return item->settled = item->settled || now - item->resting_at >= UINT64_C(150000000);
 }
 
+// ItemBombStart reaches the bomb within a few frames. Its actor is deleted about 0.7 s later.
+static const uint64_t bomb_detonation_ns = UINT64_C(2000000000);
+// Repeat the detonated pose so an unreliable snapshot loss cannot drop the blast.
+static const uint64_t bomb_blast_ns = UINT64_C(1000000000);
+// A peer's hold claim stays current between its snapshots.
+static const uint64_t bomb_claim_ns = UINT64_C(250000000);
+// After a throw, the owner's snapshots still show the carrier's hold for a round trip.
+static const uint64_t bomb_release_ns = UINT64_C(1000000000);
+
+// A peer's Remote Bomb that this game spawned. Link can hold it, but its owner detonates it.
+static bool remote_bomb(ItemRef ref) {
+    if (!ref.unit) return false;
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++)
+        for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++)
+            if (remote_items[peer][i].bomb && same_item(remote_items[peer][i].ref, ref)) return true;
+    return false;
+}
+
+static void mark_exploded(LocalItem *item, uint64_t now) {
+    item->exploded_at = now;
+    item->pose.released = item->pose.exploded = true;
+    item->pose.collectible = false;
+    item->pose.carried_for = 0;
+    LOG("[multiplayer] local Remote Bomb %u detonated\n", item->instance);
+}
+
 static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_GEAR_SLOTS],
                          bool changed, uint64_t now, SwmpPlayerSnapshot *sample) {
     ItemRef observed[SWMP_ITEM_SLOTS];
@@ -1452,32 +1524,60 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
     } else if (sample->action >= SWMP_PROXY_LIFT_PROP && sample->action <= SWMP_PROXY_THROW_PROP) {
         observe_item(item_ref(LD64(player + 0x88), heap_size), now, true, false);
     }
+    // Link's own Remote Bomb starts in his hands. A peer's bomb he picked up stays the owner's.
+    uint64_t held = LD64(player + 0x88);
+    ItemRef held_ref = item_ref(held, heap_size);
+    if (swmp_bomb_shape(actor_name(held, heap_size)) && !remote_bomb(held_ref))
+        observe_item(held_ref, now, true, false);
     if (!changed && local_throw.releasing && !equipment_contains(equipped, weapon))
         observe_item(weapon, now, false, false);
     for (unsigned i = 0; i < count; i++) observe_item(observed[i], now, false, true);
 
+    // The native detonation hides the bomb a few frames after ItemBombStart begins and deletes it later.
+    bool detonating = local_detonated_at && now - local_detonated_at < bomb_detonation_ns;
     Cpu scratch = *cpu;
     scratch.sp -= SLOT_SIZE;
     uint64_t addr = scratch.sp;
     for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++) {
         LocalItem *item = &local_items[i];
         if (!item->ref.unit) continue;
+        if (item->exploded_at) {
+            // Receivers play the blast from these repeated samples, whichever one arrives.
+            if (now - item->exploded_at >= bomb_blast_ns) {
+                *item = (LocalItem){0};
+                continue;
+            }
+            SwmpItemPose *pose = &sample->items[i];
+            *pose = item->pose;
+            bool valid = true;
+            for (unsigned axis = 0; axis < 3; axis++) {
+                float offset = item->last_pos[axis] * 100 - sample->position_mm[axis] / 10.0f;
+                valid &= fabsf(offset) <= INT16_MAX;
+                pose->offset_cm[axis] = (int16_t)lroundf(offset);
+            }
+            if (!valid) *pose = (SwmpItemPose){0};
+            continue;
+        }
         if (equipment_contains(equipped, item->ref)) {
             // Catching a boomerang ends this loose instance. An equipped discard may
             // still be detaching when its native hook reports the actor.
             if (!item->discarded) *item = (LocalItem){0};
             continue;
         }
+        bool explode = item->bomb && item->pose.model && detonating;
         if (!heap_object(item->ref.unit, heap_size, 0x50)) {
-            *item = (LocalItem){0};
+            if (explode) mark_exploded(item, now);
+            else *item = (LocalItem){0};
             continue;
         }
         memset((void *)(uintptr_t)addr, 0, SLOT_SIZE);
         ST64(addr + INDEX_OFFSET, item->ref.unit);
         ST32(addr + INDEX_OFFSET + 8, item->ref.id);
         uint64_t actor = resolve(&scratch, addr);
-        if (!actor || LD32(actor + 0x78) & 1) {
-            *item = (LocalItem){0};
+        if (!actor || LD32(actor + 0x78) & 1 ||
+            (explode && heap_object(actor, heap_size, 0x51c) && (LD32(actor + 0x518) & 0x20))) {
+            if (explode) mark_exploded(item, now);
+            else *item = (LocalItem){0};
         } else if (heap_object(actor, heap_size, 0x3c8) && LD8(actor + 0x64) == 1) {
             uint64_t name = LD64(actor + 0x10);
             uint32_t id = guest_range(name, 48) && memchr((const void *)(uintptr_t)name, 0, 48) ?
@@ -1498,8 +1598,12 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
                 pose->model = id;
                 pose->instance = item->instance;
                 bool weapon = !(id & UINT32_C(0x80000000));
-                pose->released = !item->held;
-                pose->collectible = pose->released && equipment_pickups_available() &&
+                item->bomb = swmp_bomb_shape(model->name) != SWMP_BOMB_NONE;
+                // A bomb in a peer's hands is held for the other peers too. Their physics
+                // actors would otherwise fall between the moves that follow the carrier.
+                pose->released = !item->held && !(item->claim_held_at && now - item->claim_held_at < bomb_claim_ns);
+                // Peers carry a bomb through the owner instead of collecting it.
+                pose->collectible = !item->bomb && pose->released && equipment_pickups_available() &&
                     (item->discarded || released_item_settled(&scratch, item, actor, pos, now, weapon));
                 if (item->held) {
                     item->resting_at = 0;
@@ -1507,6 +1611,8 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
                 }
                 for (unsigned axis = 0; axis < 3; axis++) pose->offset_cm[axis] = (int16_t)lroundf(offset[axis]);
                 matrix_turns(matrix, 0, pose->rotation);
+                item->pose = *pose;
+                memcpy(item->last_pos, pos, sizeof item->last_pos);
             } else {
                 item->resting_at = 0;
                 item->settled = false;
@@ -2016,11 +2122,13 @@ static bool request_actor(Cpu *source, uint64_t addr, uint64_t context, const Po
     return (cpu.x[0] & 1) != 0;
 }
 
-static void publish_matrix(Cpu *cpu, uint64_t actor) {
+static void publish_matrix(Cpu *cpu, uint64_t actor, bool reset_motion) {
     cpu->x[0] = actor;
     cpu->x[1] = cpu->sp + 0x10;
     cpu->x[2] = 1; // Publish the matrix immediately to the native model.
-    cpu->x[3] = 0;
+    // Bit 0 also resets the physics body's motion. Without it, gravity keeps
+    // accelerating a carried body between the moves that hold it up.
+    cpu->x[3] = reset_motion;
     guest_call(cpu, g_site.mp_presence_move);
 }
 
@@ -2028,10 +2136,10 @@ static void move_actor(Cpu *source, uint64_t actor, const Pose *pose, float lift
     Cpu cpu = *source;
     cpu.sp -= 0x40;
     copy_transform(cpu.sp + 0x10, pose, lift);
-    publish_matrix(&cpu, actor);
+    publish_matrix(&cpu, actor, false);
 }
 
-static void move_gear(Cpu *source, uint64_t actor, const Pose *pose, const SwmpGearPose *gear) {
+static void place_gear(Cpu *source, uint64_t actor, const Pose *pose, const SwmpGearPose *gear, bool reset_motion) {
     const float unit = pi / 32768.0f;
     float c = cosf(pose->yaw), s = sinf(pose->yaw);
     float x = (c * gear->offset_mm[0] + s * gear->offset_mm[2]) / 1000.0f + pose->position[0];
@@ -2048,7 +2156,11 @@ static void move_gear(Cpu *source, uint64_t actor, const Pose *pose, const SwmpG
     Cpu cpu = *source;
     cpu.sp -= 0x40;
     memcpy((void *)(uintptr_t)(cpu.sp + 0x10), matrix, sizeof matrix);
-    publish_matrix(&cpu, actor);
+    publish_matrix(&cpu, actor, reset_motion);
+}
+
+static void move_gear(Cpu *source, uint64_t actor, const Pose *pose, const SwmpGearPose *gear) {
+    place_gear(source, actor, pose, gear, false);
 }
 
 static void move_on_hand(Cpu *source, uint64_t actor, const Placeholder *link) {
@@ -2066,7 +2178,7 @@ static void move_on_hand(Cpu *source, uint64_t actor, const Placeholder *link) {
     Cpu cpu = *source;
     cpu.sp -= 0x40;
     memcpy((void *)(uintptr_t)(cpu.sp + 0x10), matrix, sizeof matrix);
-    publish_matrix(&cpu, actor);
+    publish_matrix(&cpu, actor, false);
 }
 
 static bool retain_actor(Cpu *cpu, uint64_t addr) {
@@ -2078,11 +2190,136 @@ static bool retain_actor(Cpu *cpu, uint64_t addr) {
     return false;
 }
 
+static void update_effect(Cpu *source, uint64_t actor, EffectHandle *effect, const char *key);
+
+// The stock bomb shows its blue burst this long before the receiver removes it.
+static const uint64_t bomb_burst_ns = UINT64_C(350000000);
+
+static bool active_actor(uint64_t actor) {
+    return actor && LD8(actor + 0x64) == 1 && !(LD32(actor + 0x78) & 1);
+}
+
+// Start a requested blast and leave it to the game, which removes the bullet after it explodes.
+static void update_explosion(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now) {
+    Explosion *blast = &explosions[peer][i];
+    if (!blast->requested) return;
+    uint64_t addr = explosion_storage[i] + peer * SLOT_SIZE;
+    if (call(cpu, g_site.mp_presence_ready, addr, 0, 0) & 1) {
+        if (retain_actor(cpu, addr)) call(cpu, g_site.actor_index_release, addr + INDEX_OFFSET, 0, 0);
+        call(cpu, g_site.mp_presence_release, addr, 0, 0);
+        *blast = (Explosion){0};
+    } else if (now >= blast->deadline || (call(cpu, g_site.mp_presence_failed, addr, 0, 0) & 1)) {
+        release_actor(cpu, addr, false);
+        *blast = (Explosion){0};
+    }
+}
+
+// The owner's bomb detonated. The native Explode bullet damages and knocks back the local Link
+// and the local world inside its radius. The stock bomb's appear burst stands in for the blast.
+static void explode_remote_bomb(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now, uint64_t context,
+                                const Pose *target, const SwmpItemPose *pose) {
+    RemoteItem *slot = &remote_items[peer][i];
+    uint64_t addr = item_storage[i] + peer * SLOT_SIZE;
+    bool burst = false;
+    if (slot->model == pose->model && slot->instance == pose->instance && slot->retained) {
+        uint64_t actor = resolve(cpu, addr);
+        if (active_actor(actor)) {
+            EffectHandle effect = {0};
+            update_effect(cpu, actor, &effect, "BombAppear");
+            burst = true;
+        }
+        call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+    }
+    if (slot->model && !burst) release_actor(cpu, addr, slot->retained);
+    *slot = (RemoteItem){.model = pose->model, .instance = pose->instance, .bomb = true, .exploded = true,
+                         .retained = burst, .deadline = now + bomb_burst_ns};
+    Explosion *blast = &explosions[peer][i];
+    if (blast->requested) return;
+    if (!explosion_storage[i]) explosion_storage[i] = actor_slots_alloc();
+    if (!explosion_storage[i]) return;
+    Pose at = {0};
+    memcpy(at.position, target->position, sizeof at.position);
+    if (request_actor(cpu, explosion_storage[i] + peer * SLOT_SIZE, context, &at, "Explode", 0))
+        *blast = (Explosion){.requested = true, .deadline = now + request_ns};
+    LOG("[multiplayer] remote Remote Bomb %u from peer %u exploded at %.1f, %.1f, %.1f\n",
+        pose->instance, peer, at.position[0], at.position[1], at.position[2]);
+}
+
+// Publish the pose of each peer's bomb this player carries or last threw, so its owner can follow it.
+static void sample_bomb_claims(Cpu *cpu, uint64_t player, SwmpPlayerSnapshot *local) {
+    if (!player || !local->area_id) return;
+    uint64_t heap_size = kernel_heap_size(), held = LD64(player + 0x88);
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++) {
+            RemoteItem *slot = &remote_items[peer][i];
+            if (!slot->bomb || !slot->carried || !slot->retained || slot->exploded) continue;
+            unsigned free_slot = 0;
+            while (free_slot < SWMP_ITEM_SLOTS && local->items[free_slot].model) free_slot++;
+            if (free_slot == SWMP_ITEM_SLOTS) return;
+            uint64_t addr = item_storage[i] + peer * SLOT_SIZE;
+            uint64_t actor = resolve(cpu, addr);
+            if (active_actor(actor) && heap_object(actor, heap_size, 0x3c8)) {
+                float matrix[12];
+                memcpy(matrix, (const void *)(uintptr_t)(actor + 0x398), sizeof matrix);
+                SwmpItemPose claim = {.model = slot->model, .instance = slot->instance,
+                                      .released = actor != held, .carried_for = (uint8_t)(peer + 1)};
+                bool valid = true;
+                for (unsigned axis = 0; axis < 3; axis++) {
+                    float offset = matrix[axis * 4 + 3] * 100 - local->position_mm[axis] / 10.0f;
+                    valid &= isfinite(offset) && fabsf(offset) <= INT16_MAX;
+                    claim.offset_cm[axis] = valid ? (int16_t)lroundf(offset) : 0;
+                }
+                for (unsigned n = 0; n < 12; n++) valid &= isfinite(matrix[n]);
+                if (valid) {
+                    matrix_turns(matrix, 0, claim.rotation);
+                    local->items[free_slot] = claim;
+                }
+            }
+            call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+        }
+    }
+}
+
+// Place Link's own bombs where a peer carries them. Only the owner can detonate a bomb.
+static void follow_bomb_claims(Cpu *cpu, const SwmpPlayerSnapshot *sample, const Pose *carrier, uint8_t local_peer,
+                               uint64_t now) {
+    uint64_t heap_size = kernel_heap_size();
+    Cpu scratch = *cpu;
+    scratch.sp -= SLOT_SIZE;
+    uint64_t addr = scratch.sp;
+    for (unsigned j = 0; j < SWMP_ITEM_SLOTS; j++) {
+        const SwmpItemPose *claim = &sample->items[j];
+        if (!claim->model || claim->carried_for != local_peer + 1) continue;
+        for (unsigned k = 0; k < SWMP_ITEM_SLOTS; k++) {
+            LocalItem *item = &local_items[k];
+            if (!item->bomb || item->held || item->exploded_at || item->instance != claim->instance ||
+                item->pose.model != claim->model || !heap_object(item->ref.unit, heap_size, 0x50)) continue;
+            memset((void *)(uintptr_t)addr, 0, SLOT_SIZE);
+            ST64(addr + INDEX_OFFSET, item->ref.unit);
+            ST32(addr + INDEX_OFFSET + 8, item->ref.id);
+            uint64_t actor = resolve(&scratch, addr);
+            if (!claim->released) item->claim_held_at = now;
+            if (active_actor(actor)) {
+                Pose target = {0};
+                for (unsigned axis = 0; axis < 3; axis++)
+                    target.position[axis] = carrier->position[axis] + claim->offset_cm[axis] / 100.0f;
+                SwmpGearPose orientation = {0};
+                memcpy(orientation.rotation, claim->rotation, sizeof orientation.rotation);
+                if (valid_position(target.position)) place_gear(&scratch, actor, &target, &orientation, true);
+            }
+            call(&scratch, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+        }
+    }
+}
+
 static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context, const SwmpPlayerSnapshot *local,
                          const SwmpPlayerSnapshot *sample, const Pose *owner) {
     for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++) {
         RemoteItem *slot = &remote_items[peer][i];
         const SwmpItemPose *pose = sample ? &sample->items[i] : NULL;
+        update_explosion(cpu, peer, i, now);
+        // A carried bomb is shown through its owner's snapshot.
+        if (pose && pose->carried_for) pose = NULL;
         if (slot->taken) {
             if (pose && pose->model == slot->model && pose->instance == slot->instance) continue;
             *slot = (RemoteItem){0};
@@ -2107,11 +2344,29 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
             if (!valid_position(target.position) || distance_squared(local, &target) > radius * radius) model = NULL;
         }
         uint64_t addr = item_storage[i] + peer * SLOT_SIZE;
+        bool bomb = model && !granted && swmp_bomb_shape(model->name) != SWMP_BOMB_NONE;
+        if (slot->exploded) {
+            if (slot->retained && now >= slot->deadline) {
+                release_actor(cpu, addr, true);
+                slot->retained = false;
+            }
+            if (pose && pose->model == slot->model && pose->instance == slot->instance) continue;
+            if (slot->retained) release_actor(cpu, addr, true);
+            *slot = (RemoteItem){.deadline = now + snapshot_ns};
+        }
+        if (bomb && pose->exploded) {
+            if (context) explode_remote_bomb(cpu, peer, i, now, context, &target, pose);
+            continue;
+        }
         // The owner's snapshot can remove the item before the reliable grant arrives.
         if (awaiting_take && !granted && (!model || slot->instance != pose->instance || slot->model != pose->model))
             continue;
-        bool native = model && pose->released && g_site.mp_take_material && equipment_pickups_available() &&
-            ((slot->native && slot->model == pose->model) || pickup_item(pose->model) >= 0);
+        // A released bomb is the stock actor, so Link can pick it up and throw it. Its physics
+        // body ignores the moves that follow the owner's hands, so a held bomb uses the alias.
+        // The owner reports the bomb Link carries as held, and Link keeps his stock actor.
+        bool native = model && (pose->released || (bomb && slot->carried)) &&
+            (bomb || (g_site.mp_take_material && equipment_pickups_available() &&
+            ((slot->native && slot->model == pose->model) || pickup_item(pose->model) >= 0)));
         if (slot->model && (!model || slot->model != pose->model || slot->instance != pose->instance ||
                            slot->native != native)) {
             release_actor(cpu, addr, slot->retained);
@@ -2132,22 +2387,36 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
             }
             if (request_actor(cpu, addr, context, &target, native ? model->name : model->actor, 0)) {
                 *slot = (RemoteItem){.model = pose->model, .instance = pose->instance,
-                                     .native = native, .deadline = now + request_ns};
+                                     .native = native, .bomb = bomb, .deadline = now + request_ns};
                 continue;
             }
         } else if (slot->retained) {
             uint64_t actor = resolve(cpu, addr);
             bool active = actor && LD8(actor + 0x64) == 1 && !(LD32(actor + 0x78) & 1);
             if (active) {
+                if (slot->bomb) {
+                    // Once Link picks the bomb up, his game moves it until its owner holds it again.
+                    slot->ref = item_ref(actor, kernel_heap_size());
+                    bool holding = local_actor && LD64(local_actor + 0x88) == actor;
+                    if (holding && !slot->carried)
+                        LOG("[multiplayer] carrying peer %u's Remote Bomb %u\n", peer, slot->instance);
+                    if (holding) {
+                        slot->carried = true;
+                        slot->held_at = now;
+                    } else if (slot->carried && !pose->released && now - slot->held_at >= bomb_release_ns) {
+                        // The owner or another peer holds it now.
+                        slot->carried = false;
+                    }
+                }
                 // Follow the source through flight, then leave the native physics
                 // and interaction state alone once it has reached the landing pose.
-                if (!granted && (!slot->native || !slot->settled || !pose->collectible)) {
+                if (!granted && !slot->carried && (!slot->native || !slot->settled || !pose->collectible)) {
                     SwmpGearPose orientation = {0};
                     memcpy(orientation.rotation, pose->rotation, sizeof orientation.rotation);
-                    move_gear(cpu, actor, &target, &orientation);
+                    place_gear(cpu, actor, &target, &orientation, slot->bomb);
                     slot->settled = pose->collectible;
                 }
-                if (slot->native)
+                if (slot->native && !slot->bomb)
                     set_take_actor(peer, i, (TakeActor){.ref = item_ref(actor, kernel_heap_size()),
                         .model = slot->model, .instance = slot->instance, .collectible = pose->collectible});
                 if (!slot->visible) LOG("[multiplayer] remote %sitem %s ready for peer %u\n",
@@ -2739,7 +3008,7 @@ static void poll_actor(Cpu *cpu, uint8_t peer, uint64_t now, const Pose *pose, c
             slot->animation_phase = -1.0f;
             bool changed = slot->animation != to || slot->animation_activation != activation;
             float phase = activation && sample->animation_phase ? (sample->animation_phase - 1) / 254.0f :
-                action == SWMP_PROXY_HOLD_PROP ? 1.0f : -1.0f;
+                action == SWMP_PROXY_HOLD_PROP || swmp_bomb_hold_action(action) ? 1.0f : -1.0f;
             unsigned sync_frames = equipment_sync_frames(action);
             bool loop = looping_action(action);
             bool melee = grounded_melee(action);
@@ -2956,6 +3225,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
     bool world_changed = local_context != context || local_actor != player || local_area != local.area_id;
     if (g_site.mp_material_manager)
         sample_items(cpu, player, equipped, world_changed || changed, now, &local);
+    if (!world_changed && !changed) sample_bomb_claims(cpu, player, &local);
     update_pickups(cpu, player, &roster, &local, now_ms, world_changed || changed);
     SwmpEnvironment environment;
     bool sampled_environment = update_environment(cpu, &roster, local.area_id, now_ms, &environment);
@@ -3010,6 +3280,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
             if (has_pose) queue_playback(track, position, now_ms);
             sample = sample_playback(track, now_ms, &pose, &interpolating, &phase_interpolating);
             update_items(cpu, peer, now, context, &local, &sample, &pose);
+            if (context && player) follow_bomb_claims(cpu, &sample, &pose, roster.local_peer, now);
             if (departing) distance_sq = distance_squared(&local, &pose);
         }
         float radius = slot->generation == generation ? retain_radius : spawn_radius;

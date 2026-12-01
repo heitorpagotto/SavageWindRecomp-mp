@@ -343,8 +343,26 @@ typedef enum {
     SWMP_PROXY_SCOPE_WALK_BACK,
     SWMP_PROXY_SCOPE_WALK_LEFT,
     SWMP_PROXY_SCOPE_WALK_RIGHT,
+    SWMP_PROXY_BOMB_READY,
+    SWMP_PROXY_BOMB_HOLD,
+    SWMP_PROXY_BOMB_WALK,
+    SWMP_PROXY_BOMB_RUN,
+    SWMP_PROXY_BOMB_THROW,
+    SWMP_PROXY_BOMB_PUT,
+    SWMP_PROXY_CUBE_HOLD,
+    SWMP_PROXY_CUBE_WALK,
+    SWMP_PROXY_CUBE_RUN,
+    SWMP_PROXY_CUBE_THROW,
+    SWMP_PROXY_CUBE_PUT,
     SWMP_PROXY_ACTION_COUNT,
 } SwmpProxyAction;
+
+// The Remote Bomb shapes Link can hold. A cube uses its own hold, throw, and put clips.
+typedef enum {
+    SWMP_BOMB_NONE,
+    SWMP_BOMB_ROUND,
+    SWMP_BOMB_CUBE,
+} SwmpBombShape;
 
 const char *swmp_proxy_action_name(SwmpProxyAction action);
 SwmpProxyAction swmp_proxy_action_clip(SwmpProxyAction action, const char *clip);
@@ -355,6 +373,11 @@ SwmpProxyAction swmp_proxy_throw_action(const char *state, SwmpGearFamily family
 // The base clip separates the post-attack battle stance and its return from the drawn idle.
 SwmpProxyAction swmp_proxy_battle_action(SwmpProxyAction action, const char *clip, SwmpGearFamily family);
 SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count);
+// Remote Bomb creation, carry, release, and detonation over the native base and upper states.
+// shape is the bomb in Link's hands, or the one he just released. IDLE when no bomb state applies.
+SwmpProxyAction swmp_proxy_bomb_action(const char *state, const char *upper, SwmpBombShape shape);
+SwmpBombShape swmp_bomb_shape(const char *actor);
+bool swmp_bomb_hold_action(SwmpProxyAction action);
 const char *swmp_horse_gait_name(SwmpHorseGait gait);
 SwmpHorseGait swmp_horse_gait(const char *state);
 SwmpProxyAction swmp_horse_rider_action(SwmpHorseGait gait, const char *base, const char *lower, const char *upper,

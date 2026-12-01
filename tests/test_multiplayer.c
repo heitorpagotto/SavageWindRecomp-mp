@@ -177,6 +177,30 @@ static void snapshot_test(void) {
     in.items[0].released = false;
     CHECK(!swmp_player_snapshot_encode(data, sizeof data, &in));
     in.items[0].released = true;
+    // A detonated Remote Bomb, and the pose of a peer's bomb this player carries.
+    in.items[0].collectible = false;
+    in.items[0].exploded = true;
+    CHECK(swmp_player_snapshot_encode(data, sizeof data, &in));
+    CHECK(data[120] == 6);
+    CHECK(swmp_player_snapshot_decode(&out, data, sizeof data) && out.items[0].exploded && out.items[0].released);
+    in.items[0].released = false;
+    CHECK(!swmp_player_snapshot_encode(data, sizeof data, &in));
+    in.items[0].released = true;
+    in.items[0].exploded = false;
+    in.items[0].carried_for = SWMP_MAX_PEERS;
+    CHECK(swmp_player_snapshot_encode(data, sizeof data, &in));
+    CHECK(data[120] == (2 | SWMP_MAX_PEERS << 3));
+    CHECK(swmp_player_snapshot_decode(&out, data, sizeof data) && out.items[0].carried_for == SWMP_MAX_PEERS);
+    data[120] = 2 | (SWMP_MAX_PEERS + 1) << 3;
+    CHECK(!swmp_player_snapshot_decode(&out, data, sizeof data));
+    data[120] = 1 << 3 | 6;
+    CHECK(!swmp_player_snapshot_decode(&out, data, sizeof data));
+    in.items[0].carried_for = SWMP_MAX_PEERS + 1;
+    CHECK(!swmp_player_snapshot_encode(data, sizeof data, &in));
+    in.items[0].carried_for = 0;
+    in.items[0].collectible = true;
+    CHECK(swmp_player_snapshot_encode(data, sizeof data, &in));
+    CHECK(swmp_player_snapshot_decode(&out, data, sizeof data));
     CHECK(!memcmp(out.arrow_pose.offset_mm, in.arrow_pose.offset_mm, sizeof in.arrow_pose.offset_mm));
     CHECK(!memcmp(out.arrow_pose.rotation, in.arrow_pose.rotation, sizeof in.arrow_pose.rotation));
     for (unsigned i = 0; i < SWMP_GEAR_SLOTS; i++) {

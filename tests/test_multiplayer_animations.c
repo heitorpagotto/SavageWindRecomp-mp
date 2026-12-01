@@ -247,6 +247,26 @@ int main(void) {
     expect_action(swmp_proxy_battle_action(SWMP_PROXY_LOCKON_WAIT, "Nml_LockonBattle_Wait", SWMP_GEAR_FAMILY_NONE),
                   SWMP_PROXY_LOCKON_WAIT);
     expect_action(swmp_proxy_battle_action(ready, NULL, SWMP_GEAR_FAMILY_SWORD), SWMP_PROXY_SWORD_READY);
+    // Remote Bombs: creation and carry play in the upper slot, throw, put, and detonation in the base.
+    if (swmp_bomb_shape("RemoteBomb2") != SWMP_BOMB_ROUND || swmp_bomb_shape("RemoteBombCube") != SWMP_BOMB_CUBE ||
+        swmp_bomb_shape("Obj_RemoteBomb") != SWMP_BOMB_NONE || swmp_bomb_shape(NULL) != SWMP_BOMB_NONE) {
+        fprintf(stderr, "multiplayer animation: bomb shapes\n");
+        failures++;
+    }
+    expect_action(swmp_proxy_bomb_action("Wait", "ItemBombReady", SWMP_BOMB_NONE), SWMP_PROXY_BOMB_READY);
+    expect_action(swmp_proxy_bomb_action("Wait", "GrabWait", SWMP_BOMB_ROUND), SWMP_PROXY_BOMB_HOLD);
+    expect_action(swmp_proxy_bomb_action("Move", "GrabWait", SWMP_BOMB_ROUND), SWMP_PROXY_BOMB_WALK);
+    expect_action(swmp_proxy_bomb_action("Move", "GrabWait", SWMP_BOMB_CUBE), SWMP_PROXY_CUBE_WALK);
+    expect_action(swmp_proxy_bomb_action("GrabThrow", "", SWMP_BOMB_CUBE), SWMP_PROXY_CUBE_THROW);
+    expect_action(swmp_proxy_bomb_action("GrabStand", "", SWMP_BOMB_ROUND), SWMP_PROXY_BOMB_PUT);
+    expect_action(swmp_proxy_bomb_action("ItemBombStart", "ItemBombStart", SWMP_BOMB_NONE), SWMP_PROXY_RUNE_CAST);
+    // A pot or a barrel keeps the prop carry states.
+    expect_action(swmp_proxy_bomb_action("GrabThrow", "", SWMP_BOMB_NONE), SWMP_PROXY_IDLE);
+    expect_action(swmp_proxy_bomb_action("Wait", "WaitUpper", SWMP_BOMB_ROUND), SWMP_PROXY_IDLE);
+    if (!swmp_bomb_hold_action(SWMP_PROXY_CUBE_RUN) || swmp_bomb_hold_action(SWMP_PROXY_BOMB_THROW)) {
+        fprintf(stderr, "multiplayer animation: bomb hold states\n");
+        failures++;
+    }
     if (!failures) puts("multiplayer animation selector: ok");
     return failures != 0;
 }

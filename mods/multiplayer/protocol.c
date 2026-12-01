@@ -264,12 +264,15 @@ size_t swmp_player_snapshot_encode(uint8_t *out, size_t capacity, const SwmpPlay
     for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++) {
         const SwmpItemPose *item = &s->items[i];
         if (!!item->model != !!item->instance || (item->model && !s->area_id) ||
-            (item->released && !item->model) || (item->collectible && !item->released)) return 0;
+            (item->released && !item->model) || (item->collectible && !item->released) ||
+            (item->exploded && (!item->released || item->collectible)) ||
+            item->carried_for > SWMP_MAX_PEERS || (item->carried_for && (item->collectible || item->exploded)))
+            return 0;
         if (!item->model) continue;
         uint8_t *p = out + ITEM_POSES_AT + i * ITEM_POSE_SIZE;
         put32(p, item->model);
         put16(p + 4, item->instance);
-        p[18] = item->collectible | (item->released << 1);
+        p[18] = (uint8_t)(item->collectible | item->released << 1 | item->exploded << 2 | item->carried_for << 3);
         for (unsigned axis = 0; axis < 3; axis++) {
             put16(p + 6 + 2 * axis, (uint16_t)item->offset_cm[axis]);
             put16(p + 12 + 2 * axis, (uint16_t)item->rotation[axis]);
@@ -333,10 +336,15 @@ size_t swmp_player_snapshot_decode(SwmpPlayerSnapshot *s, const uint8_t *data, s
         const uint8_t *p = data + ITEM_POSES_AT + i * ITEM_POSE_SIZE;
         item->model = get32(p);
         item->instance = get16(p + 4);
-        if (!!item->model != !!item->instance || (item->model && !decoded.area_id) ||
-            p[18] > 3 || (p[18] && !item->model) || p[18] == 1) return 0;
         item->collectible = (p[18] & 1) != 0;
         item->released = (p[18] & 2) != 0;
+        item->exploded = (p[18] & 4) != 0;
+        item->carried_for = p[18] >> 3;
+        if (!!item->model != !!item->instance || (item->model && !decoded.area_id) ||
+            (p[18] && !item->model) || (item->collectible && !item->released) ||
+            (item->exploded && (!item->released || item->collectible)) ||
+            item->carried_for > SWMP_MAX_PEERS || (item->carried_for && (item->collectible || item->exploded)))
+            return 0;
         if (!item->model) continue;
         for (unsigned axis = 0; axis < 3; axis++) {
             item->offset_cm[axis] = (int16_t)get16(p + 6 + 2 * axis);

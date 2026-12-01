@@ -871,6 +871,18 @@ static const ProxyAction proxy_actions[SWMP_PROXY_ACTION_COUNT] = {
     [SWMP_PROXY_SCOPE_WALK_BACK] = ACTION(ScopeWalkBack, "Nml_Lockon_Walk_B", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_SCOPE_WALK_LEFT] = ACTION(ScopeWalkLeft, "Nml_Lockon_Walk_L", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_SCOPE_WALK_RIGHT] = ACTION(ScopeWalkRight, "Nml_Lockon_Walk_R", NULL, PROXY_GEAR_NONE),
+    // The native bomb ready and carry play in the upper slot over the base gait.
+    [SWMP_PROXY_BOMB_READY] = ACTION(BombReady, "Nml_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_BOMB_HOLD] = ACTION(BombHold, "Nml_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_BOMB_WALK] = ACTION(BombWalk, "Nml_Move_Walk", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_BOMB_RUN] = ACTION(BombRun, "Nml_Move_Run", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_BOMB_THROW] = ACTION(BombThrow, "Lift_Throw_Bomb", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_BOMB_PUT] = ACTION(BombPut, "Lift_Put_Bomb", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_CUBE_HOLD] = ACTION(CubeHold, "Nml_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_CUBE_WALK] = ACTION(CubeWalk, "Nml_Move_Walk", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_CUBE_RUN] = ACTION(CubeRun, "Nml_Move_Run", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_CUBE_THROW] = ACTION(CubeThrow, "Lift_Throw_BombCube", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_CUBE_PUT] = ACTION(CubePut, "Lift_Put_BombCube", NULL, PROXY_GEAR_NONE),
 };
 
 // Native upper-slot clips that play over a separate base gait. The upper clips
@@ -896,6 +908,13 @@ static const struct {
     {SWMP_PROXY_SCOPE_WALK_BACK, "Item_Scope_Ready", "Upper"},
     {SWMP_PROXY_SCOPE_WALK_LEFT, "Item_Scope_Ready", "Upper"},
     {SWMP_PROXY_SCOPE_WALK_RIGHT, "Item_Scope_Ready", "Upper"},
+    {SWMP_PROXY_BOMB_READY, "Item_Bomb_Ready", "Upper"},
+    {SWMP_PROXY_BOMB_HOLD, "Lift_Up_Bomb", "Lift"},
+    {SWMP_PROXY_BOMB_WALK, "Lift_Up_Bomb", "Lift"},
+    {SWMP_PROXY_BOMB_RUN, "Lift_Up_Bomb", "Lift"},
+    {SWMP_PROXY_CUBE_HOLD, "Lift_Up_BombCube", "Lift"},
+    {SWMP_PROXY_CUBE_WALK, "Lift_Up_BombCube", "Lift"},
+    {SWMP_PROXY_CUBE_RUN, "Lift_Up_BombCube", "Lift"},
 };
 
 static const ProxyAction horse_actions[] = {
@@ -993,6 +1012,35 @@ SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count) 
     if (action == SWMP_PROXY_RUN || action == SWMP_PROXY_DASH)
         return many ? SWMP_PROXY_RUN_HOLD_MANY : SWMP_PROXY_RUN_HOLD_FEW;
     return many ? SWMP_PROXY_HOLD_MANY : SWMP_PROXY_HOLD_FEW;
+}
+
+SwmpBombShape swmp_bomb_shape(const char *actor) {
+    if (!actor) return SWMP_BOMB_NONE;
+    if (!strcmp(actor, "RemoteBomb") || !strcmp(actor, "RemoteBomb2")) return SWMP_BOMB_ROUND;
+    if (!strcmp(actor, "RemoteBombCube") || !strcmp(actor, "RemoteBombCube2")) return SWMP_BOMB_CUBE;
+    return SWMP_BOMB_NONE;
+}
+
+bool swmp_bomb_hold_action(SwmpProxyAction action) {
+    return (action >= SWMP_PROXY_BOMB_HOLD && action <= SWMP_PROXY_BOMB_RUN) ||
+        (action >= SWMP_PROXY_CUBE_HOLD && action <= SWMP_PROXY_CUBE_RUN);
+}
+
+SwmpProxyAction swmp_proxy_bomb_action(const char *state, const char *upper, SwmpBombShape shape) {
+    // Detonation raises the Slate in both slots. Creation plays in the upper slot.
+    if (!strcmp(state, "ItemBombStart") || !strcmp(upper, "ItemBombStart")) return SWMP_PROXY_RUNE_CAST;
+    if (!strcmp(state, "ItemBombReady") || !strcmp(upper, "ItemBombReady")) return SWMP_PROXY_BOMB_READY;
+    if (shape != SWMP_BOMB_ROUND && shape != SWMP_BOMB_CUBE) return SWMP_PROXY_IDLE;
+    bool cube = shape == SWMP_BOMB_CUBE;
+    if (!strcmp(state, "GrabThrow")) return cube ? SWMP_PROXY_CUBE_THROW : SWMP_PROXY_BOMB_THROW;
+    if (!strcmp(state, "GrabPut") || !strcmp(state, "GrabStand")) return cube ? SWMP_PROXY_CUBE_PUT : SWMP_PROXY_BOMB_PUT;
+    bool carry = !strcmp(upper, "GrabWait") || !strcmp(upper, "GrabUp") || !strcmp(upper, "GrabReady") ||
+        !strcmp(state, "GrabWait") || !strcmp(state, "GrabUp") || !strcmp(state, "GrabReady");
+    if (!carry) return SWMP_PROXY_IDLE;
+    // The sender separates walking from running by speed.
+    bool moving = !strcmp(state, "Move") || !strcmp(state, "Dash") || !strcmp(state, "MoveAttention");
+    if (moving) return cube ? SWMP_PROXY_CUBE_WALK : SWMP_PROXY_BOMB_WALK;
+    return cube ? SWMP_PROXY_CUBE_HOLD : SWMP_PROXY_BOMB_HOLD;
 }
 
 typedef struct {
@@ -1270,15 +1318,21 @@ static size_t proxy_anim_state(uint8_t out[PROXY_ANIM_STATE_SIZE], const char *c
     return end;
 }
 
+// hold_upper starts the upper clip past its end, as the native GrabWait does for a held object.
 static size_t proxy_masked_state(uint8_t out[PROXY_ANIM_STATE_SIZE], const char *gait,
-                                 const char *upper, const char *mask) {
+                                 const char *upper, const char *mask, bool hold_upper) {
     enum { ROOT = 52, ELEMENTS = 64, BLEND = 76, GAIT = 88, HOLD = 100, EXTEND = 112,
-           RANGES = 124, MASK = 136, OBJECTS = 148, PARAMS = 204, DATA = 316, STRINGS = 360 };
+           RANGES = 124, MASK = 136, HOLD_EXTEND = 148, FRAME_CTRL = 160 };
+    unsigned lists = 8 + 2 * hold_upper, objects = 7 + hold_upper, params = 14 + hold_upper;
+    unsigned OBJECTS = ROOT + 12 * lists, PARAMS = OBJECTS + 8 * objects, DATA = PARAMS + 8 * params;
+    unsigned STRINGS = DATA + 44 + 4 * hold_upper;
+    if (STRINGS + align4(strlen(gait) + 1) + align4(strlen(upper) + 1) + align4(strlen(mask) + 1) >
+        PROXY_ANIM_STATE_SIZE) return 0;
     aamp_list(out, ROOT, "param_root", ELEMENTS, 1, 0, 0);
     aamp_list(out, ELEMENTS, "Elements", BLEND, 3, 0, 0);
     aamp_list(out, BLEND, "Element0", EXTEND, 1, OBJECTS, 2);
     aamp_list(out, GAIT, "Element1", 0, 0, OBJECTS + 16, 1);
-    aamp_list(out, HOLD, "Element2", 0, 0, OBJECTS + 24, 1);
+    aamp_list(out, HOLD, "Element2", hold_upper ? HOLD_EXTEND : 0, hold_upper, OBJECTS + 24, 1);
     aamp_list(out, EXTEND, "Extend", RANGES, 2, 0, 0);
     aamp_list(out, RANGES, "Ranges", 0, 0, OBJECTS + 32, 2);
     aamp_list(out, MASK, "BlenderBone", 0, 0, OBJECTS + 48, 1);
@@ -1311,7 +1365,14 @@ static size_t proxy_masked_state(uint8_t out[PROXY_ANIM_STATE_SIZE], const char 
     unsigned mask_name = end;
     end = aamp_string(out, PARAMS + 104, "Value0", end, mask);
     aamp_value(out, PARAMS + 104, "Value0", 7, mask_name);
-    aamp_header(out, end, 8, 7, 14, STRINGS - DATA, end - STRINGS);
+    if (hold_upper) {
+        aamp_list(out, HOLD_EXTEND, "Extend", FRAME_CTRL, 1, 0, 0);
+        aamp_list(out, FRAME_CTRL, "FrameCtrl", 0, 0, OBJECTS + 56, 1);
+        aamp_object(out, OBJECTS + 56, "FrameCtrl0", PARAMS + 112, 1);
+        aamp_value(out, PARAMS + 112, "StartFrame", 1, DATA + 44);
+        write32(out + DATA + 44, UINT32_C(0x41f00000));  // 30.0f, past the end of the lift clip
+    }
+    aamp_header(out, end, lists, objects, params, STRINGS - DATA, end - STRINGS);
     return end;
 }
 
@@ -1714,7 +1775,8 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
             clip = proxy_actions[SWMP_PROXY_SWORD_GUARD].clip;
             mask = "ArmLR";
         }
-        size_t bytes = gait ? proxy_masked_state(clips[i], gait, clip, mask) : proxy_anim_state(clips[i], clip);
+        size_t bytes = gait ? proxy_masked_state(clips[i], gait, clip, mask, swmp_bomb_hold_action(i)) : 0;
+        if (!bytes) bytes = proxy_anim_state(clips[i], clip);
         // Actions with identical states share one file. BOTW 1.9.0 failed to create the actor
         // from a pack of 215 files, while 206 worked.
         unsigned shared = i;

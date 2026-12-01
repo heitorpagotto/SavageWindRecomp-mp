@@ -1,5 +1,39 @@
 # Current multiplayer handoff
 
+## Remote Bomb rune (uncommitted)
+
+- **Done in the working tree, not committed:**
+  - Remote Link plays bomb creation (Slate shown), the overhead carry standing, walking and running,
+    throw, put-down, and detonation, for round and cube bombs.
+  - Each peer sees the owner's bomb: an alias while it is in the owner's hands, then the stock
+    `RemoteBomb*` actor that follows the owner's pose through flight and rolling.
+  - On detonation each receiver spawns the native `Explode` bullet at the bomb, which damages and
+    knocks back its own Link. The owner's game handles the owner's Link natively.
+  - A peer can pick up another player's bomb with the native prompt, carry it, and throw or put it
+    down. The owner's real bomb follows the carrier's claim, and only the owner detonates it.
+- **Protocol is now 20,** so both peers need this build. Item flags gained `exploded` and
+  `carried_for`, and `SWMP_RUNE_BOMB` was added. The proxy pack is 271 files.
+- **Checked:** the four multiplayer tests, the Windows build, and two Windows peers at 30 FPS:
+  create, hold, walk, throw and detonate, a client standing on the blast (3 → 1 hearts, thrown
+  about 11 m), the client carrying and throwing the host's cube with the host detonating it at the
+  landing point, and the host watching the client's round bomb.
+- **Known gaps:**
+  - Receivers show the `Explode` dust and a small `BombAppear` burst instead of the native blue
+    sphere. A native detonation needs the player-item message validated at the bomb's root AI
+    (`root + 0x140`).
+  - Receiver explosion sound was not checked.
+  - While a peer holds the owner's bomb, the owner sees only its glow trail.
+- **Next:** Check a third peer, a carried round bomb, the Lv2 bombs, and 60/90/120 FPS. Then look for
+  the native blast effect and commit.
+  [Implementation](handoff/equipment.md#remote-bomb-rune)
+  [Verification](testing/equipment.md#remote-bomb-rune)
+- **Test harness** (ignored, local) in `build/m27-bombs/`:
+  - `fixture/` extends the m26 fixture with `mp_fixture spawn <actor> <ahead> <up>`, `anim`,
+    `effect`, `ai <child>` (1.9.0 address), and logs of proxy clips, bomb poses and claim following.
+  - `save/` is the bomb-rune scratch save. Set `PlayerEquipItemType=1` in the host copy for a cube.
+  - `route4.py` runs all rounds with `build/m26-animation/duo.py`. `duo_full.py` runs both peers at
+    100% scale.
+
 ## Battle stance, Slate and scope walking, crouched whistle, held weapon, and bow torso (uncommitted)
 
 - **Done in the working tree, not committed:**
@@ -284,10 +318,10 @@ Checkpoint `e45852a` on `multiplayer/windows-test`, 2026-11-27.
 
 ## Matching Windows build
 
-Both peers need matching protocol 19 builds. The local Windows app is
-`build/windows-local/savagewind.exe` for BOTW 1.9.0 (rebuilt from the working tree). The adjacent
-gamelib is `7fabf547b7759883` and the multiplayer source ID is
-`a13d9443753c788985e187c478adb65815190c1c`.
+Both peers need matching protocol 20 builds. The local Windows app is
+`build/windows-local/savagewind.exe` for BOTW 1.9.0, rebuilt from the working tree. The adjacent
+gamelib is `7fabf547b7759883`. The multiplayer source ID is printed at startup and changes with the
+working tree.
 [Build compatibility](../docs/build-windows-and-appimage.md#multiplayer-build-compatibility)
 
 Linux gameplay and mixed-platform validation are tracked in [M7](MILESTONES.md#m7--deferred-manual-validation).

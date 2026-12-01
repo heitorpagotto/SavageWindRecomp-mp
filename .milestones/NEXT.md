@@ -17,6 +17,14 @@ Appearance. The owner will validate Linux manually and report issues.
 | 4. Playback | Extend phase and rate beyond standing jumps. Check late join and recovery under real packet loss. Add layers and transition blends where the proxy rig supports them. [Playback checkpoints](handoff/playback.md) |
 | 5. Appearance | Broaden dye and masking coverage beyond the tested outfits. Check helmet variants, cloth, DLC, attachment alignment across clips, and travel. [Appearance checkpoints](handoff/appearance.md) |
 
+## Remote Bomb follow-up
+
+- Replace the receiver's `Explode` dust and burst with the native blue blast. Detonation reaches the
+  bomb as a player-item message that its root AI validates against `root + 0x140`.
+- Draw the owner's own bomb while a peer holds it (only its glow trail shows).
+- Check a third peer, a carried round bomb, the Lv2 bombs, receiver explosion sound, and 60/90/120 FPS.
+  [Bomb checkpoint](handoff/equipment.md#remote-bomb-rune)
+
 ## Other open work
 
 - For environment sync, verify mixed game progression and native Linux and mixed-platform

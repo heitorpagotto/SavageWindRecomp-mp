@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 19u
+#define SWMP_PROTOCOL_VERSION 20u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -173,6 +173,10 @@ typedef struct {
     int16_t rotation[3];  // world pitch, yaw, roll as signed turn fractions
     bool collectible;     // the owner allows peers to claim this instance
     bool released;        // use the stock world actor for a released item
+    bool exploded;        // a released Remote Bomb detonated at this pose
+    // Nonzero while this peer carries or last threw another peer's Remote Bomb: the owner's peer
+    // index plus one. The instance is the owner's, and only the owner places its bomb at this pose.
+    uint8_t carried_for;
 } SwmpItemPose;
 
 typedef enum {
@@ -229,6 +233,7 @@ typedef enum {
     SWMP_RUNE_CRYONIS,
     SWMP_RUNE_AMIIBO,
     SWMP_RUNE_SCOPE,  // the Slate held up for the scope, with no rune effect
+    SWMP_RUNE_BOMB,   // the Slate raised to create or detonate a Remote Bomb
     SWMP_RUNE_COUNT,
 } SwmpRune;
 
