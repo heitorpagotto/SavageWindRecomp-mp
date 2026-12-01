@@ -2,43 +2,85 @@
 
 ## Remote Bomb rune
 
-- **Committed in `dbf6e3e`:**
-  - Remote Link plays bomb creation (Slate shown), the overhead carry standing, walking and running,
-    throw, put-down, and detonation, for round and cube bombs.
-  - Each peer sees the owner's bomb: an alias while it is in the owner's hands, then the stock
-    `RemoteBomb*` actor that follows the owner's pose through flight and rolling.
-  - On detonation each receiver spawns the native `Explode` bullet at the bomb, which damages and
-    knocks back its own Link. The owner's game handles the owner's Link natively.
-  - A peer can pick up another player's bomb with the native prompt, carry it, and throw or put it
-    down. The owner's real bomb follows the carrier's claim, and only the owner detonates it.
-- **Uncommitted fix (`runtime/multiplayer_presence.c`):** while a peer holds the owner's bomb, the
-  owner now publishes the claim pose instead of its bomb actor's matrix. The physics body ignores the
-  follow moves, so third peers had seen the carried bomb sink from 251.5 m to 250.8 m. They now see
-  it steady at the carrier's 251.8 m.
-- **Protocol 20,** unchanged by the fix. Item flags have `exploded` and `carried_for`, and
-  `SWMP_RUNE_BOMB` exists.
-- **Checked after the fix:** the four multiplayer tests and the Windows build. Local Windows peers on
-  BOTW 1.9.0 ran these checks:
-  - Three peers at 30 FPS: the host's cube, a client carrying the host's cube while the third peer
-    watched, and the host carrying the client's round bomb.
-  - Lv2 cube and round bombs.
-  - The full two-peer route at 60/90/120 FPS caps. Two peers on one laptop measured only 45–55 FPS.
-- **Known gaps:**
-  - Receivers show the `Explode` dust and a small `BombAppear` burst instead of the native blue
-    sphere. The stock bomb's ELink user is `Bomb`, and the last session tried its reaction keys. The
-    sphere probably comes from the `Explode` user through an actor property, or from a real
-    detonation, which needs the player-item message validated at the bomb's root AI
-    (`root + 0x140`). Not solved.
-  - Receiver explosion sound was not checked.
-  - The owner probably still sees only the glow trail while a peer holds its bomb. The fix changes
-    what peers receive, not the owner's view.
-  - At the 60 FPS cap, one run's host lost its Vulkan device during boot, before any bomb input.
-    The rerun passed.
-- **Next:** Commit the claim-pose fix. Then the native blast (see the ELink notes), the owner's view
-  of a carried bomb, and the receiver sound.
+- **Native blue blast on receivers (uncommitted, Linux):**
+  - Receivers now play the native blue sphere at the owner's blast point. It replaces the
+    `BombAppear` stand-in. Damage and knockback still come from the `Explode` bullet.
+  - Cause: the sphere is `Chemical_Explosion` on the stock bomb's own ELink user (`Bomb`, or
+    `Bomb2` for Lv2, which has the same assets). The game emits it with the same `searchAndEmit`
+    that multiplayer already called. Its assets have `Matrix` 0, so the event gets its emitter
+    matrix from whoever emitted it. The native chemical manager then calls `0x700159f8a8` with the
+    handle and a 3x4 matrix. That function writes the
+    matrix to `event+0xc0`, unit scale to `+0xb4`, and `event+0x180 |= 8`. Without that call the
+    emitters stayed at the origin with zero scale, which is why the last session saw nothing.
+  - New site `mp_effect_matrix` in its own optional group (`tools/game_sites.py`,
+    `runtime/game_sites.h`). `play_bomb_blast` (`runtime/multiplayer_presence.c`) emits the key,
+    places it at the blast point, and hides the bomb model (`+0x518 |= 0x20`) as native
+    `BombExplode` does. The stock bomb stays for 0.7 s, close to the native deletion, then it is
+    released.
+  - If the receiver still had the in-hand alias, it requests a stock bomb at the blast point and
+    plays the blast once that bomb is ready.
+  - Protocol is still 20. The new site changes the gamelib ID, so regenerate (`make gen`) and
+    rebuild on both peers.
+- **Committed earlier** (`dbf6e3e`, `e103e2f`):
+  - Bomb creation, carry, throw and put-down playback for round and cube bombs.
+  - Peers see an alias in the owner's hands, then the stock `RemoteBomb*` following the owner.
+  - Each receiver gets the `Explode` bullet for damage.
+  - Peers can carry each other's bombs, and the owner publishes the claim pose while a peer holds
+    its bomb.
+- **Checked on Linux** (BOTW 1.9.0, Fedora 45, RTX 4050 Laptop with driver 620.73.04, gamelib
+  `1c66827b18bd503a`):
+  - Two local peers through the new fixture. The client saw the full sphere for a thrown round
+    bomb, a thrown cube, and a round bomb detonated about 0.7 s after the throw. The host's own
+    blast looked the same as before.
+  - Frame-rate caps of 30 and 60 FPS (frame_rate setting). Two peers on one laptop measured
+    27–60 FPS.
+  - Three peers at a 30 FPS cap (measured 14–30 FPS) with the Lv2 runes
+    (`build/m28-bombs/trio.py`):
+    - Both receivers saw the sphere for the host's thrown `RemoteBomb2` and logged the same blast
+      point. A blast from the client's bomb also reached the host and the third peer.
+    - The client picked up the host's `RemoteBombCube2`, and the host detonated it in the client's
+      hands. The client and the third peer saw the sphere at the client's hands (about 1.8 m up).
+      The client took damage and was knocked down. After recovering, it made, threw and detonated a
+      bomb of its own, and the other two logged that blast. No crash or fatal line in any log.
+  - The four multiplayer test targets, `test_game_sites.py`, `test_layout.py` and
+    `git diff --check` passed.
+  [Verification](testing/equipment.md#native-blast-on-receivers)
+- **Not checked:**
+  - The alias fallback. The game offers no Detonate while a bomb is held, and in every run the
+    receiver already had the stock bomb.
+  - The Windows build.
+  - Receiver sound, which is last priority.
+  - The owner's view of its bomb while a peer holds it (only the glow trail).
+- **Next:** Windows build and a Windows two-peer check of the blast. After that, the owner's view of
+  a carried bomb. Sound comes last.
   [Implementation](handoff/equipment.md#remote-bomb-rune)
-  [Verification](testing/equipment.md#remote-bomb-rune)
-- **Test harness** (ignored, local) in `build/m27-bombs/`:
+- **Linux harness** (ignored, local) in `build/m28-bombs/`:
+  - `container/`: Fedora 45 build image (`podman build -t localhost/swmp-fedora:45 container`) and
+    `sw.sh`, which runs a command in it with the repo and game folder mounted. The host has no
+    compiler, but it has the runtime libraries, so the binaries run on the host.
+  - `extracted/` in the repo links to `~/Documents/botw/01007EF00011E000` (exefs, romfs, and the
+    DLC as `aoc1`/`aoc2`).
+  - `save_0/` is a synthetic default-valued save built by `tools/mksave.py` from the game's own
+    flag table, including `option.sav`, which the title needs for Continue.
+    `SAVAGEWIND_TEST_WARP=plateau` and `SAVAGEWIND_TEST_FLAGS` give Link the plateau and the bomb
+    runes.
+  - `fixture/`: `build.sh` (run in the container) links `fixture/savagewind-fixture` with control
+    commands `mp host|join|copy|paste|start|status` (a file clipboard) and
+    `fx held|heldm|player|spawn`.
+  - `peers.py`, `duo.py` (steps `throw`, `quick`, `inhand`, `wait`; `RUN`, `FPS`, `SHAPE`
+    environment variables) drive peers over `SAVAGEWIND_CONTROL`. The boot helper closes the
+    first-run DLC page with B before Continue.
+  - `trio.py` runs three peers (`N=2` for two). Steps are `throw`, `carry` and `wait`. `carry` has
+    the host put a bomb down, moves the client onto the host with `goto` and presses A until the
+    client log shows `carrying peer`. The host then detonates, and the client makes its own bomb
+    after `RECOVER` seconds (default 8). `LV2=1` adds the Lv2 flags (`IsGet_Obj_RemoteBombLv2`,
+    `IsGet_Obj_RemoteBomb2`, `IsGet_Obj_RemoteBombCube2`). Use `SHAPE=1` (cube) for `carry`,
+    because a put-down round bomb rolls about 15 m downhill from the spawn. The host's knockback
+    can start the plateau overlook cutscene (`SDemo_D-6`), which the synthetic save has not seen.
+  - `gdbtrace*.py` attach gdb to a peer and break on guest functions (`f_<address>` symbols in
+    `swgame.so`, Cpu pointer in `$rdi`). `tools/` holds the ELink DB, SARC and disassembly
+    helpers.
+- **Older Windows harness** (ignored, local) in `build/m27-bombs/`, on the Windows machine:
   - `fixture/` extends the m26 fixture with `mp_fixture spawn <actor> <ahead> <up>`, `anim`,
     `effect`, `ai <child>` (1.9.0 address), `invite` for a third peer, and logs of proxy clips,
     bomb poses and claim following. Build with `fixture/build.sh` and `make-n.txt` from `mkn.sh`.
@@ -336,9 +378,10 @@ Checkpoint `e45852a` on `multiplayer/windows-test`, 2026-11-27.
 ## Matching Windows build
 
 Both peers need matching protocol 20 builds. The local Windows app is
-`build/windows-local/savagewind.exe` for BOTW 1.9.0, rebuilt from the working tree. The adjacent
-gamelib is `7fabf547b7759883`. The multiplayer source ID is printed at startup and changes with the
-working tree.
+`build/windows-local/savagewind.exe` for BOTW 1.9.0. Its adjacent gamelib `7fabf547b7759883`
+predates the `mp_effect_matrix` site, so regenerate and rebuild before the next Windows run. The
+Linux build is `build/savagewind` with gamelib `1c66827b18bd503a`. The multiplayer source ID is
+printed at startup and changes with the working tree.
 [Build compatibility](../docs/build-windows-and-appimage.md#multiplayer-build-compatibility)
 
 Linux gameplay and mixed-platform validation are tracked in [M7](MILESTONES.md#m7--deferred-manual-validation).

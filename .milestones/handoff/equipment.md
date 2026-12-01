@@ -43,14 +43,41 @@
   returns. The player detonates through a player-item message that the root validates against the
   owner link at `root + 0x140`. On the `exploded` bit, each receiver spawns the stock `Explode`
   bullet at the blast pose (native damage, knockback and a dust puff, about 2 hearts at 1 m, none
-  at 5 m). It also emits `BombAppear` on its stock bomb and removes it after 0.35 s.
-- **ELink data.** `ELink2/ELink2DB.sbelnk` (in `Pack/Bootup.pack`) keys users by the CRC32 of the
-  user name. A sorted hash table starts at `0x60`, followed by u64 user offsets. Actor names are not
-  user names: there is no `RemoteBomb` user. The stock bomb's user is `Bomb`, with the keys
-  `BombAppear`, `Glow`, `Cancel`, `ReactionEffect`, and the `Chemical_*` reactions, including
-  `Chemical_Explosion`/`_Inside`/`_00`/`_01`, which showed nothing when emitted. The `Explode`
-  user has the explosion keys, and its asset choice probably depends on a property of the spawning
-  actor. That is the next place to look for the blue sphere.
+  at 5 m). The blast itself plays on a stock bomb (next item).
+- **Native blast.** The blue sphere is `Chemical_Explosion` on the bomb's own ELink user: `Bomb` for
+  `RemoteBomb`/`RemoteBombCube`. The Lv2 actors use `Bomb2`, which has the same assets (seen in
+  game on Linux). It is
+  a blend of `Chemical_Explosion_00`/`_01`, emitter sets `Test_Explosion`/`Test_Explosion_1` in the
+  resident `Effect/GameResident.sesetlist`. Native BombExplode `enter` (vtable `0x7001bdb7d8`,
+  1.9.0) sets `actor+0x518 |= 0x20`. A gdb trace of a native detonation then showed the chemical
+  manager (`0x7001181550` → `0x7001587cb8` → `0x7001587e50`) calling the same `searchAndEmit`
+  multiplayer uses. Right after, it calls `0x700159f8a8(handles, mtx34)`.
+  - `0x700159f8a8` (site `mp_effect_matrix`, about 40 game callers) takes the 0x20-byte pair
+    `{ELink event, id, SLink event, id}`. It writes the 3x4 matrix to `event+0xc0`, unit scale to
+    `event+0xb4`, and sets `event+0x180 |= 8`. On the SLink event it writes the translation.
+  - The asset parameter `Matrix` (asset parameter 9) is 0 for these assets (and for `Chemical_Fire`
+    and other reactions). That mode takes the event's own matrix, not the user's root matrix.
+    `BombAppear` uses 2 and follows the actor, which is why it showed and the reactions did not.
+    Writing the matrix and scale without the `+0x180` flag still showed nothing.
+  - `play_bomb_blast` emits, calls the site with an identity rotation at the blast point, and hides
+    the model. The stock bomb is released 0.7 s later, close to the native deletion. A receiver
+    that still showed the alias requests a stock bomb at the blast point and plays it when ready
+    (`RemoteItem.blast`, `blast_pos`). An exploded slot keeps its actor until then unless the local
+    world changes.
+  - A bomb that explodes while the receiver's Link carries it takes the same path. The owner's
+    blast pose is the claim pose at the carrier's hands. The `Explode` bullet knocks the carrier
+    down, which makes Link drop the hidden bomb before it is released, and his own rune works again
+    once he is up.
+- **ELink data.** `ELink2/ELink2DB.sbelnk` (in `Pack/Bootup.pack`, XLNK version 30) keys users by
+  the CRC32 of the user name: sorted u32 hashes at `0x60`, then u64 user offsets. Names are offsets
+  into the name table (header `+0x58`). A user has a 0x30-byte call table after a u16 sort table.
+  Each entry holds name offset, asset index, flags (bit 0 container), parent, and an asset param
+  offset from the asset param table at `0x5040`. Asset params are a u64 mask, then one word per set
+  bit (top byte 1 = string offset, 0 = direct value index). Parameter names are in the define table
+  at `0x47e8`. Direct values follow the local property and enum name tables (u64 each) after
+  `0x3c4b4`. `Explode` and `Player_GameRom` map `Chemical_Explosion` to `Explosion_Depth_1`, through
+  switches on the global slow-motion and effect-load properties. Parsers are in
+  `build/m28-bombs/tools/` (local, not committed).
 - **Protocol 20.** Item flag byte: bit 0 collectible, bit 1 released, bit 2 exploded (requires
   released, not collectible), bits 3–6 `carried_for` (0–8, excludes collectible and exploded).
   `SWMP_RUNE_BOMB` was added. Older peers reject both.

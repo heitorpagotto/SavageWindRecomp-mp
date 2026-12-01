@@ -79,9 +79,11 @@ MP_TOOL_SITES = ('mp_rune_manager', 'mp_torch_chemical_slot')
 MP_RAGDOLL_SITES = ('mp_ragdoll_palette',)
 MP_WARP_SITES = ('mp_warp_amount', 'mp_warp_effect_key', 'mp_warp_effect_lookup',
                  'mp_warp_effect_emit', 'mp_warp_effect_fade')
+MP_EFFECT_MATRIX_SITES = ('mp_effect_matrix',)
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
-                   MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES)
+                   MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
+                   MP_EFFECT_MATRIX_SITES)
 MP_ANIMATION_PLAY = ('90000008/9f00001f 1e3e1001 1e204100 f9400108/ffc003ff 910003e1 aa1503e0 '
                      '2a1403e2 2a1303e3 52800024 91004108 a9005be8 94000000/fc000000')
 
@@ -104,6 +106,11 @@ SITES = [
          '94000000/fc000000 f94007e8 b4000188 b9402109 b94013ea', 6),
     Site('mp_warp_effect_fade', 'call', '910003e0 94000000/fc000000 17ffffcf 910003e0 2a1f03e1 '
          '94000000/fc000000 17ffffdc', 1),
+    # Places an effect event at a world matrix: the event's emitter matrix and unit scale, and the flag that uses
+    # them. Chemical reactions call it after emitting an effect whose Matrix parameter is 0, such as the Remote
+    # Bomb's blast. Without it the emitters are at the origin with zero scale.
+    Site('mp_effect_matrix', 'code', 'f9400008 b4000008/ff00001f b9402109 b940080a 6b0a013f 54000001/ff00001f '
+         '3dc00020 b2091be9', 0),
     # Experimental dual binding cells. Every pattern must match; no KNOWN fallback.
     Site('opt_two_redraw', 'code', 'd10103ff a9017bfd a90257f6 a9034ff4 910043fd 90000009/9f00001f 91000129/ffc003ff b9405008', 0),
     Site('opt_two_select', 'code', 'b976b008 7100051f 5400000b/ff00001f a9be7bfd a9014ff4 910003fd 9000000b/9f00001f 9100016b/ffc003ff', 0),
@@ -788,6 +795,7 @@ OPTIONAL_GROUPS = [
     MP_TOOL_SITES,
     MP_RAGDOLL_SITES,
     MP_WARP_SITES,
+    MP_EFFECT_MATRIX_SITES,
     ('ui_layout_draw', 'ui_layout_native', 'ui_layout_pane'),
     ('replace_layout_calculate', 'pouch_can_receive', 'replace_toast_start', 'replace_pickup_status',
      'replace_draw_info_reset', 'actor_link_copy', 'replace_interaction_target', 'actor_link_assign',
@@ -974,6 +982,7 @@ KNOWN = {
         'mp_warp_effect_lookup': 0x7000f51274,
         'mp_warp_effect_emit': 0x7000f3fc24,
         'mp_warp_effect_fade': 0x7000675e8c,
+        'mp_effect_matrix': 0x700159f8a8,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

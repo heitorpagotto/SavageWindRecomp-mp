@@ -19,10 +19,10 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Remote Bomb follow-up
 
-- Replace the receiver's `Explode` dust and burst with the native blue blast. Detonation reaches the
-  bomb as a player-item message that its root AI validates against `root + 0x140`.
+- Check the receiver's native blast (uncommitted) on Windows. On Linux it passed with two and
+  three peers, Lv2 bombs, and a bomb exploding in the receiver's hands.
 - Draw the owner's own bomb while a peer holds it (only its glow trail shows).
-- Check the receiver explosion sound. The third peer, carried round bomb, Lv2 bombs and 60/90/120 FPS caps passed (uncommitted claim-pose fix).
+- Check the receiver explosion sound last.
   [Bomb checkpoint](handoff/equipment.md#remote-bomb-rune)
 
 ## Other open work

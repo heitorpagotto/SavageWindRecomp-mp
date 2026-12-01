@@ -125,6 +125,9 @@ typedef struct {
     // A peer's Remote Bomb is a stock actor. While this player carries it, or after they
     // throw or put it down, the local physics owns its pose and the owner follows that.
     bool bomb, carried, exploded;
+    // An exploded bomb still waits for the stock actor that plays its blast at blast_pos.
+    bool blast;
+    float blast_pos[3];
     uint64_t held_at;  // Link last held this stock bomb
     ItemRef ref;
 } RemoteItem;
@@ -2201,11 +2204,37 @@ static bool retain_actor(Cpu *cpu, uint64_t addr) {
 
 static void update_effect(Cpu *source, uint64_t actor, EffectHandle *effect, const char *key);
 
-// The stock bomb shows its blue burst this long before the receiver removes it.
-static const uint64_t bomb_burst_ns = UINT64_C(350000000);
+// The native detonation hides the bomb and deletes it about this long later, after the blast has played.
+static const uint64_t bomb_effect_ns = UINT64_C(700000000);
 
 static bool active_actor(uint64_t actor) {
     return actor && LD8(actor + 0x64) == 1 && !(LD32(actor + 0x78) & 1);
+}
+
+// The stock bomb's ELink user plays the blue blast as Chemical_Explosion. Its assets take their emitter
+// matrix from the event, which the native chemical reaction places after emitting. Without that matrix
+// the emitters stay at the origin with zero scale. Like BombExplode, hide the bomb's model.
+static bool play_bomb_blast(Cpu *source, uint64_t actor, const float position[3]) {
+    if (!g_site.mp_effect_matrix || !heap_object(actor, kernel_heap_size(), 0x570)) return false;
+    EffectHandle effect = {0};
+    update_effect(source, actor, &effect, "Chemical_Explosion");
+    if (!effect.event) return false;
+    Cpu cpu = *source;
+    cpu.sp -= 0x60;
+    uint64_t handle = cpu.sp, matrix = cpu.sp + 0x20;
+    // ELink and SLink handles. Only the ELink event moves.
+    memset((void *)(uintptr_t)handle, 0, 0x20);
+    ST64(handle, effect.event);
+    ST32(handle + 8, effect.id);
+    const float placement[12] = {
+        1, 0, 0, position[0],
+        0, 1, 0, position[1],
+        0, 0, 1, position[2],
+    };
+    memcpy((void *)(uintptr_t)matrix, placement, sizeof placement);
+    call(&cpu, g_site.mp_effect_matrix, handle, matrix, 0);
+    ST32(actor + 0x518, LD32(actor + 0x518) | 0x20);
+    return true;
 }
 
 // Start a requested blast and leave it to the game, which removes the bullet after it explodes.
@@ -2224,30 +2253,32 @@ static void update_explosion(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now) {
 }
 
 // The owner's bomb detonated. The native Explode bullet damages and knocks back the local Link
-// and the local world inside its radius. The stock bomb's appear burst stands in for the blast.
+// and the local world inside its radius. The blast plays on the stock bomb. A bomb that was still
+// the held alias, which has no bomb ELink user, is replaced by a stock bomb for the blast.
 static void explode_remote_bomb(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now, uint64_t context,
                                 const Pose *target, const SwmpItemPose *pose) {
     RemoteItem *slot = &remote_items[peer][i];
     uint64_t addr = item_storage[i] + peer * SLOT_SIZE;
-    bool burst = false;
+    bool shown = false;
     if (slot->model == pose->model && slot->instance == pose->instance && slot->retained) {
         uint64_t actor = resolve(cpu, addr);
-        if (active_actor(actor)) {
-            EffectHandle effect = {0};
-            update_effect(cpu, actor, &effect, "BombAppear");
-            burst = true;
-        }
+        if (slot->native && active_actor(actor)) shown = play_bomb_blast(cpu, actor, target->position);
         call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
     }
-    if (slot->model && !burst) release_actor(cpu, addr, slot->retained);
+    if (slot->model && !shown) release_actor(cpu, addr, slot->retained);
+    const SwmpGearModel *model = swmp_romfs_gear_model(pose->model);
+    Pose at = {0};
+    memcpy(at.position, target->position, sizeof at.position);
+    bool requested = !shown && g_site.mp_effect_matrix && model &&
+        request_actor(cpu, addr, context, &at, model->name, 0);
     *slot = (RemoteItem){.model = pose->model, .instance = pose->instance, .bomb = true, .exploded = true,
-                         .retained = burst, .deadline = now + bomb_burst_ns};
+                         .native = true, .retained = shown, .blast = requested,
+                         .deadline = now + (shown ? bomb_effect_ns : request_ns)};
+    memcpy(slot->blast_pos, target->position, sizeof slot->blast_pos);
     Explosion *blast = &explosions[peer][i];
     if (blast->requested) return;
     if (!explosion_storage[i]) explosion_storage[i] = actor_slots_alloc();
     if (!explosion_storage[i]) return;
-    Pose at = {0};
-    memcpy(at.position, target->position, sizeof at.position);
     if (request_actor(cpu, explosion_storage[i] + peer * SLOT_SIZE, context, &at, "Explode", 0))
         *blast = (Explosion){.requested = true, .deadline = now + request_ns};
     LOG("[multiplayer] remote Remote Bomb %u from peer %u exploded at %.1f, %.1f, %.1f\n",
@@ -2361,12 +2392,37 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
         uint64_t addr = item_storage[i] + peer * SLOT_SIZE;
         bool bomb = model && !granted && swmp_bomb_shape(model->name) != SWMP_BOMB_NONE;
         if (slot->exploded) {
-            if (slot->retained && now >= slot->deadline) {
+            if (slot->blast && !slot->retained) {
+                if (call(cpu, g_site.mp_presence_ready, addr, 0, 0) & 1) {
+                    slot->retained = retain_actor(cpu, addr);
+                    if (!slot->retained) {
+                        release_actor(cpu, addr, false);
+                        slot->blast = false;
+                    }
+                } else if (now >= slot->deadline || (call(cpu, g_site.mp_presence_failed, addr, 0, 0) & 1)) {
+                    release_actor(cpu, addr, false);
+                    slot->blast = false;
+                }
+            }
+            if (slot->blast && slot->retained) {
+                uint64_t actor = resolve(cpu, addr);
+                if (active_actor(actor)) {
+                    play_bomb_blast(cpu, actor, slot->blast_pos);
+                    slot->blast = false;
+                    slot->deadline = now + bomb_effect_ns;
+                } else if (now >= slot->deadline) {
+                    slot->blast = false;
+                }
+                call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+            }
+            if (slot->retained && !slot->blast && now >= slot->deadline) {
                 release_actor(cpu, addr, true);
                 slot->retained = false;
             }
-            if (pose && pose->model == slot->model && pose->instance == slot->instance) continue;
-            if (slot->retained) release_actor(cpu, addr, true);
+            // Let a blast finish unless the local world changed.
+            bool playing = context && (slot->retained || slot->blast);
+            if ((pose && pose->model == slot->model && pose->instance == slot->instance) || playing) continue;
+            if (slot->retained || slot->blast) release_actor(cpu, addr, slot->retained);
             *slot = (RemoteItem){.deadline = now + snapshot_ns};
         }
         if (bomb && pose->exploded) {

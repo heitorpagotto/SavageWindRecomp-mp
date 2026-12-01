@@ -159,7 +159,8 @@
     X(mp_warp_effect_key) \
     X(mp_warp_effect_lookup) \
     X(mp_warp_effect_emit) \
-    X(mp_warp_effect_fade)
+    X(mp_warp_effect_fade) \
+    X(mp_effect_matrix)
 
 typedef struct {
 #define GAME_SITE_FIELD(n) uint64_t n;

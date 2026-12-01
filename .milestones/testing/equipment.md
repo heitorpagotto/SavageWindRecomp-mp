@@ -2,6 +2,61 @@
 
 ## Remote Bomb rune
 
+### Native blast on receivers
+
+- Linux, BOTW 1.9.0 with DLC, Fedora 45 (KDE), NVIDIA RTX 4050 Laptop GPU with driver 620.73.04
+  (the AMD 680M was not used). The game code was regenerated in a Fedora 45 Podman image and
+  linked into gamelib `1c66827b18bd503a` (338 sites). Two local peers ran the fixture exe from
+  `build/m28-bombs/` with scratch data roots, a synthetic default save
+  (`SAVAGEWIND_TEST_WARP=plateau`, the rune flags through `SAVAGEWIND_TEST_FLAGS`, hour 12),
+  50% render scale, dynamic resolution off, hidden windows.
+- Single-instance probes (not the change itself):
+  - The native blast (L, R, L) shows the sphere.
+  - Emitting `Chemical_Explosion`, `Chemical_Fire` or `Chemical_Electricity` on the held bomb
+    through `searchAndEmit` showed nothing. The event's matrix and scale stayed zero.
+  - The same emit followed by the matrix, unit scale and `event+0x180 |= 8` played the full sphere
+    on the held bomb.
+  - A gdb watchpoint on a native blast's event found the writer `0x700159f8a8`, called from the
+    chemical manager right after the emit.
+- Two peers with the change, host throwing and detonating, client watching (`duo2`–`fps60`):
+  - Round bomb thrown: sphere at the blast point (`duo2/client/throw_blast_*`).
+  - Cube thrown: sphere (`duo3`). Round bomb detonated about 0.7 s after the throw, mid-flight:
+    sphere (`duo6`).
+  - 30 FPS cap (measured 19–30 FPS on the client) and 60 FPS cap (34–60): the same sphere and
+    blast points (`fps30`, `fps60`).
+  - No leftover bomb model after the blast. No crash or fatal line in any peer log.
+- A held bomb has only Drop and Throw prompts, so no in-hand detonation was possible. A detonation
+  0.3 s after the throw was ignored by the game. The alias fallback did not run.
+- Not checked: Windows, sound.
+- The four multiplayer test targets (in the container), `test_game_sites.py` (55 checks),
+  `test_layout.py` (59 checks) and `git diff --check` passed.
+
+### Native blast with three peers, Lv2 and a carried bomb
+
+- Same machine, build and settings as the two-peer runs below (gamelib `1c66827b18bd503a`, no code
+  change since). Three local peers on the RTX 4050 Laptop through `build/m28-bombs/trio.py`, 30 FPS
+  cap, Lv2 runes through `SAVAGEWIND_TEST_FLAGS`. Measured 21–30 FPS on the receivers and 14–31 FPS
+  on the host.
+- Thrown Lv2 round bomb (`trio1`): the client and third peer logged `RemoteBomb2` in hand, then the
+  stock actor, then the blast at the same point (−1032.6, 252.3, 1802.4). Both showed the full
+  sphere (`trio1/{client,third}/throw_blast_*`). A second host bomb and a client bomb also reached
+  every other peer with matching points.
+- Carried Lv2 cube (`trio2`, `trio3`): the host made a cube and put it down. The client moved onto
+  the host and picked it up (`carrying peer 0's Remote Bomb 1`). The host detonated it about 3 s
+  later.
+  - The client and the third peer logged the blast at −1041.6, 252.0, 1812.1, the client's hands.
+    Both showed the sphere there (`carry_blast_*`), and the third peer saw the client ragdoll.
+  - The client lost hearts and was thrown about 10 m. It was standing again 3.5 s later.
+  - In `trio2` the client pressed L about 4 s after the blast, while still getting up, and no bomb
+    appeared. In `trio3`, after 8 s, the client's own bomb was created, thrown and detonated on the
+    first try, and the host and third peer logged it.
+  - The host stood at the blast point, so its own blast moved it into the plateau overlook
+    trigger. It then played that cutscene (`SDemo_D-6`), which the synthetic save had not seen.
+    That is the test save's story state, not the change.
+- A put-down round bomb rolled about 15 m downhill before the client could pick it up (`trio1`),
+  so the carry runs used the cube.
+- All peers stayed up. No crash or fatal line in any log.
+
 ### Third peer, carried round bomb, Lv2 and frame rates
 
 - The claim-pose fix in `runtime/multiplayer_presence.c` is uncommitted. The Windows app rebuilt
