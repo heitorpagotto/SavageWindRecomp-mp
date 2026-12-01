@@ -168,7 +168,7 @@ enum {
     HORSE_PHASE_AT = HORSE_GAIT_AT + 1,
     HORSE_POSE_AT = HORSE_PHASE_AT + 1,
     RUNE_AT = HORSE_POSE_AT + GEAR_POSE_SIZE,
-    WEAPON_STATE_AT = RUNE_AT + 1,  // bit 0: lit torch, bit 1: weapon on the hand bone
+    WEAPON_STATE_AT = RUNE_AT + 1,  // bit 0: lit torch, bit 1: weapon on the hand bone, bit 2: swing trail
     RUNE_POSE_AT = WEAPON_STATE_AT + 1,
     RAGDOLL_AT = RUNE_POSE_AT + GEAR_POSE_SIZE,
 };
@@ -195,7 +195,7 @@ static bool gear_pose_valid(const SwmpPlayerSnapshot *s) {
     if (s->horse_gait >= SWMP_HORSE_GAIT_COUNT ||
         (s->horse_gait ? !s->area_id || !pose_offset_valid(&s->horse_pose) : s->horse_phase != 0)) return false;
     if (s->rune >= SWMP_RUNE_COUNT || (s->rune && (!s->area_id || !pose_offset_valid(&s->rune_pose))) ||
-        ((s->torch_lit || s->weapon_in_hand) && !(s->flags & SWMP_PLAYER_WEAPON_POSE))) return false;
+        ((s->torch_lit || s->weapon_in_hand || s->weapon_blur) && !(s->flags & SWMP_PLAYER_WEAPON_POSE))) return false;
     return s->nocked_arrow == SWMP_ARROW_NONE ||
            (s->nocked_arrow < SWMP_ARROW_COUNT && (s->flags & SWMP_PLAYER_BOW_POSE) &&
             pose_offset_valid(&s->arrow_pose));
@@ -249,7 +249,7 @@ size_t swmp_player_snapshot_encode(uint8_t *out, size_t capacity, const SwmpPlay
     out[HORSE_PHASE_AT] = s->horse_phase;
     if (s->horse_gait) put_gear_pose(out + HORSE_POSE_AT, &s->horse_pose);
     out[RUNE_AT] = s->rune;
-    out[WEAPON_STATE_AT] = (uint8_t)(s->torch_lit | s->weapon_in_hand << 1);
+    out[WEAPON_STATE_AT] = (uint8_t)(s->torch_lit | s->weapon_in_hand << 1 | s->weapon_blur << 2);
     if (s->rune) put_gear_pose(out + RUNE_POSE_AT, &s->rune_pose);
     out[RAGDOLL_AT] = s->ragdoll;
     if (s->ragdoll) {
@@ -284,7 +284,7 @@ size_t swmp_player_snapshot_encode(uint8_t *out, size_t capacity, const SwmpPlay
 size_t swmp_player_snapshot_decode(SwmpPlayerSnapshot *s, const uint8_t *data, size_t size) {
     if (!s || !data || size < SWMP_PLAYER_SNAPSHOT_SIZE || data[0] >= SWMP_MAX_PEERS ||
         (data[1] & ~SWMP_PLAYER_STATE_KNOWN) || (data[ANIMATION_PHASE_AT] && !data[ANIMATION_ACTIVATION_AT]) ||
-        data[WEAPON_STATE_AT] > 3 || data[RAGDOLL_AT] > 1) return 0;
+        data[WEAPON_STATE_AT] > 7 || data[RAGDOLL_AT] > 1) return 0;
     size_t used = data[RAGDOLL_AT] ? SWMP_PLAYER_SNAPSHOT_MAX_SIZE : SWMP_PLAYER_SNAPSHOT_SIZE;
     if (size < used) return 0;
     SwmpPlayerSnapshot decoded = {
@@ -309,6 +309,7 @@ size_t swmp_player_snapshot_decode(SwmpPlayerSnapshot *s, const uint8_t *data, s
         .rune = data[RUNE_AT],
         .torch_lit = (data[WEAPON_STATE_AT] & 1) != 0,
         .weapon_in_hand = (data[WEAPON_STATE_AT] & 2) != 0,
+        .weapon_blur = (data[WEAPON_STATE_AT] & 4) != 0,
         .ragdoll = data[RAGDOLL_AT] != 0,
     };
     for (int i = 0; i < 3; i++) decoded.position_mm[i] = (int32_t)get32(data + 12 + i * 4);

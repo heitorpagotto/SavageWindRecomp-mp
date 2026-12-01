@@ -1,5 +1,42 @@
 # Current multiplayer handoff
 
+## Slope gaits, large-sword charges, swing trails, and armor cloth (uncommitted, Linux)
+
+- **Protocol is now 21** (trail bit in the weapon-state byte, new action values). Rebuild both peers.
+  There is no site change, so the gamelib ID is unchanged.
+- **Slopes:** the sender picks `WalkUp`/`WalkDown`, `RunUp`/`RunDown` or `DashUp`/`DashDown` (native
+  `*_Slope_U45`/`D45`, `Nml_Move_Dash_U45`/`D45`) above about 18° of grade and leaves them below about
+  12°.
+- **Large swords:** the Windcleaver (and Eightfold Longblade) holds a katana-style charge rather than
+  spinning. Its `CutChargeWait` used to play Idle on the receiver, and the release played the spin
+  finisher. The base clip now selects the katana or fan (Korok Leaf) windup, hold and release, or the
+  stamina-out stagger after a spin. These use the tight melee phase correction.
+- **Swing trail:** the sender reports the player's `Blur_Default` handle (`GameROMPlayer+0x780`).
+  Melee weapon aliases now carry the weapon's own ELink user (in `ActorInfo` and the actor link), and
+  the receiver emits the trail on the alias while the flag is set. This covers every melee weapon's
+  own trail, including special ones that use a different blur asset.
+- **Armor cloth:** armor aliases copy the native armor's cloth and support-bone physics and use the
+  `MapConstActive` profile. Without that profile the game built no physics object. On the receiver,
+  the Cap of Twilight streams behind a running remote Link.
+- **Checked on Linux** (BOTW 1.9.0, RTX 4050, 30 FPS, two local peers): unit and protocol tests, the
+  four multiplayer targets, `test_game_sites.py`, `test_layout.py`, and `git diff --check`. Sender
+  traces and receiver logs confirmed the new actions, trail events and physics objects. Screenshots
+  show the katana hold, the trail on a Traveler's Sword, and the cap cloth.
+- **Not checked:** Windows, other frame-rate caps, three peers, Korok Leaf, a clean screenshot of a
+  slope gait (the Kakariko test spot is beside water), and the cost of more cloth actors.
+- **Found, not fixed:** the remote Windcleaver sometimes floats away from the hands during S1/SF
+  swings. Native `Slide` on very steep ground maps to Idle.
+- **Next:** Windows build and two-peer check of all four. Then the floating large sword, then `Slide`
+  and the remaining large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
+  [Implementation](handoff/playback.md#slope-gaits-large-sword-charge-styles-swing-trails-and-armor-cloth)
+  [Verification](testing/playback.md#slope-gaits-large-sword-charge-styles-swing-trails-and-armor-cloth)
+- **Harness additions** (ignored, local, `build/m28-bombs/`): `tools/mksave_gear.py` (a save with pouch
+  items, e.g. `Weapon_Lsword_074:3000:1 Armor_210_Head:0:1`), `save_gear/`, `save_sword/`, `gear_duo.py`,
+  `grade.py`, `slopefind.py`, `gdbblur.py`, and `pc/` (a pack-size check). The fixture
+  (`fixture/presence_fixture.c`) gained `SWMP_FIXTURE_TRACE` and `SWMP_FIXTURE_REMOTE` logging.
+  Close the first-run "Change Weapon" tip with B before acting. The observer camera needs a yaw offset
+  (`YAWOFF`) or its own Link hides the remote one.
+
 ## Remote Bomb rune
 
 - **Native blue blast on receivers (uncommitted, Linux):**
@@ -377,7 +414,7 @@ Checkpoint `e45852a` on `multiplayer/windows-test`, 2026-11-27.
 
 ## Matching Windows build
 
-Both peers need matching protocol 20 builds. The local Windows app is
+Both peers need matching protocol 21 builds. The local Windows app is
 `build/windows-local/savagewind.exe` for BOTW 1.9.0. Its adjacent gamelib `7fabf547b7759883`
 predates the `mp_effect_matrix` site, so regenerate and rebuild before the next Windows run. The
 Linux build is `build/savagewind` with gamelib `1c66827b18bd503a`. The multiplayer source ID is

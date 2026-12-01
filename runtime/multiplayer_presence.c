@@ -184,6 +184,9 @@ static uint64_t local_motion_at;
 static float local_motion_pos[3];
 static SwmpProxyAction local_motion_state, local_motion_action;
 static int16_t local_motion_yaw, local_glide_roll;
+static uint64_t local_slope_at;
+static float local_slope_pos[3];
+static int local_slope;
 static uint8_t local_jump_activation;
 static bool local_jumping;
 static float local_jump_frame;
@@ -211,6 +214,8 @@ RT_ON_RESET(multiplayer_presence_reset) {
     local_area = 0;
     local_yaw = local_bow_pitch = 0;
     local_motion_at = 0;
+    local_slope_at = 0;
+    local_slope = 0;
     local_jump_activation = 0;
     local_jumping = false;
     memset(&local_traversal, 0, sizeof local_traversal);
@@ -393,6 +398,14 @@ static const float *bone_matrix(uint64_t actor, uint64_t heap_size, unsigned ind
     return (const float *)(uintptr_t)(world + index * 64);
 }
 
+// While a swing trail plays, the 1.9.0 player keeps the handle of the Blur_Default event it emitted on the
+// weapon's ELink user. The event's id changes once the player ends the trail.
+static bool weapon_blur(uint64_t player, uint64_t heap_size) {
+    if (strcmp(g_game_version, "1.9.0") || !heap_object(player, heap_size, 0x790)) return false;
+    uint64_t event = LD64(player + 0x780);
+    return heap_object(event, heap_size, 0x28) && LD32(event + 0x20) == LD32(player + 0x788);
+}
+
 static bool weapon_in_hand(uint64_t actor, uint64_t item, uint64_t heap_size) {
     const float *hand = bone_matrix(actor, heap_size, WEAPON_R_BONE, "Weapon_R");
     if (!hand) return false;
@@ -561,7 +574,8 @@ static bool animation_frame(uint64_t controller, uint64_t heap_size, float *fram
 }
 
 static bool running_action(SwmpProxyAction action) {
-    return action == SWMP_PROXY_RUN || action == SWMP_PROXY_DASH;
+    return action == SWMP_PROXY_RUN || action == SWMP_PROXY_DASH ||
+        (action >= SWMP_PROXY_RUN_UP && action <= SWMP_PROXY_DASH_DOWN);
 }
 
 static bool horse_loop(SwmpHorseGait gait) {
@@ -579,6 +593,7 @@ static bool looping_action(SwmpProxyAction action) {
         action == SWMP_PROXY_HORSE_RODEO ||
         action == SWMP_PROXY_AXE_CHARGE_READY || action == SWMP_PROXY_SPEAR_CHARGE_READY ||
         action == SWMP_PROXY_SWORD_CHARGE_READY || action == SWMP_PROXY_SWORD_CHARGE_READY_LEFT ||
+        action == SWMP_PROXY_KATANA_CHARGE_READY || action == SWMP_PROXY_FAN_CHARGE_READY ||
         action == SWMP_PROXY_BOW_WALK ||
         (action >= SWMP_PROXY_LOCKON_WALK_FORWARD && action <= SWMP_PROXY_LOCKON_WALK_RIGHT) ||
         (action >= SWMP_PROXY_COOK_GOOD_WAIT && action <= SWMP_PROXY_COOK_BAD_WAIT);
@@ -592,8 +607,13 @@ static bool sword_or_spear_attack(SwmpProxyAction action) {
         (action >= SWMP_PROXY_CLUB_SWING && action <= SWMP_PROXY_SPEAR_FINISH_ADVANCE);
 }
 
+static bool large_sword_charge(SwmpProxyAction action) {
+    return action == SWMP_PROXY_AXE_SPIN || action == SWMP_PROXY_AXE_CHARGE_TIRED ||
+        (action >= SWMP_PROXY_KATANA_CHARGE_START && action <= SWMP_PROXY_FAN_CHARGE);
+}
+
 static bool grounded_melee(SwmpProxyAction action) {
-    return sword_or_spear_attack(action) ||
+    return sword_or_spear_attack(action) || large_sword_charge(action) ||
         (action >= SWMP_PROXY_AXE_SWING && action <= SWMP_PROXY_AXE_SPIN) ||
         action == SWMP_PROXY_AXE_CHARGE_READY || action == SWMP_PROXY_AXE_CHARGED_SPIN;
 }
@@ -610,7 +630,11 @@ static unsigned equipment_sync_frames(SwmpProxyAction action) {
         [SWMP_PROXY_SWORD_CHARGE_READY_LEFT] = 48, [SWMP_PROXY_SWORD_CHARGE] = 37,
         [SWMP_PROXY_SWORD_CHARGE_LEFT] = 37, [SWMP_PROXY_SWORD_CHARGE_TIRED] = 66,
         [SWMP_PROXY_AXE_SWING] = 60, [SWMP_PROXY_AXE_FINISH] = 60, [SWMP_PROXY_AXE_SPIN] = 45,
-        [SWMP_PROXY_AXE_CHARGED_SPIN] = 60, [SWMP_PROXY_SPEAR_CHARGE_TIRED] = 60,
+        [SWMP_PROXY_AXE_CHARGED_SPIN] = 60, [SWMP_PROXY_AXE_CHARGE_TIRED] = 75,
+        [SWMP_PROXY_KATANA_CHARGE_START] = 40, [SWMP_PROXY_KATANA_CHARGE_READY] = 48,
+        [SWMP_PROXY_KATANA_CHARGE] = 48, [SWMP_PROXY_FAN_CHARGE_START] = 40,
+        [SWMP_PROXY_FAN_CHARGE_READY] = 48, [SWMP_PROXY_FAN_CHARGE] = 18,
+        [SWMP_PROXY_SPEAR_CHARGE_TIRED] = 60,
         [SWMP_PROXY_AXE_CHARGE_READY] = 12, [SWMP_PROXY_SPEAR_CHARGE_READY] = 48,
         [SWMP_PROXY_SPEAR_THRUST] = 21, [SWMP_PROXY_SPEAR_CHAIN_2] = 21,
         [SWMP_PROXY_SPEAR_CHAIN_3] = 21, [SWMP_PROXY_SPEAR_CHAIN_4] = 21,
@@ -702,7 +726,8 @@ static SwmpProxyAction sample_traversal_phase(uint64_t controller, uint64_t heap
         return action;
     }
     uint64_t track = animation_track(controller, heap_size);
-    bool melee = sword_or_spear_attack(action);
+    // These attacks share native states and lengths. The base clip selects the proxy variant.
+    bool melee = sword_or_spear_attack(action) || large_sword_charge(action);
     bool lockon_walk = action >= SWMP_PROXY_LOCKON_WALK_FORWARD && action <= SWMP_PROXY_LOCKON_WALK_RIGHT;
     SwmpProxyAction clip = (melee || lockon_walk) ?
         swmp_proxy_action_clip(lockon_walk ? SWMP_PROXY_LOCKON_WALK_FORWARD : action, animation_clip(track, heap_size)) :
@@ -1047,6 +1072,27 @@ static SwmpProxyAction sample_motion(const float pos[3], uint64_t now, SwmpProxy
     return local_motion_action = action;
 }
 
+static SwmpProxyAction sample_slope(const float pos[3], uint64_t now, SwmpProxyAction gait) {
+    uint64_t elapsed = now - local_slope_at;
+    if (!local_slope_at || elapsed > UINT64_C(300000000)) {
+        local_slope = 0;
+    } else if (elapsed < UINT64_C(100000000)) {
+        return swmp_proxy_slope_action(gait, local_slope);
+    } else {
+        float run = hypotf(pos[0] - local_slope_pos[0], pos[2] - local_slope_pos[2]);
+        float rise = pos[1] - local_slope_pos[1];
+        // Enter the slope clips at about 18 degrees and leave them below 12 to avoid flicker over bumps.
+        if (run >= 0.05f && run < 3.0f) {
+            float grade = rise / run, leave = 0.21f, enter = 0.32f;
+            bool keep = (local_slope > 0 && grade >= leave) || (local_slope < 0 && grade <= -leave);
+            if (!keep) local_slope = grade >= enter ? 1 : grade <= -enter ? -1 : 0;
+        }
+    }
+    local_slope_at = now;
+    memcpy(local_slope_pos, pos, sizeof local_slope_pos);
+    return swmp_proxy_slope_action(gait, local_slope);
+}
+
 static bool sample_facing(uint64_t actor, uint64_t heap_size, const float pos[3]) {
     if (!heap_object(actor, heap_size, 0x3c8)) return false;
     float matrix[12];
@@ -1137,7 +1183,10 @@ static SwmpGearSet sample_gear(Cpu *cpu, uint64_t actor, uint64_t heap_size, con
         if (slot == SWMP_GEAR_SHIELD) *shield_raised = pose.offset_mm[2] >= 175;
         if (!gear.id[slot]) continue;
         // Native attachment copies the hand bone, so a held weapon matches it exactly.
-        if (slot == SWMP_GEAR_WEAPON) sample->weapon_in_hand = weapon_in_hand(actor, item, heap_size);
+        if (slot == SWMP_GEAR_WEAPON) {
+            sample->weapon_in_hand = weapon_in_hand(actor, item, heap_size);
+            sample->weapon_blur = weapon_blur(actor, heap_size);
+        }
         sample->gear_pose[slot] = pose;
         sample->flags |= swmp_gear_pose_flag(slot);
         if (gear.id[slot] == SWMP_GEAR_ID(SWORD, 43) && g_site.mp_torch_chemical_slot) {
@@ -1390,6 +1439,10 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
         if (sample.action == SWMP_PROXY_WALK) sample.action = SWMP_PROXY_TORCH_WALK;
         if (sample.action == SWMP_PROXY_RUN || sample.action == SWMP_PROXY_DASH) sample.action = SWMP_PROXY_TORCH_RUN;
     }
+    if (sample.action == SWMP_PROXY_WALK || sample.action == SWMP_PROXY_RUN || sample.action == SWMP_PROXY_DASH)
+        sample.action = sample_slope(p, now, sample.action);
+    else
+        local_slope_at = 0;
     if (g_site.mp_health_current) {
         uint32_t life = (uint32_t)call(cpu, g_site.mp_health_current, info, 0, 0);
         if (life <= UINT16_MAX) {
@@ -2913,6 +2966,9 @@ static void update_gear(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
             if (kind == SWMP_GEAR_SHIELD) animation = shield_animation_names[sample->shield_animation];
             if (kind == SWMP_GEAR_WEAPON && id == SWMP_GEAR_ID(SWORD, 43) && sample->torch_lit)
                 effect = "Chemical_Fire";
+            // The alias carries the weapon's own ELink user, so the native trail follows its blade.
+            else if (kind == SWMP_GEAR_WEAPON && sample->weapon_blur)
+                effect = "Blur_Default";
         }
         update_visual(cpu, peer, kind, now, context, id, pose, animation, 0, -1, false, effect);
     }
@@ -3269,7 +3325,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
     ItemRef equipped[SWMP_GEAR_SLOTS] = {0};
     bool changed = lobby_generation != roster.lobby_generation;
     if (changed) {
-        local_motion_at = 0;
+        local_motion_at = local_slope_at = 0;
         local_bow_pitch = 0;
         local_jumping = false;
         local_traversal.action = SWMP_PROXY_IDLE;
@@ -3303,7 +3359,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
     swmp_m1_publish_state(roster.lobby_generation, &local, gear, sampled_environment ? &environment : NULL, now_ms);
     if ((world_changed || changed) && roster.lobby_generation)
         LOG("[multiplayer] local area %u %s\n", local.area_id, context ? "ready" : "unavailable");
-    if (world_changed) local_motion_at = 0;
+    if (world_changed) local_motion_at = local_slope_at = 0;
     local_context = context;
     local_actor = player;
     local_area = local.area_id;

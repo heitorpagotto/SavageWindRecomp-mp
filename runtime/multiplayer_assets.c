@@ -232,6 +232,11 @@ bool swmp_gear_catalog(const uint8_t *src, size_t size, SwmpGearCatalog *out) {
         memcpy(asset->name, name, strlen(name) + 1);
         memcpy(asset->folder, folder, strlen(folder) + 1);
         memcpy(asset->model, model, strlen(model) + 1);
+        const char *elink = actor_string(&b, &t, actor, "elink");
+        SwmpGearFamily family = swmp_gear_family(gear);
+        if ((family == SWMP_GEAR_FAMILY_SWORD || family == SWMP_GEAR_FAMILY_LSWORD ||
+             family == SWMP_GEAR_FAMILY_SPEAR) && resource_name(elink, sizeof asset->elink))
+            memcpy(asset->elink, elink, strlen(elink) + 1);
         out->count++;
     }
     qsort(out->models, out->count, sizeof out->models[0], compare_gear_models);
@@ -292,6 +297,7 @@ bool swmp_armor_catalog(const uint8_t *src, size_t size, SwmpArmorCatalog *out) 
             snprintf(asset->actor, sizeof asset->actor, SWMP_ARMOR_ACTOR_PREFIX "%08x", id);
             memcpy(asset->folder, folder, strlen(folder) + 1);
             memcpy(asset->model, model, strlen(model) + 1);
+            memcpy(asset->native, name, strlen(name) + 1);
             out->model_count++;
         } else if (asset->slot != slot || strcmp(asset->folder, folder) || strcmp(asset->model, model)) {
             continue;
@@ -320,6 +326,7 @@ typedef struct {
     const char *name, *folder, *model;
     uint32_t heap_size, hash, name_index, actor_offset;
     const char *elink;
+    bool active;  // the active profile, which builds the actor's physics
 } ActorAlias;
 
 static int alias_name_order(const void *a, const void *b) {
@@ -370,9 +377,11 @@ static bool add_actor_aliases(Byml *b, ActorAlias *alias, unsigned count, bool i
     uint8_t *model = field(b, t.keys, stock, "mainModel", STRING);
     uint8_t *heap = field(b, t.keys, stock, "instSize", INT);
     uint8_t *profile = field(b, t.keys, stock, "profile", STRING);
-    uint32_t active_profile = interactable ? lookup_string(b, t.strings, remote_profile) : 0;
+    bool active = interactable;
+    for (unsigned i = 0; i < count; i++) active |= alias[i].active;
+    uint32_t active_profile = active ? lookup_string(b, t.strings, remote_profile) : 0;
     if (!stock_name || strcmp(stock_name, template_actor) || !folder || !model || !heap ||
-        (interactable && (!profile || active_profile == UINT32_MAX))) return false;
+        (active && (!profile || active_profile == UINT32_MAX))) return false;
 
     uint32_t *indices = malloc(t.strings.count * sizeof *indices);
     uint8_t *visited = calloc(b->original_size / 4 + 1, 1);
@@ -431,7 +440,7 @@ static bool add_actor_aliases(Byml *b, ActorAlias *alias, unsigned count, bool i
         write32(actor + (folder - stock.head), indices[folder_index]);
         write32(actor + (model - stock.head), indices[model_index]);
         write32(actor + (heap - stock.head), alias[i].heap_size);
-        if (remote && interactable) write32(actor + (profile - stock.head), indices[active_profile]);
+        if ((remote && interactable) || alias[i].active) write32(actor + (profile - stock.head), indices[active_profile]);
         if (link_effect) set_alias_elink(actor, stock.count, elink_key, indices[elink_user]);
         alias[i].actor_offset = (uint32_t)(actor - b->data);
     }
@@ -494,12 +503,12 @@ uint8_t *swmp_proxy_actor_info(const uint8_t *src, size_t size, unsigned gear_ma
         const SwmpGearModel *a = &gear->models[i];
         if (a->ready) aliases[count++] = (ActorAlias){.name = a->actor, .folder = a->folder,
             .model = a->model, .heap_size = 256 * 1024,
-            .elink = a->id == SWMP_GEAR_ID(SWORD, 43) ? torch_elink : NULL};
+            .elink = a->id == SWMP_GEAR_ID(SWORD, 43) ? torch_elink : a->elink[0] ? a->elink : NULL};
     }
     for (unsigned i = 0; armor && i < armor->model_count; i++) {
         const SwmpArmorAsset *a = &armor->models[i];
         if (a->ready) aliases[count++] = (ActorAlias){.name = a->actor, .folder = a->folder,
-            .model = a->model, .heap_size = a->heap_size};
+            .model = a->model, .heap_size = a->heap_size, .active = a->cloth};
     }
     // Merge aliases into each table once so the archive size grows with the number of models.
     Byml b = {.original_size = n, .length = n, .capacity = 3 * n + 2048 * count};
@@ -883,6 +892,21 @@ static const ProxyAction proxy_actions[SWMP_PROXY_ACTION_COUNT] = {
     [SWMP_PROXY_CUBE_RUN] = ACTION(CubeRun, "Nml_Move_Run", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_CUBE_THROW] = ACTION(CubeThrow, "Lift_Throw_BombCube", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_CUBE_PUT] = ACTION(CubePut, "Lift_Put_BombCube", NULL, PROXY_GEAR_NONE),
+    // The native Move blend leans into these 45-degree clips on steep ground.
+    [SWMP_PROXY_WALK_UP] = ACTION(WalkUp, "Nml_Move_Walk_Slope_U45", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_WALK_DOWN] = ACTION(WalkDown, "Nml_Move_Walk_Slope_D45", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUN_UP] = ACTION(RunUp, "Nml_Move_Run_Slope_U45", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUN_DOWN] = ACTION(RunDown, "Nml_Move_Run_Slope_D45", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_DASH_UP] = ACTION(DashUp, "Nml_Move_Dash_U45", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_DASH_DOWN] = ACTION(DashDown, "Nml_Move_Dash_D45", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_AXE_CHARGE_TIRED] = ACTION(AxeChargeTired, "Lsword_Attack_Charge_Tired", NULL, PROXY_GEAR_NONE),
+    // Some large swords (Windcleaver, Eightfold Longblade) and the Korok Leaf hold a charge instead of spinning.
+    [SWMP_PROXY_KATANA_CHARGE_START] = ACTION(KatanaChargeStart, "Lsword_Katana_Charge", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_KATANA_CHARGE_READY] = ACTION(KatanaChargeReady, "Lsword_Katana_Charge_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_KATANA_CHARGE] = ACTION(KatanaCharge, "Lsword_Katana_Attack_Charge", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_FAN_CHARGE_START] = ACTION(FanChargeStart, "Lsword_Uchiwa_Charge", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_FAN_CHARGE_READY] = ACTION(FanChargeReady, "Lsword_Uchiwa_Charge_Wait", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_FAN_CHARGE] = ACTION(FanCharge, "Lsword_Uchiwa_Attack_Charge", NULL, PROXY_GEAR_NONE),
 };
 
 // Native upper-slot clips that play over a separate base gait. The upper clips
@@ -997,6 +1021,10 @@ SwmpProxyAction swmp_proxy_action_clip(SwmpProxyAction action, const char *clip)
         [SWMP_PROXY_SPEAR_CHARGE_FINISH] = {SWMP_PROXY_SPEAR_CHARGE_TIRED},
         [SWMP_PROXY_LOCKON_WALK_FORWARD] = {SWMP_PROXY_LOCKON_WALK_BACK, SWMP_PROXY_LOCKON_WALK_LEFT,
             SWMP_PROXY_LOCKON_WALK_RIGHT},
+        // The large-sword CutCharge also plays the held-charge releases and the stamina-out stagger.
+        [SWMP_PROXY_AXE_SPIN] = {SWMP_PROXY_KATANA_CHARGE, SWMP_PROXY_FAN_CHARGE, SWMP_PROXY_AXE_CHARGE_TIRED},
+        [SWMP_PROXY_KATANA_CHARGE_READY] = {SWMP_PROXY_KATANA_CHARGE_START, SWMP_PROXY_FAN_CHARGE_START,
+            SWMP_PROXY_FAN_CHARGE_READY},
     };
     if (!clip || (unsigned)action >= SWMP_PROXY_ACTION_COUNT) return SWMP_PROXY_IDLE;
     if (!strcmp(proxy_actions[action].clip, clip)) return action;
@@ -1005,8 +1033,24 @@ SwmpProxyAction swmp_proxy_action_clip(SwmpProxyAction action, const char *clip)
     return SWMP_PROXY_IDLE;
 }
 
+SwmpProxyAction swmp_proxy_slope_action(SwmpProxyAction gait, int slope) {
+    static const SwmpProxyAction slopes[][2] = {
+        {SWMP_PROXY_WALK, SWMP_PROXY_WALK_UP}, {SWMP_PROXY_WALK, SWMP_PROXY_WALK_DOWN},
+        {SWMP_PROXY_RUN, SWMP_PROXY_RUN_UP}, {SWMP_PROXY_RUN, SWMP_PROXY_RUN_DOWN},
+        {SWMP_PROXY_DASH, SWMP_PROXY_DASH_UP}, {SWMP_PROXY_DASH, SWMP_PROXY_DASH_DOWN},
+    };
+    for (unsigned i = 0; i < sizeof slopes / sizeof *slopes; i++)
+        if (gait == slopes[i][1]) gait = slopes[i][0];
+    if (!slope) return gait;
+    for (unsigned i = slope > 0 ? 0 : 1; i < sizeof slopes / sizeof *slopes; i += 2)
+        if (gait == slopes[i][0]) return slopes[i][1];
+    return gait;
+}
+
 SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count) {
     if (!count) return action;
+    // Held materials keep the level carry gait on slopes.
+    action = swmp_proxy_slope_action(action, 0);
     bool many = count >= 3;
     if (action == SWMP_PROXY_WALK) return many ? SWMP_PROXY_WALK_HOLD_MANY : SWMP_PROXY_WALK_HOLD_FEW;
     if (action == SWMP_PROXY_RUN || action == SWMP_PROXY_DASH)
@@ -1163,6 +1207,8 @@ SwmpProxyAction swmp_proxy_sample_action(const char *state, const char *upper, S
     const WeaponAnimation *weapon = &weapon_animations[family];
     if (family == SWMP_GEAR_FAMILY_LSWORD && clip_duration == 60.0f && !strcmp(state, "CutChargeLswordSpin"))
         return SWMP_PROXY_AXE_CHARGED_SPIN;
+    // Large swords that hold their charge wind up and wait in CutChargeWait. The base clip picks the style.
+    if (family == SWMP_GEAR_FAMILY_LSWORD && !strcmp(state, "CutChargeWait")) return SWMP_PROXY_KATANA_CHARGE_READY;
     if (family == SWMP_GEAR_FAMILY_SPEAR && clip_duration == 60.0f &&
         (!strcmp(state, "CutCharge") || !strcmp(state, "CutChargeF"))) return SWMP_PROXY_SPEAR_CHARGE_TIRED;
     if (!strcmp(state, "WeaponEquipOn")) {
@@ -1632,6 +1678,12 @@ uint8_t *swmp_proxy_animation(const uint8_t *src, size_t size, size_t *out_size)
         {SWMP_PROXY_SPEAR_THRUST_ADVANCE, ROOT_PLANAR},
         {SWMP_PROXY_SPEAR_CHAIN_ADVANCE, ROOT_PLANAR},
         {SWMP_PROXY_SPEAR_FINISH_ADVANCE, ROOT_PLANAR},
+        {SWMP_PROXY_WALK_UP, ROOT_TRANSLATION},
+        {SWMP_PROXY_WALK_DOWN, ROOT_TRANSLATION},
+        {SWMP_PROXY_RUN_UP, ROOT_TRANSLATION},
+        {SWMP_PROXY_RUN_DOWN, ROOT_TRANSLATION},
+        {SWMP_PROXY_DASH_UP, ROOT_TRANSLATION},
+        {SWMP_PROXY_DASH_DOWN, ROOT_TRANSLATION},
     };
     uint8_t *raw = in_place_animation(src, size, out_size, proxy_actions, root_motion, sizeof root_motion / sizeof *root_motion);
     if (!raw) return NULL;
@@ -1710,9 +1762,13 @@ static uint8_t *proxy_model_list(uint8_t *stock, size_t size, const char *folder
     return model;
 }
 
+enum { PROXY_EXTRA_FILES = 4 };
+
+// extra holds up to PROXY_EXTRA_FILES files copied unchanged: the interaction or the armor's physics.
 static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile model,
-                                    const PackFile interaction[3],
+                                    const PackFile *extra, unsigned extra_count,
                                     bool in_place, bool shrine_exit, bool campfire, size_t *out_size) {
+    if (extra_count > PROXY_EXTRA_FILES) return NULL;
     uint8_t list[PROXY_ANIM_LIST_SIZE] = {0}, clips[SWMP_PROXY_ACTION_COUNT][PROXY_ANIM_STATE_SIZE] = {{0}};
     char path[80];
     snprintf(path, sizeof path, "Actor/ASList/%s.baslist", actor);
@@ -1720,7 +1776,7 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
     unsigned resources = 1;
     if (shrine_exit) archives[resources++] = SWMP_SHRINE_EXIT_ANIMATION;
     if (campfire) archives[resources++] = SWMP_CAMP_ANIMATION;
-    PackFile files[6 + SWMP_PROXY_ACTION_COUNT] = {link, model};
+    PackFile files[3 + PROXY_EXTRA_FILES + SWMP_PROXY_ACTION_COUNT] = {link, model};
     const char *state_files[SWMP_PROXY_ACTION_COUNT];
     unsigned owners[SWMP_PROXY_ACTION_COUNT], states = 0, count = 3;  // the action each state file came from
     for (unsigned i = 0; i < SWMP_PROXY_ACTION_COUNT; i++) {
@@ -1789,11 +1845,8 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
     }
     files[2] = (PackFile){path, list, proxy_anim_list(list, proxy_actions, SWMP_PROXY_ACTION_COUNT,
                                                       archives, resources, state_files)};
-    if (interaction) {
-        memcpy(files + count, interaction, 3 * sizeof *files);
-        count += 3;
-    }
-    return pack_files(files, count, out_size);
+    if (extra_count) memcpy(files + count, extra, extra_count * sizeof *files);
+    return pack_files(files, count + extra_count, out_size);
 }
 
 static bool actor_pack_file(uint8_t *archive, size_t size, const char *name, PackFile *out) {
@@ -1893,7 +1946,7 @@ uint8_t *swmp_proxy_pack(const uint8_t *src, size_t size, const uint8_t *target,
         }
         if (link && model) {
             out = animated_proxy_pack(SWMP_PROXY_ACTOR, (PackFile){proxy_link, link, link_size},
-                (PackFile){stock_model_list, model, model_size}, *interactable ? files : NULL,
+                (PackFile){stock_model_list, model, model_size}, files, *interactable ? 3 : 0,
                 in_place, shrine_exit, campfire, out_size);
         }
         free(interaction);
@@ -1908,13 +1961,48 @@ static const char *const armor_palette[SWMP_ARMOR_SLOTS] = {
     [SWMP_ARMOR_HEAD] = "Head", [SWMP_ARMOR_UPPER] = "Upper", [SWMP_ARMOR_LOWER] = "Lower",
 };
 
-uint8_t *swmp_armor_pack(const SwmpArmorAsset *asset, const uint8_t *src, size_t size,
+static const char *gear_user(uint8_t *link, size_t size, const char *key);
+
+// The native armor's cloth and support bones: its bphysics and every file under Physics/.
+// Armor physics has no rigid bodies, so the alias stays out of collision and hit processing.
+static unsigned armor_physics(const uint8_t *archive, size_t size, const char *native, PackFile *files,
+                              const char **user) {
+    char path[96];
+    snprintf(path, sizeof path, "Actor/ActorLink/%s.bxml", native);
+    uint32_t data, start, end;
+    if (!archive || sarc_find(archive, size, path, &data, &start, &end) < 0) return 0;
+    *user = gear_user((uint8_t *)archive + data + start, end - start, "PhysicsUser");
+    if (!*user || !strcmp(*user, "Dummy")) return 0;
+    snprintf(path, sizeof path, "Actor/Physics/%s.bphysics", *user);
+    unsigned count = 0;
+    bool found = false;
+    int nodes = sarc_count(archive, size);
+    for (int i = 0; i < nodes; i++) {
+        const char *name;
+        const uint8_t *file;
+        size_t length;
+        if (!sarc_node(archive, size, i, &name, &file, &length) || !name) continue;
+        bool physics = !strcmp(name, path);
+        if (!physics && strncmp(name, "Physics/", 8)) continue;
+        if (count == PROXY_EXTRA_FILES) return 0;
+        found |= physics;
+        files[count++] = (PackFile){name, file, length};
+    }
+    return found ? count : 0;
+}
+
+uint8_t *swmp_armor_pack(SwmpArmorAsset *asset, const uint8_t *src, size_t size,
+                         const uint8_t *native, size_t native_size,
                          bool in_place, bool shrine_exit, bool campfire, size_t *out_size) {
-    size_t n;
+    size_t n, nn = 0;
     uint8_t *raw = src ? yaz0_unpack(src, size, &n) : NULL;
     if (!raw) return NULL;
     uint32_t data, ls, le, ms, me;
     uint8_t *out = NULL, *model = NULL, *linked = NULL, *animated = NULL;
+    uint8_t *physics_raw = native ? yaz0_unpack(native, native_size, &nn) : NULL;
+    PackFile physics[PROXY_EXTRA_FILES];
+    const char *physics_user = NULL;
+    unsigned physics_count = armor_physics(physics_raw, nn, asset->native, physics, &physics_user);
     if (sarc_find(raw, n, stock_link, &data, &ls, &le) < 0 ||
         sarc_find(raw, n, stock_model_list, &data, &ms, &me) < 0) goto done;
 
@@ -1923,6 +2011,21 @@ uint8_t *swmp_armor_pack(const SwmpArmorAsset *asset, const uint8_t *src, size_t
     if (!linked) goto done;
     animated = proxy_actor_link(linked, link_size, "ASUser", asset->actor, &animated_size);
     if (!animated) goto done;
+    if (physics_count) {
+        // Keep the native cloth so hoods, capes and hair move on the remote Link too.
+        size_t physics_size;
+        uint8_t *cloth = actor_link_user(animated, animated_size, "PhysicsUser", physics_user, &physics_size);
+        size_t active_size;
+        uint8_t *active = cloth ? actor_link_user(cloth, physics_size, "ProfileUser", remote_profile, &active_size) : NULL;
+        free(cloth);
+        if (active) {
+            free(animated);
+            animated = active;
+            animated_size = active_size;
+        } else {
+            physics_count = 0;
+        }
+    }
 
     // These variation names reserve the native material tracks alongside the skeletal AS.
     const char *palette = armor_palette[asset->slot];
@@ -1933,9 +2036,11 @@ uint8_t *swmp_armor_pack(const SwmpArmorAsset *asset, const uint8_t *src, size_t
     char link_path[80], model_path[80];
     snprintf(link_path, sizeof link_path, "Actor/ActorLink/%s.bxml", asset->actor);
     snprintf(model_path, sizeof model_path, "Actor/ModelList/%s.bmodellist", asset->actor);
+    asset->cloth = physics_count != 0;
     out = animated_proxy_pack(asset->actor, (PackFile){link_path, animated, animated_size},
-        (PackFile){model_path, model, model_size}, NULL, in_place, shrine_exit, campfire, out_size);
+        (PackFile){model_path, model, model_size}, physics, physics_count, in_place, shrine_exit, campfire, out_size);
 done:
+    free(physics_raw);
     free(animated);
     free(linked);
     free(model);
@@ -2009,6 +2114,7 @@ static uint8_t *gear_pack(const SwmpGearAsset *asset, const char *native,
     uint32_t data, ls, le, model_data, ms, me;
     const char *model_user = asset->model_user, *model_list = asset->model_list;
     const char *anim_user = asset->slot == SWMP_PARAGLIDER_SLOT ? "PlayerStole" : NULL;
+    const char *effect = asset->slot == SWMP_RUNE_SLOT ? rune_elink : NULL;
     char native_list[80];
     if (native && model) {
         char native_link[80];
@@ -2022,14 +2128,16 @@ static uint8_t *gear_pack(const SwmpGearAsset *asset, const char *native,
         model_list = native_list;
         if (asset->slot == SWMP_GEAR_BOW || asset->slot == SWMP_GEAR_SHIELD)
             anim_user = gear_user(link, end - start, "ASUser");
+        // A melee weapon's own ELink user holds its swing trail (Blur_Default) and has no triggers of its own.
+        if (!strcmp(native, "Weapon_Sword_043")) effect = torch_elink;
+        else if (asset->slot == SWMP_GEAR_WEAPON && gear_identity(native))
+            effect = gear_user(link, end - start, "ElinkUser");
     }
     // Keep the prop profile and dummy physics so the visual stays out of pickup, inventory and hit processing.
     if (raw && model && model_list && sarc_find(raw, n, stock_link, &data, &ls, &le) >= 0 &&
         sarc_find(model, gn, model_list, &model_data, &ms, &me) >= 0) {
         size_t link_size;
         uint8_t *link = proxy_actor_link(raw + data + ls, le - ls, "ModelUser", model_user, &link_size);
-        const char *effect = asset->slot == SWMP_RUNE_SLOT ? rune_elink :
-            native && !strcmp(native, "Weapon_Sword_043") ? torch_elink : NULL;
         if (effect && link) {
             uint8_t *effect_link = actor_link_user(link, link_size, "ElinkUser", effect, &link_size);
             free(link);

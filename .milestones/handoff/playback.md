@@ -1,5 +1,54 @@
 # Movement and animation playback
 
+## Slope gaits, large-sword charge styles, swing trails, and armor cloth
+
+- **Slope gaits.** Native `Move` blends the level gait with 45-degree clips on steep ground:
+  `Nml_Move_Walk_Slope_U45`/`D45`, `Nml_Move_Run_Slope_U45`/`D45`, `Nml_Move_Dash_U45`/`D45`. All
+  are 24 frames, and their Root moves on Y as well as Z, so the in-place archive removes
+  `ROOT_TRANSLATION`. Six new actions (`WalkUp` … `DashDown`). The sender's `sample_slope`
+  (`runtime/multiplayer_presence.c`) measures rise over horizontal run in 100–300 ms windows for
+  plain `Walk`, `Run` and `Dash`. It enters the slope clip at a grade of 0.32 (about 18°) and leaves
+  it below 0.21 (about 12°). Run and sprint slopes keep the 24-frame phase (`running_action`). Held
+  materials keep the level carry gait (`swmp_proxy_carry_action`). The torch, rune and bomb gaits are
+  unchanged. The proxy cannot weight a blend, so the lean is all-or-nothing.
+- **Large-sword charge styles.** Two-handers have three charge styles in the native AS:
+  - The spin (`CutChargeLswordSpin`), already covered.
+  - Katana (Windcleaver, Eightfold Longblade): `CutChargeWait` plays `Lsword_Katana_Charge` (40)
+    then `Lsword_Katana_Charge_Wait` (48 loop), and `CutCharge` releases with
+    `Lsword_Katana_Attack_Charge` (48).
+  - Fan (Korok Leaf): `Lsword_Uchiwa_Charge` (40), `_Charge_Wait` (48),
+    `Lsword_Uchiwa_Attack_Charge` (18).
+  The large-sword `CutChargeWait` used to fall through to Idle, and every `CutCharge` played the
+  spin finisher. `CutChargeWait` now maps to `KatanaChargeReady`, and the base clip picks the start,
+  loop or fan variant through `swmp_proxy_action_clip`. `CutCharge` picks the katana or fan release,
+  or `AxeChargeTired` (`Lsword_Attack_Charge_Tired`, 75), for running out of stamina mid-spin.
+  `large_sword_charge` adds these to the clip-matched melee in `sample_traversal_phase` and to
+  `grounded_melee` for the tight phase correction.
+  - Not covered: `Lsword_Attack_Ninja`, `Lsword_Attack_Dash`, jump attacks and `_Advance`
+    large-sword variants.
+- **Swing trail.** The player, not the weapon, emits `Blur_Default` on the equipped weapon's ELink
+  user (1.9.0, `0x70015202ac`). It keeps the handle at `GameROMPlayer+0x780` (event) and `+0x788`
+  (id), valid while the event's `+0x20` equals the id. The sender sets `weapon_blur` (bit 2 of the
+  weapon-state byte, **protocol 21**). Melee weapon aliases now carry the weapon's native ELink user
+  in both `ActorInfo` (`elink`, read into `SwmpGearModel.elink`) and the actor link. Native XLink
+  builds the instance from `ActorInfo`, so the actor link alone did nothing. The receiver emits
+  `Blur_Default` on the alias while the flag is set (`update_gear`), and `update_effect` fades it
+  when the flag clears. The lit torch keeps its fire.
+  - The native emit also writes `event+0x100` (about 0.007–0.01, flag `0x100` in `+0x180`) and sets
+    the owner in the object at `+0x190` to the player. The receiver leaves those alone; the trail
+    still renders.
+- **Armor cloth.** Armor aliases used dummy physics, so hoods, caps and capes stayed rigid. Each
+  `SwmpArmorAsset` now records the first native actor for its model (`native`). The RomFS build
+  reads that pack (TitleBG for the defaults) and copies its `Actor/Physics/<user>.bphysics` plus
+  every `Physics/` file (`.hkcl` cloth, `.bphyssb` support bones) into the alias, with the native
+  `PhysicsUser`. Armor physics has no rigid bodies. The game builds no physics object (`actor+0x578`
+  stayed 0) until the alias also uses the `MapConstActive` profile, in both `ProfileUser` and
+  `ActorInfo` (`ActorAlias.active`). Then head and upper get physics objects like the native armor
+  (the lower piece has none natively either). `animated_proxy_pack` takes up to four extra files.
+- Pack sizes: proxy 284 files, cloth armor 284. Both spawn in 1.9.0 (the old ~206-file note no
+  longer holds; the pack already had 271).
+  [Verification](../testing/playback.md#slope-gaits-large-sword-charge-styles-swing-trails-and-armor-cloth)
+
 ## Battle stance, layered upper-body states, held weapon, and bow torso
 
 - **Battle stance.** After an attack, the native base state is `WaitAttention` playing

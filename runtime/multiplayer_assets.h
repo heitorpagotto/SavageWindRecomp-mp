@@ -49,6 +49,7 @@ enum { SWMP_MAX_GEAR_MODELS = 640 };
 typedef struct {
     uint32_t id;
     char name[48], actor[24], folder[48], model[48];
+    char elink[48];  // a melee weapon's native ELink user, which holds its swing trail
     bool ready, animated;
 } SwmpGearModel;
 
@@ -64,7 +65,8 @@ typedef struct {
     SwmpArmorSlot slot;
     uint32_t heap_size;
     char actor[24], folder[32], model[48];
-    bool ready;
+    char native[48];  // the first native armor actor with this model, for its cloth physics
+    bool ready, cloth;
 } SwmpArmorAsset;
 
 typedef struct {
@@ -354,6 +356,19 @@ typedef enum {
     SWMP_PROXY_CUBE_RUN,
     SWMP_PROXY_CUBE_THROW,
     SWMP_PROXY_CUBE_PUT,
+    SWMP_PROXY_WALK_UP,
+    SWMP_PROXY_WALK_DOWN,
+    SWMP_PROXY_RUN_UP,
+    SWMP_PROXY_RUN_DOWN,
+    SWMP_PROXY_DASH_UP,
+    SWMP_PROXY_DASH_DOWN,
+    SWMP_PROXY_AXE_CHARGE_TIRED,
+    SWMP_PROXY_KATANA_CHARGE_START,
+    SWMP_PROXY_KATANA_CHARGE_READY,
+    SWMP_PROXY_KATANA_CHARGE,
+    SWMP_PROXY_FAN_CHARGE_START,
+    SWMP_PROXY_FAN_CHARGE_READY,
+    SWMP_PROXY_FAN_CHARGE,
     SWMP_PROXY_ACTION_COUNT,
 } SwmpProxyAction;
 
@@ -373,6 +388,8 @@ SwmpProxyAction swmp_proxy_throw_action(const char *state, SwmpGearFamily family
 // The base clip separates the post-attack battle stance and its return from the drawn idle.
 SwmpProxyAction swmp_proxy_battle_action(SwmpProxyAction action, const char *clip, SwmpGearFamily family);
 SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count);
+// The walk, run or sprint on a steep slope. slope is 1 uphill, -1 downhill and 0 on level ground.
+SwmpProxyAction swmp_proxy_slope_action(SwmpProxyAction gait, int slope);
 // Remote Bomb creation, carry, release, and detonation over the native base and upper states.
 // shape is the bomb in Link's hands, or the one he just released. IDLE when no bomb state applies.
 SwmpProxyAction swmp_proxy_bomb_action(const char *state, const char *upper, SwmpBombShape shape);
@@ -396,7 +413,9 @@ uint8_t *swmp_gear_model_pack(SwmpGearModel *asset, const uint8_t *src, size_t s
                               const uint8_t *gear, size_t gear_size, size_t *out_size);
 bool swmp_armor_catalog(const uint8_t *src, size_t size, SwmpArmorCatalog *out);
 uint32_t swmp_armor_identity(const SwmpArmorCatalog *catalog, SwmpArmorSlot slot, const char *native_name);
-uint8_t *swmp_armor_pack(const SwmpArmorAsset *asset, const uint8_t *src, size_t size,
+// native is the stock armor actor pack, or NULL. The alias keeps its cloth and support-bone physics.
+uint8_t *swmp_armor_pack(SwmpArmorAsset *asset, const uint8_t *src, size_t size,
+                         const uint8_t *native, size_t native_size,
                          bool in_place, bool shrine_exit, bool campfire, size_t *out_size);
 uint8_t *swmp_proxy_actor_info(const uint8_t *src, size_t size, unsigned gear_mask, bool interactable,
                               const SwmpGearCatalog *gear, const SwmpArmorCatalog *armor, size_t *out_size);

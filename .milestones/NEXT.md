@@ -17,6 +17,14 @@ Appearance. The owner will validate Linux manually and report issues.
 | 4. Playback | Extend phase and rate beyond standing jumps. Check late join and recovery under real packet loss. Add layers and transition blends where the proxy rig supports them. [Playback checkpoints](handoff/playback.md) |
 | 5. Appearance | Broaden dye and masking coverage beyond the tested outfits. Check helmet variants, cloth, DLC, attachment alignment across clips, and travel. [Appearance checkpoints](handoff/appearance.md) |
 
+## Animation and effect follow-up
+
+- Check slope gaits, large-sword charge styles, swing trails and armor cloth on Windows and at
+  60 FPS. Take a clean slope screenshot on dry ground.
+- Fix the remote large sword drifting off the hands in S1/SF. Map native `Slide`. Add the remaining
+  large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
+  [Checkpoint](handoff/playback.md#slope-gaits-large-sword-charge-styles-swing-trails-and-armor-cloth)
+
 ## Remote Bomb follow-up
 
 - Check the receiver's native blast (uncommitted) on Windows. On Linux it passed with two and

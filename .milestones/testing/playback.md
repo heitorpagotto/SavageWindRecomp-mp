@@ -1,5 +1,44 @@
 # Movement and animation playback
 
+## Slope gaits, large-sword charge styles, swing trails, and armor cloth
+
+- Setup (2026-12-01): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, driver 620.73.04, gamelib
+  `1c66827b18bd503a` (no site change), 30 FPS cap, two local peers at 50% render scale. Saves were
+  built by `build/m28-bombs/tools/mksave_gear.py`: `save_gear` (Windcleaver, Traveler's Sword,
+  Twilight set) and `save_sword` (Traveler's Sword equipped, Hylian set).
+- Harness (ignored, local) in `build/m28-bombs/`:
+  - `gear_duo.py`: steps `side`, `swing`, `charge`, `combo`, `dense`, `circle`, `walk`/`run dx dz s`,
+    `goto kind,name`. Use `OBS=x,z` to place the observer.
+  - `SWMP_FIXTURE_TRACE=1` on the sender logs base, lower and upper state, clip, length, trail flag
+    and action on change.
+  - `SWMP_FIXTURE_REMOTE=1` on the receiver logs the remote animation, the weapon effect handle, and
+    the armor and proxy physics pointers.
+  - `grade.py` turns a trace into grades. `gdbblur.py` breaks on the ELink emit (`f_700159f00c`).
+- Checked:
+  - Unit: `test-multiplayer` (trail bit round trip, byte 7 valid, 8 rejected) and
+    `test-multiplayer-animations` (slope mapping, carry on slopes, Windcleaver `CutChargeWait`, clip
+    variants). `test-multiplayer-direct`, `test-multiplayer-webrtc`, `test_game_sites.py`,
+    `test_layout.py`, `git diff --check`. A scratch program (`build/m28-bombs/pc/`) built the proxy and
+    armor packs from the game's files and confirmed the in-place animation still builds.
+  - Windcleaver: the sender traced `KatanaChargeStart` (40) → `KatanaChargeReady` (48) →
+    `KatanaCharge` (48), then `StaminaOut`. Before this change the same input sampled Idle. The
+    client showed the katana windup and crouched hold.
+  - Trail: gdb showed `Blur_Default` emitted at each swing and the charge release, with the handle at
+    `GameROMPlayer+0x780`. The flag was set for about 0.25 s per swing (S1, SF, sword S1–S3). On the
+    client the event was created on the alias (it was 0 before the `ActorInfo` elink fix). Dense
+    screenshots with the Traveler's Sword show a dark swing smear like the host's own.
+  - Slopes at Kakariko Village: the sender selected `WalkUp` (34–48°), `RunUp`, `RunDown` (−24°) and
+    `DashUp`. The receiver played the same actions with phase. The observer kept landing in water, so
+    there is no clean screenshot of a slope gait.
+  - Cloth: physics pointers on the client were 0 for all three armor aliases with the cloth files
+    alone, and non-zero for head and upper with the active profile, matching the host's native
+    armor. While the host ran a circle, the Cap of Twilight's tail streamed behind the remote Link.
+  - No crash or fatal line in any run.
+- Seen, not fixed: during Windcleaver S1/SF swings the remote weapon sometimes floats away from
+  Link's hands. Native `Slide` (skidding down a too-steep slope) maps to Idle.
+- Not checked: Windows, 60/90/120 FPS, the fan style (Korok Leaf), the spin `AxeChargeTired` in
+  play, three peers, armor cloth on other sets, frame-time cost of the cloth.
+
 ## Battle stance, layered upper-body states, held weapon, and bow torso
 
 - Setup (2026-11-30): Windows, BOTW 1.9.0 from the player's own files, gamelib `7fabf547b7759883`

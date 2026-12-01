@@ -190,7 +190,16 @@ void swmp_romfs_build(const RtRomfsBuild *fs) {
         for (unsigned i = 0; i < g_romfs.armor.model_count; i++) {
             SwmpArmorAsset *armor = &g_romfs.armor.models[i];
             if (!armor_available(fs, armor)) continue;
-            raw = swmp_armor_pack(armor, stock, template_size, animation != NULL, shrine_exit, campfire, &raw_size);
+            char native_path[96];
+            snprintf(native_path, sizeof native_path, "Actor/Pack/%s.sbactorpack", armor->native);
+            size_t native_size = 0;
+            uint8_t *native = fs->modded(native_path) ? NULL : fs->read(native_path, &native_size);
+            // The default hair and clothing are in the shared TitleBG archive.
+            if (!native && !strcmp(armor->folder, "Armor_Default"))
+                native = fs->read_member("Pack/TitleBG.pack", native_path, &native_size);
+            raw = swmp_armor_pack(armor, stock, template_size, native, native_size, animation != NULL,
+                                  shrine_exit, campfire, &raw_size);
+            free(native);
             g_romfs.armor_packs[i] = fs->yaz0(raw, raw_size, &armor_size[i]);
             armor->ready = g_romfs.armor_packs[i] != NULL;
         }

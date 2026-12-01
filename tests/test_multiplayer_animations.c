@@ -192,6 +192,27 @@ int main(void) {
     expect_action(swmp_proxy_carry_action(SWMP_PROXY_IDLE, 2), SWMP_PROXY_HOLD_FEW);
     expect_action(swmp_proxy_carry_action(SWMP_PROXY_WALK, 5), SWMP_PROXY_WALK_HOLD_MANY);
     expect_action(swmp_proxy_carry_action(SWMP_PROXY_RUN, 2), SWMP_PROXY_RUN_HOLD_FEW);
+    // Steep ground selects the slope clips. Held materials keep the level carry gait.
+    expect_action(swmp_proxy_slope_action(SWMP_PROXY_WALK, 1), SWMP_PROXY_WALK_UP);
+    expect_action(swmp_proxy_slope_action(SWMP_PROXY_RUN, -1), SWMP_PROXY_RUN_DOWN);
+    expect_action(swmp_proxy_slope_action(SWMP_PROXY_DASH_UP, -1), SWMP_PROXY_DASH_DOWN);
+    expect_action(swmp_proxy_slope_action(SWMP_PROXY_DASH_UP, 0), SWMP_PROXY_DASH);
+    expect_action(swmp_proxy_slope_action(SWMP_PROXY_IDLE, 1), SWMP_PROXY_IDLE);
+    expect_action(swmp_proxy_carry_action(SWMP_PROXY_WALK_DOWN, 1), SWMP_PROXY_WALK_HOLD_FEW);
+    expect_action(swmp_proxy_carry_action(SWMP_PROXY_DASH_UP, 4), SWMP_PROXY_RUN_HOLD_MANY);
+    // The Windcleaver holds its charge. The base clip separates the large-sword charge styles.
+    SwmpGearSet cleaver = {.id = {SWMP_GEAR_ID(LSWORD, 74)}};
+    expect_action(swmp_proxy_sample_action("CutChargeWait", "", cleaver, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 0),
+                  SWMP_PROXY_KATANA_CHARGE_READY);
+    expect_action(swmp_proxy_sample_action("CutCharge", "", cleaver, NULL, NULL, false, SWMP_BOW_ANIM_NONE, 48),
+                  SWMP_PROXY_AXE_SPIN);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_KATANA_CHARGE_READY, "Lsword_Katana_Charge"),
+                  SWMP_PROXY_KATANA_CHARGE_START);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_KATANA_CHARGE_READY, "Lsword_Uchiwa_Charge_Wait"),
+                  SWMP_PROXY_FAN_CHARGE_READY);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_AXE_SPIN, "Lsword_Katana_Attack_Charge"), SWMP_PROXY_KATANA_CHARGE);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_AXE_SPIN, "Lsword_Attack_Charge_Tired"), SWMP_PROXY_AXE_CHARGE_TIRED);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_AXE_SPIN, "Lsword_Attack_Charge"), SWMP_PROXY_AXE_SPIN);
     expect_action(swmp_proxy_carry_action(SWMP_PROXY_PUT_MATERIALS, 0), SWMP_PROXY_PUT_MATERIALS);
     expect_action(swmp_horse_rider_action(swmp_horse_gait("Move_Gear3"), "HorseRun", "", "", SWMP_GEAR_FAMILY_NONE, false),
                   SWMP_PROXY_HORSE_CANTER);

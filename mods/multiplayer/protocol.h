@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 20u
+#define SWMP_PROTOCOL_VERSION 21u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -280,6 +280,7 @@ typedef struct {
     uint8_t rune;                 // SwmpRune, nonzero while the Slate is raised
     bool torch_lit;               // visible flame on the equipped torch
     bool weapon_in_hand;          // the weapon actor sits on Link's Weapon_R bone
+    bool weapon_blur;             // the weapon's native swing trail is playing
     SwmpGearPose rune_pose;       // native Slate actor relative to Link
     bool ragdoll;
     SwmpRagdollBone bones[SWMP_RAGDOLL_BONES];
