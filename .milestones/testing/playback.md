@@ -1,5 +1,85 @@
 # Movement and animation playback
 
+
+## Chest openings
+
+- Setup (2026-12-01): as the Cryonis runs (gamelib `a1809497cc783673`, 30 FPS cap, `save_full`, no
+  boots). The host walked to the Shrine of Resurrection chests and pressed A. Runs
+  `build/m28-bombs/chest1` and `chest2`.
+- Checked: from the front of the chest at (-1113.0, 237.3, 1890.6), the host traced
+  `GetTreasurebox_Unlock`, clip `Demo_Get_Unlock_Treasurebox` (44 frames), action `ChestOpen`. From
+  behind the chest at (-1111.8, 237.4, 1894.3) it traced `GetTreasurebox_Kick_Damage`,
+  `Demo_Get_Kick_Treasurebox_Damage` (65), `ChestKickHurt`. The client logged
+  `remote animation ChestOpen` and `ChestKickHurt` about 0.2 s later.
+  `test-multiplayer-animations` covers the state mappings and the crouched variants.
+- Not checked: the poses by eye (the shrine is dark, and the client's own Link stood in front of the
+  host in both runs), the Slate and crouched variants, `ChestKick` with boots, and Windows.
+- Follow-up (2026-12-02), Plateau chests in daylight and Dungeon000 (`chest3`…`chest14`):
+  - Dungeon000 chests open with `GetTreasurebox_Unlock_Conductor`, and the client played
+    `ChestOpenSlate`. The chest-open event (`Demo000_0`) picks it by stage and chest.
+  - Barefoot: front `ChestOpen`, side and back `ChestKickHurt`. With Hylian trousers (`save_hylian`):
+    back and side `ChestKick`.
+  - Crouched: `Demo_Get_Unlock_Treasurebox_Squat_FootL` → `ChestOpenCrouchLeft` (`chest5`), and
+    `Demo_Get_Punch_Treasurebox_Damage_Squat_FootL` → `ChestPunchHurtCrouchLeft` (`chest14`). In
+    `chest5` the client went from the crouched clip to the standing `ChestOpen` once the clip ended
+    (fixed). In `chest14` the client kept the crouched punch until `CrouchIdle` 11 s later.
+  - Poses (`play1`): `fx play` on the client forced each state on a settled proxy at the spawn. The
+    crops show the lid lift, the kick, the sitting foot grab, the crouched reach and the cast.
+  - `chest8`: the remote Link was in a T-pose through a real `ChestOpen`. Its proxy had been created
+    about 4 s before, after the client teleported, with the Slate tutorial on the client's screen.
+    Not reproduced on a settled proxy.
+  - The views from the client were mostly blocked: by its own Link, by walls in Dungeon000, and by
+    the Slate tutorial popup.
+- Follow-up fixes (2026-12-02, same setup):
+  - T-pose (`tpose1`, before the fix): the client opened Plateau chest 2 and its `Demo318_0` Slate
+    tutorial started. The host teleported 2 m away. The client created the proxy during the event
+    (`proxy shown: event 1 'Demo318_0'`), its frame stayed at 0, and screenshots show a T-pose. With
+    the fix (`tpose2`) the proxy was created once the event ended (`event 0`), animated, and showed
+    posed beside the chest. During the following `Demo000_0` it held frame 12, not a T-pose.
+  - Crouched variants in play (`hfootr`, a 14-frame crouch-walk): `ChestOpenSlateCrouchLeft`
+    (`crouch1`), `ChestOpenSlateCrouchRight` (`crouch7`), `ChestOpenCrouchRight` (`crouch4`, `crouch6`,
+    `crouch10`), and `ChestPunchHurtCrouchRight` (chest 2 from the east side, `crouch11`, `crouch12`).
+    The client held each until `CrouchIdle`. Poses not seen: the client's camera never framed the
+    host (its own Link, walls, a rock), and `fx play` (`play2`, `play3`) is overridden by the idle sync.
+  - Crouched turn: in `crouch11` the client played `Idle` for 0.16 s (host `DemoTurn`, clip
+    `Squat_Wait_FootR`) before the crouched punch. With the fix (`crouch12`) it went `CrouchIdle`,
+    `ChestPunchHurtCrouchRight`, `CrouchIdle`.
+
+## Guard hops, glide leans, held bow, rune casts, and the swing trail length
+
+- Setup (2026-12-01): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `1c66827b18bd503a`
+  (no site change), 30 FPS cap, two local peers at 50% render scale. Save `build/m28-bombs/save_full`
+  (Traveler's Sword, Traveler's Shield and Traveler's Bow equipped, 30 arrows, paraglider, Slate and runes) with
+  `FLAGS` adding `IsGet_PlayerStole2`, `IsGet_Obj_DRStone_A_01`, the rune flags and
+  `PlayerEquipItemType=3`.
+- Harness (ignored, local): `build/m28-bombs/anim_duo.py` takes steps `face`, `h:<cmd>,<args>`,
+  `c:<cmd>,<args>`, `s:<seconds>`, `shot:<tag>,<n>,<gap>`, `hburst:<tag>,<n>,<gap>`, `up:<dy>`.
+  `DIST`, `YAWOFF`, `PITCH`. `fx rune <n>` writes the selected rune. `SWMP_FIXTURE_BONES=1` logs the
+  bone nearest each equipped item on base-state changes, `SWMP_FIXTURE_PHYSICS=1` brings back the
+  armor physics dump (it crashed the client with default armor). Glide: `h:fly,on h:hold,x s:3
+  h:release,x h:fly,off h:press,x,4` (goto snaps to the ground, and a higher flight leaves the 60 m
+  retain radius).
+- Checked:
+  - `test-multiplayer` (trail length round trip, length without the trail rejected),
+    `test-multiplayer-animations` (guard hop, glide and cast mappings), `-direct`, `-webrtc`,
+    `git diff --check`.
+  - Guard hops: the receiver played `GuardStepLeft`/`Right`, `GuardStepLand*` and `GuardBackJump*`.
+    Screenshots show the shield raised in front and the sword out to the side through the hop.
+  - Bow: the receiver played `BowHeld`, `BowWalk` and, while the host ran, `BowRun`. Tall grass hid the
+    arms in every screenshot, so the new pose is not visually confirmed.
+  - Glide: the host sent `GlideLeft/Right/Forward/Back` from `Float_Float_L/R/F/B`, and the receiver
+    played `GlideForward`, `GlideBack` and `GlideRight`.
+  - Rune: the host's cast clip was `Item_IceMaker_Start_R_HandL` and the receiver played
+    `RuneCastRight` at phase 0.19.
+  - Trail: the sender sent lengths 9 and 10 (0.0045, 0.005). The receiver's event then held the length.
+- Not checked:
+  - The trail on screen. Even the host's own native trail showed in only one of 20 burst frames at
+    this resolution, so screenshots did not settle it either way.
+  - The Slate on the receiver: in this harness the native `Item_Conductor` actor stays about 25 m from
+    Link, so `rune_pose` is rejected and no Slate alias appears. The cast fix is from the clip and
+    phase only.
+  - Windows, other frame-rate caps, the other weapon families' hop layers, and a bow without arrows.
+
 ## Held weapon on the hand, slope slides, and armor cloth coverage
 
 - Setup (2026-12-01): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, driver 620.73.04, gamelib

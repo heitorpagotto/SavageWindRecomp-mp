@@ -146,6 +146,8 @@ void swmp_romfs_build(const RtRomfsBuild *fs) {
     uint8_t *raw = swmp_proxy_pack(stock, template_size, target, target_size,
         animation != NULL, shrine_exit, campfire, &interactable, &raw_size);
     free(target);
+    // The SFAT node count. Watch it as states are added (see animated_proxy_pack).
+    if (raw && raw_size >= 0x1c) LOG("[multiplayer] remote Link pack: %u files\n", raw[0x1a] | raw[0x1b] << 8u);
     uint8_t *pack = fs->yaz0(raw, raw_size, &pack_size);
     size_t horse_size = 0;
     uint8_t *horse_animation = NULL;

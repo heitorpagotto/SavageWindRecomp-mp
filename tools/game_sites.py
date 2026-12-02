@@ -80,10 +80,11 @@ MP_RAGDOLL_SITES = ('mp_ragdoll_palette',)
 MP_WARP_SITES = ('mp_warp_amount', 'mp_warp_effect_key', 'mp_warp_effect_lookup',
                  'mp_warp_effect_emit', 'mp_warp_effect_fade')
 MP_EFFECT_MATRIX_SITES = ('mp_effect_matrix',)
+MP_ICEMAKER_SITES = ('mp_icemaker_manager', 'mp_icemaker_break', 'mp_link_receiver')
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
                    MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
-                   MP_EFFECT_MATRIX_SITES)
+                   MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES)
 MP_ANIMATION_PLAY = ('90000008/9f00001f 1e3e1001 1e204100 f9400108/ffc003ff 910003e1 aa1503e0 '
                      '2a1403e2 2a1303e3 52800024 91004108 a9005be8 94000000/fc000000')
 
@@ -111,6 +112,17 @@ SITES = [
     # Bomb's blast. Without it the emitters are at the origin with zero scale.
     Site('mp_effect_matrix', 'code', 'f9400008 b4000008/ff00001f b9402109 b940080a 6b0a013f 54000001/ff00001f '
          '3dc00020 b2091be9', 0),
+    # The Cryonis manager. Its pillars are three actor indices at +0x60, +0x70 and +0x80.
+    Site('mp_icemaker_manager', 'got', '90000008/9f00001f f9400108/ffc003ff f9400100 94000000/fc000000 '
+         '90000008/9f00001f f9400108/ffc003ff f9400100 94000000/fc000000 14000000/fc000000', 1),
+    # Breaks a pillar (manager, message receiver, remove from the list): Cryonis on an existing pillar. It sends
+    # the pillar the break message through the manager's messenger and drops it from the manager's list.
+    Site('mp_icemaker_break', 'code', 'd101c3ff a9027bfd f9001bf9 a9045ff8 a90557f6 a9064ff4 910083fd aa0103f3 '
+         'aa0003f4 52800098', 0),
+    # The message receiver of a resolved actor link.
+    Site('mp_link_receiver', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b5000013/ff00001f 90000000/9f00001f '
+         '91000000/ffc003ff f9400bf3 a8c27bfd d65f03c0 94000000/fc000000 f9400268 aa0003e1 aa1303e0 f9400908 '
+         'd63f0100 36000000/fff8001f 528005c1', 0),
     # Experimental dual binding cells. Every pattern must match; no KNOWN fallback.
     Site('opt_two_redraw', 'code', 'd10103ff a9017bfd a90257f6 a9034ff4 910043fd 90000009/9f00001f 91000129/ffc003ff b9405008', 0),
     Site('opt_two_select', 'code', 'b976b008 7100051f 5400000b/ff00001f a9be7bfd a9014ff4 910003fd 9000000b/9f00001f 9100016b/ffc003ff', 0),
@@ -796,6 +808,7 @@ OPTIONAL_GROUPS = [
     MP_RAGDOLL_SITES,
     MP_WARP_SITES,
     MP_EFFECT_MATRIX_SITES,
+    MP_ICEMAKER_SITES,
     ('ui_layout_draw', 'ui_layout_native', 'ui_layout_pane'),
     ('replace_layout_calculate', 'pouch_can_receive', 'replace_toast_start', 'replace_pickup_status',
      'replace_draw_info_reset', 'actor_link_copy', 'replace_interaction_target', 'actor_link_assign',
@@ -983,6 +996,9 @@ KNOWN = {
         'mp_warp_effect_emit': 0x7000f3fc24,
         'mp_warp_effect_fade': 0x7000675e8c,
         'mp_effect_matrix': 0x700159f8a8,
+        'mp_icemaker_manager': 0x7001e0cd10,
+        'mp_icemaker_break': 0x7000b2e03c,
+        'mp_link_receiver': 0x7001070e58,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

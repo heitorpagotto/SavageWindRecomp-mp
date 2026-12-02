@@ -1,5 +1,43 @@
 # Melee weapons and equipment groundwork
 
+
+## Cryonis pillars
+
+- **Native manager (1.9.0).** The Cryonis manager is a singleton (site `mp_icemaker_manager`, the
+  pointer at `0x7001e0cd10`). It keeps its pillars as three actor indices at `+0x60`, `+0x70` and
+  `+0x80`, with a pointer list (count `+0x38`, capacity `+0x3c`, entries `+0x40`). The next pillar is
+  created ahead at `+0x170` while Cryonis is selected and the Slate is up. `0x7000b2e364(manager,
+  position, normal)` places it, assigns an index and appends it. A cooldown is at `+0x140`. Its update
+  (`0x7000b2d5f8`) drops entries whose index went invalid.
+- **Breaking.** `0x7000b2e03c(manager, receiver, remove)` (site `mp_icemaker_break`) is Cryonis on a
+  pillar. It sends message `0x08000004` to the pillar through the manager's messenger (`+0x90`), and
+  with `remove` drops the matching entry from the list. The receiver argument comes from a resolved
+  actor link through `0x7001070e58` (site `mp_link_receiver`). The pillar then plays its shatter and
+  deletes itself. On land a pillar breaks itself within seconds.
+- **Owner.** `observe_ice_blocks` resolves the three indices each sample. Listed, active
+  `Obj_IceMakerBlock` actors become released, never collectible `LocalItem`s (`ice`). One the
+  manager no longer lists, or whose actor is deleting, is marked `exploded` and repeats its last pose
+  for 1 s, starting with the sample that marks it (`mark_exploded`). An empty slot in that sample made
+  receivers delete their copy without the shatter.
+- **Receivers.** `update_items` spawns the stock pillar upright at the owner's pose. Once the copy has
+  shown, it is moved to the owner's pose only when its real position is more than 5 cm away
+  (`ice_follow_m`), such as after a push by another rising pillar. A receiver's own copy of that
+  pillar pushes too. Samples differ by about 2 cm, so the rise is left alone. On `exploded` they call the break with `remove` 0
+  through their own manager, drop their handles without deleting (`forget_actor`) and mark the slot
+  `broken`. A broken slot is not shown again while the owner still publishes that instance. A
+  receiver's own manager does not list peers' pillars.
+- **Peer breaks.** If a retained, shown pillar stops being active on a receiver, it broke there. The
+  slot becomes `broken`, and `sample_ice_claims` publishes a claim for 1 s: owner instance,
+  `carried_for` = owner + 1, `released` and `exploded`, at `placed_pos`. `follow_ice_claims` on the
+  owner breaks the matching pillar with `remove` 1. Its next sample publishes the break to everyone.
+- **Breaks seen.** Cryonis on a pillar, a fourth pillar, blasts, and a pillar raised against another.
+  Sword hits do not break pillars natively. A copy already breaking from the same blast when the
+  owner's break arrives is only let go (`forget_actor`), so its shatter finishes. Every other removal
+  of a peer's pillar copy logs its reason, including a copy that never became active.
+- **Protocol 24.** `carried_for` may now go with `exploded` (a pillar break claim). Bomb claims never
+  set it. `Obj_IceMakerBlock` is in the item catalog by name, which adds one item alias (306).
+  [Verification](../testing/equipment.md#cryonis-pillars)
+
 ## Remote Bomb rune
 
 - **Native states (1.9.0).** L with a bomb rune selected plays `ItemBombReady` in the upper slot over

@@ -375,6 +375,43 @@ typedef enum {
     SWMP_PROXY_SLIDE_BRAKE_BACK,
     SWMP_PROXY_SLIDE_LAND_FORWARD,
     SWMP_PROXY_SLIDE_LAND_BACK,
+    // Lock-on hops with a drawn one-handed weapon and a shield: the guard arms over the hop.
+    SWMP_PROXY_GUARD_STEP,
+    SWMP_PROXY_GUARD_STEP_LEFT,
+    SWMP_PROXY_GUARD_STEP_RIGHT,
+    SWMP_PROXY_GUARD_STEP_FORWARD,
+    SWMP_PROXY_GUARD_STEP_BACK,
+    SWMP_PROXY_GUARD_STEP_LAND,
+    SWMP_PROXY_GUARD_STEP_LAND_LEFT,
+    SWMP_PROXY_GUARD_STEP_LAND_RIGHT,
+    SWMP_PROXY_GUARD_STEP_LAND_FORWARD,
+    SWMP_PROXY_GUARD_STEP_LAND_BACK,
+    SWMP_PROXY_GUARD_BACK_JUMP,
+    SWMP_PROXY_GUARD_BACK_JUMP_LAND,
+    SWMP_PROXY_GLIDE_LEFT,
+    SWMP_PROXY_GLIDE_RIGHT,
+    SWMP_PROXY_GLIDE_FORWARD,
+    SWMP_PROXY_GLIDE_BACK,
+    SWMP_PROXY_BOW_RUN,
+    // The Slate cast toward a target to the side or behind, with the Slate in either hand.
+    SWMP_PROXY_RUNE_CAST_LEFT,
+    SWMP_PROXY_RUNE_CAST_RIGHT,
+    SWMP_PROXY_RUNE_CAST_BACK,
+    SWMP_PROXY_RUNE_CAST_RIGHT_HAND,
+    SWMP_PROXY_RUNE_CAST_RIGHT_HAND_BACK,
+    SWMP_PROXY_RUNE_CAST_RIGHT_HAND_BACK_RIGHT,
+    // Opening a chest: lifting the lid (with the Slate in the other hand), and kicking it open from the side or
+    // back. Without boots the kick hurts his foot. A crouched Link opens it from his crouch.
+    SWMP_PROXY_CHEST_OPEN,
+    SWMP_PROXY_CHEST_OPEN_SLATE,
+    SWMP_PROXY_CHEST_KICK,
+    SWMP_PROXY_CHEST_KICK_HURT,
+    SWMP_PROXY_CHEST_OPEN_CROUCH_LEFT,
+    SWMP_PROXY_CHEST_OPEN_CROUCH_RIGHT,
+    SWMP_PROXY_CHEST_OPEN_SLATE_CROUCH_LEFT,
+    SWMP_PROXY_CHEST_OPEN_SLATE_CROUCH_RIGHT,
+    SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_LEFT,
+    SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_RIGHT,
     SWMP_PROXY_ACTION_COUNT,
 } SwmpProxyAction;
 
@@ -399,10 +436,15 @@ SwmpProxyAction swmp_proxy_slope_action(SwmpProxyAction gait, int slope);
 // Skidding down ground too steep to run on. The base clip gives Link's facing and whether he brakes.
 // IDLE outside the native Slide states.
 SwmpProxyAction swmp_proxy_slide_action(const char *state, const char *clip);
+// The lock-on hop and its landing with the guard arms of a drawn one-handed weapon and a shield.
+// Other actions are returned unchanged.
+SwmpProxyAction swmp_proxy_guard_hop(SwmpProxyAction action);
 // Remote Bomb creation, carry, release, and detonation over the native base and upper states.
 // shape is the bomb in Link's hands, or the one he just released. IDLE when no bomb state applies.
 SwmpProxyAction swmp_proxy_bomb_action(const char *state, const char *upper, SwmpBombShape shape);
 SwmpBombShape swmp_bomb_shape(const char *actor);
+// The pillar Cryonis raises from water.
+bool swmp_ice_block(const char *actor);
 bool swmp_bomb_hold_action(SwmpProxyAction action);
 const char *swmp_horse_gait_name(SwmpHorseGait gait);
 SwmpHorseGait swmp_horse_gait(const char *state);

@@ -1,5 +1,57 @@
 # Melee weapons and equipment groundwork
 
+
+## Cryonis pillars
+
+- Setup (2026-12-01): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `a1809497cc783673`
+  (341 sites, regenerated), 30 FPS cap, two local peers at 50% render scale, `save_full`, `FLAGS`
+  with the rune flags and `PlayerEquipItemType=4`. The host stood in the Plateau pond around
+  (-892, 202.7, 1878). It held L and raised pillars with `fx ice` (the native creation without the
+  water check). Runs `build/m28-bombs/ice2`…`ice6` (`ice_duo.py`).
+- Checked:
+  - On land (`ice2`) the native pillar broke within 4 s. The receiver logged the owner's break and
+    broke its copy.
+  - On water (`ice3`) the pillar stayed. The client's copy was at (-888.97, 202.28, 1888.36) against
+    the owner's (-888.97, 202.26, 1888.36). The client's manager count stayed 0.
+  - Collision (`ice5`): the client stood on the host's pillar at y 206.24. After `fx icebreak 0` on
+    the host, the client's copy played the native shatter and the client fell into the water
+    (y 202.73).
+  - Receiver break (`ice6`): from that pillar the client held L, aimed east at the host's second
+    pillar and pressed A. The client logged `broke peer 0's Cryonis pillar 2`, and the host logged
+    `peer 1 broke local Cryonis pillar 2` and `local Cryonis pillar 2 broke` (client t=99.0,
+    host t=99.1).
+  - No crash or fatal line in any log. `remote Link pack: 323 files`, 306 item aliases.
+- Not checked: a weapon hit on a peer's pillar (the swing in `ice5` faced away), a native cast at
+  water, three peers, the receiver's view when the owner's pillar breaks out of its range, and
+  Windows.
+- Follow-up (2026-12-02), three peers (`ice7`…`ice12`, `THIRD=1`):
+  - Real cast: the host stood on a fixture pillar, held L with Cryonis, looked down at the water and
+    pressed A. The new pillar was at (-887.98, 203.67, 1883.39) on the host, the client and the third
+    peer (third 203.69).
+  - Sword: the client swung four times from the edge of one host pillar at the next (gap about
+    0.8 m, `ice9`), and the host swung at its own (`ice10`). Neither broke, so sword hits do not
+    break pillars natively.
+  - Blast (`ice10`…`ice12`, client flags `PlayerEquipItemType=0`): the client put a bomb on the host's
+    pillar and detonated it. The client logged `broke peer 0's Cryonis pillar 2`, and the host logged
+    `peer 1 broke local Cryonis pillar 2`. In `ice12` the bomb rolled, and both pillars broke on the
+    client. The host broke both, and the third peer logged `remote Cryonis pillar 1/2 from peer 0
+    broke`.
+  - `ice11`: the third peer's copy of pillar 2 disappeared right after the blast without a log line.
+    Not reproduced. Removals of a peer's pillar copy now log their reason.
+  - `ice8`: a pillar raised 2.6 m from another broke itself at once and pushed the first up 0.35 m.
+    Receivers kept the first at its spawn height.
+- Follow-up fixes (2026-12-02, same setup, `push1`…`push4`, `blast1`):
+  - Push (`push4`, 5 cm tolerance): the host raised a pillar, then another 2.6 m away, which broke
+    itself and pushed the first from y 202.26 to 202.64. The client logged four moves (0.05–0.08 m)
+    during the push. Its copy ended at 202.67 and was not moved again in the next 10 s. The client
+    stood on it (y 206.67) and fell to 202.73 when the host broke it.
+  - Break in the marking sample: in `push2` the client's copy of the self-breaking pillar was removed
+    ("out of range": the empty slot) instead of breaking. With the fix (`push3`, `push4`) the client
+    logged `remote Cryonis pillar 2 from peer 0 broke`.
+  - Three peers (`blast1`, as `ice12`): the client's Remote Bomb broke both host pillars. The client
+    claimed both, the host broke both, and the third peer logged both copies breaking. No pillar was
+    moved.
+
 ## Remote Bomb rune
 
 ### Native blast on receivers

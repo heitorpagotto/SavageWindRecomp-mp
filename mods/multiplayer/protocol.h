@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 22u
+#define SWMP_PROTOCOL_VERSION 24u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -26,6 +26,8 @@
 #define SWMP_WEATHER_TYPES 9u
 #define SWMP_WEATHER_UNAVAILABLE 255u
 #define SWMP_MAX_PAYLOAD_SIZE (64u * 1024u)
+#define SWMP_BLUR_LENGTH_UNIT 0.0005f
+#define SWMP_BLUR_LENGTH_MAX 31u
 
 typedef enum {
     SWMP_CHANNEL_CONTROL = 0,  // reliable, ordered: connection and lobby messages
@@ -173,9 +175,10 @@ typedef struct {
     int16_t rotation[3];  // world pitch, yaw, roll as signed turn fractions
     bool collectible;     // the owner allows peers to claim this instance
     bool released;        // use the stock world actor for a released item
-    bool exploded;        // a released Remote Bomb detonated at this pose
+    bool exploded;        // a released Remote Bomb detonated, or a Cryonis pillar broke, at this pose
     // Nonzero while this peer carries or last threw another peer's Remote Bomb: the owner's peer
     // index plus one. The instance is the owner's, and only the owner places its bomb at this pose.
+    // With exploded, this peer broke the owner's Cryonis pillar, and the owner breaks its own.
     uint8_t carried_for;
 } SwmpItemPose;
 
@@ -281,6 +284,7 @@ typedef struct {
     bool torch_lit;               // visible flame on the equipped torch
     bool weapon_in_hand;          // the weapon actor sits on Link's Weapon_R bone
     bool weapon_blur;             // the weapon's native swing trail is playing
+    uint8_t blur_length;          // the trail's native length in SWMP_BLUR_LENGTH_UNIT steps, with weapon_blur
     SwmpGearPose rune_pose;       // native Slate actor relative to Link
     bool ragdoll;
     SwmpRagdollBone bones[SWMP_RAGDOLL_BONES];

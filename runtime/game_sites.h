@@ -160,7 +160,10 @@
     X(mp_warp_effect_lookup) \
     X(mp_warp_effect_emit) \
     X(mp_warp_effect_fade) \
-    X(mp_effect_matrix)
+    X(mp_effect_matrix) \
+    X(mp_icemaker_manager) \
+    X(mp_icemaker_break) \
+    X(mp_link_receiver)
 
 typedef struct {
 #define GAME_SITE_FIELD(n) uint64_t n;

@@ -220,7 +220,7 @@ bool swmp_gear_catalog(const uint8_t *src, size_t size, SwmpGearCatalog *out) {
         bool bomb = !strncmp(name, "RemoteBomb", 10) && !strcmp(profile, "PlayerItem");
         bool material = !strcmp(profile, "Item") || !strcmp(profile, "CapturedActor");
         if (gear ? strcmp(profile, gear_families[swmp_gear_family(gear)].profile) :
-            !material && !prop && !bomb) continue;
+            !material && !prop && !bomb && !swmp_ice_block(name)) continue;
         const char *folder = actor_string(&b, &t, actor, "bfres");
         const char *model = actor_string(&b, &t, actor, "mainModel");
         SwmpGearModel *asset = &out->models[out->count];
@@ -862,7 +862,7 @@ static const ProxyAction proxy_actions[SWMP_PROXY_ACTION_COUNT] = {
     [SWMP_PROXY_LOCKON_WALK_BACK] = ACTION(LockonWalkBack, "Nml_Lockon_Walk_B", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_LOCKON_WALK_LEFT] = ACTION(LockonWalkLeft, "Nml_Lockon_Walk_L", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_LOCKON_WALK_RIGHT] = ACTION(LockonWalkRight, "Nml_Lockon_Walk_R", NULL, PROXY_GEAR_NONE),
-    [SWMP_PROXY_BOW_HELD] = ACTION(BowHeld, "A_Pose_BowNoArrow_Wait", NULL, PROXY_GEAR_BOW),
+    [SWMP_PROXY_BOW_HELD] = ACTION(BowHeld, "A_Pose_Bow_Wait", NULL, PROXY_GEAR_BOW),
     // These gaits carry an upper-body clip from layered_actions.
     [SWMP_PROXY_SWORD_BATTLE_WAIT] = ACTION(SwordBattleWait, "Nml_LockonBattle_Wait", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_AXE_BATTLE_WAIT] = ACTION(AxeBattleWait, "Nml_LockonBattle_Wait", NULL, PROXY_GEAR_NONE),
@@ -914,6 +914,54 @@ static const ProxyAction proxy_actions[SWMP_PROXY_ACTION_COUNT] = {
     [SWMP_PROXY_SLIDE_BRAKE_BACK] = ACTION(SlideBrakeBack, "Slide_B_Brake_50", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_SLIDE_LAND_FORWARD] = ACTION(SlideLandForward, "Slide_Land_F_50", NULL, PROXY_GEAR_NONE),
     [SWMP_PROXY_SLIDE_LAND_BACK] = ACTION(SlideLandBack, "Slide_Land_B_50", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP] = ACTION(GuardStep, "Nml_Lockon_Step_N_St", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_LEFT] = ACTION(GuardStepLeft, "Nml_Lockon_Step_L_St", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_RIGHT] = ACTION(GuardStepRight, "Nml_Lockon_Step_R_St", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_FORWARD] = ACTION(GuardStepForward, "Nml_Lockon_Step_F_St", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_BACK] = ACTION(GuardStepBack, "Nml_Lockon_Step_B_St", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_LAND] = ACTION(GuardStepLand, "Nml_Lockon_Step_N_Ed", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_LAND_LEFT] = ACTION(GuardStepLandLeft, "Nml_Lockon_Step_L_Ed", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_LAND_RIGHT] = ACTION(GuardStepLandRight, "Nml_Lockon_Step_R_Ed", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_LAND_FORWARD] = ACTION(GuardStepLandForward, "Nml_Lockon_Step_F_Ed", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_STEP_LAND_BACK] = ACTION(GuardStepLandBack, "Nml_Lockon_Step_B_Ed", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_BACK_JUMP] = ACTION(GuardBackJump, "Nml_Lockon_Jump_B_St", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GUARD_BACK_JUMP_LAND] = ACTION(GuardBackJumpLand, "Nml_Lockon_Jump_B_Ed", NULL, PROXY_GEAR_NONE),
+    // Native ParashawlGlide blends these leans by the stick. Its base clip names the strongest one.
+    [SWMP_PROXY_GLIDE_LEFT] = ACTION(GlideLeft, "Float_Float_L", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GLIDE_RIGHT] = ACTION(GlideRight, "Float_Float_R", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GLIDE_FORWARD] = ACTION(GlideForward, "Float_Float_F", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_GLIDE_BACK] = ACTION(GlideBack, "Float_Float_B", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_BOW_RUN] = ACTION(BowRun, "Nml_Move_Run", NULL, PROXY_GEAR_NONE),
+    // Native ItemCommonStart blends these by the target's direction.
+    [SWMP_PROXY_RUNE_CAST_LEFT] = ACTION(RuneCastLeft, "Item_IceMaker_Start_L_HandL", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUNE_CAST_RIGHT] = ACTION(RuneCastRight, "Item_IceMaker_Start_R_HandL", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUNE_CAST_BACK] = ACTION(RuneCastBack, "Item_IceMaker_Start_B_HandL", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUNE_CAST_RIGHT_HAND] = ACTION(RuneCastRightHand, "Item_IceMaker_Start_R_HandR", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUNE_CAST_RIGHT_HAND_BACK] = ACTION(RuneCastRightHandBack, "Item_IceMaker_Start_B_HandR", NULL,
+                                                   PROXY_GEAR_NONE),
+    [SWMP_PROXY_RUNE_CAST_RIGHT_HAND_BACK_RIGHT] = ACTION(RuneCastRightHandBackRight, "Item_IceMaker_Start_BR_HandR",
+                                                         NULL, PROXY_GEAR_NONE),
+    // The native chest states pick the crouched clips by the crouch and the forward foot.
+    [SWMP_PROXY_CHEST_OPEN] = ACTION(ChestOpen, "Demo_Get_Unlock_Treasurebox", "GetTreasurebox_Unlock",
+                                     PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_OPEN_SLATE] = ACTION(ChestOpenSlate, "Demo_Get_Unlock_Treasurebox_Conductor",
+                                           "GetTreasurebox_Unlock_Conductor", PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_KICK] = ACTION(ChestKick, "Demo_Get_Kick_TreasureBox", "GetTreasurebox_Kick", PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_KICK_HURT] = ACTION(ChestKickHurt, "Demo_Get_Kick_Treasurebox_Damage",
+                                          "GetTreasurebox_Kick_Damage", PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_OPEN_CROUCH_LEFT] = ACTION(ChestOpenCrouchLeft, "Demo_Get_Unlock_Treasurebox_Squat_FootL", NULL,
+                                                 PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_OPEN_CROUCH_RIGHT] = ACTION(ChestOpenCrouchRight, "Demo_Get_Unlock_Treasurebox_Squat_FootR", NULL,
+                                                  PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_OPEN_SLATE_CROUCH_LEFT] = ACTION(ChestOpenSlateCrouchLeft,
+        "Demo_Get_Unlock_Treasurebox_Conductor_Squat_FootL", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_OPEN_SLATE_CROUCH_RIGHT] = ACTION(ChestOpenSlateCrouchRight,
+        "Demo_Get_Unlock_Treasurebox_Conductor_Squat_FootR", NULL, PROXY_GEAR_NONE),
+    // Both crouched kicks punch the lid and hurt his hand.
+    [SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_LEFT] = ACTION(ChestPunchHurtCrouchLeft,
+        "Demo_Get_Punch_Treasurebox_Damage_Squat_FootL", NULL, PROXY_GEAR_NONE),
+    [SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_RIGHT] = ACTION(ChestPunchHurtCrouchRight,
+        "Demo_Get_Punch_Treasurebox_Damage_Squat_FootR", NULL, PROXY_GEAR_NONE),
 };
 
 // Native upper-slot clips that play over a separate base gait. The upper clips
@@ -928,7 +976,7 @@ static const struct {
     {SWMP_PROXY_SWORD_BATTLE_END, "A_Pose_Sword_Wait", "ArmLR"},
     {SWMP_PROXY_AXE_BATTLE_END, "A_Pose_Lsword_Wait", "ArmLR"},
     {SWMP_PROXY_SPEAR_BATTLE_END, "A_Pose_Spear_Wait", "ArmLR"},
-    {SWMP_PROXY_BOW_BATTLE_END, "A_Pose_BowNoArrow_Wait", "ArmLR"},
+    {SWMP_PROXY_BOW_BATTLE_END, "A_Pose_Bow_Wait", "ArmLR"},
     {SWMP_PROXY_WHISTLE_CROUCH, "Horse_Call_Squat", "ArmLR_SpineHalf"},
     {SWMP_PROXY_WHISTLE_CROUCH_MOVE, "Horse_Call_Squat", "ArmLR_SpineHalf"},
     {SWMP_PROXY_RUNE_WALK, "Item_IceMaker_Ready", "Upper"},
@@ -946,6 +994,19 @@ static const struct {
     {SWMP_PROXY_CUBE_HOLD, "Lift_Up_BombCube", "Lift"},
     {SWMP_PROXY_CUBE_WALK, "Lift_Up_BombCube", "Lift"},
     {SWMP_PROXY_CUBE_RUN, "Lift_Up_BombCube", "Lift"},
+    // Native Step, StepLand and BackJump pick their arms by the drawn weapon and the shield.
+    {SWMP_PROXY_GUARD_STEP, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_LEFT, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_RIGHT, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_FORWARD, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_BACK, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_LAND, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_LAND_LEFT, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_LAND_RIGHT, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_LAND_FORWARD, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_STEP_LAND_BACK, "Sword_Guard_Wait", "ArmLR"},
+    {SWMP_PROXY_GUARD_BACK_JUMP, "Sword_Lockon_Wait", "HandLR"},
+    {SWMP_PROXY_GUARD_BACK_JUMP_LAND, "Sword_Lockon_Wait", "HandLR"},
 };
 
 static const ProxyAction horse_actions[] = {
@@ -1008,7 +1069,8 @@ const char *swmp_proxy_action_name(SwmpProxyAction action) {
 }
 
 SwmpProxyAction swmp_proxy_action_clip(SwmpProxyAction action, const char *clip) {
-    static const SwmpProxyAction variants[SWMP_PROXY_ACTION_COUNT][4] = {
+    enum { VARIANTS = 6 };
+    static const SwmpProxyAction variants[SWMP_PROXY_ACTION_COUNT][VARIANTS] = {
         [SWMP_PROXY_SWORD_SWING] = {SWMP_PROXY_CLUB_SWING, SWMP_PROXY_SWORD_SWING_ADVANCE, SWMP_PROXY_CLUB_SWING_ADVANCE},
         [SWMP_PROXY_SWORD_CHAIN_2] = {SWMP_PROXY_CLUB_CHAIN_2, SWMP_PROXY_SWORD_CHAIN_2_ADVANCE, SWMP_PROXY_CLUB_CHAIN_2_ADVANCE},
         [SWMP_PROXY_SWORD_CHAIN_3] = {SWMP_PROXY_CLUB_CHAIN_3, SWMP_PROXY_SWORD_CHAIN_3_ADVANCE, SWMP_PROXY_CLUB_CHAIN_3_ADVANCE},
@@ -1032,10 +1094,21 @@ SwmpProxyAction swmp_proxy_action_clip(SwmpProxyAction action, const char *clip)
         [SWMP_PROXY_AXE_SPIN] = {SWMP_PROXY_KATANA_CHARGE, SWMP_PROXY_FAN_CHARGE, SWMP_PROXY_AXE_CHARGE_TIRED},
         [SWMP_PROXY_KATANA_CHARGE_READY] = {SWMP_PROXY_KATANA_CHARGE_START, SWMP_PROXY_FAN_CHARGE_START,
             SWMP_PROXY_FAN_CHARGE_READY},
+        [SWMP_PROXY_GLIDE] = {SWMP_PROXY_GLIDE_LEFT, SWMP_PROXY_GLIDE_RIGHT, SWMP_PROXY_GLIDE_FORWARD,
+            SWMP_PROXY_GLIDE_BACK},
+        [SWMP_PROXY_RUNE_CAST] = {SWMP_PROXY_RUNE_CAST_LEFT, SWMP_PROXY_RUNE_CAST_RIGHT, SWMP_PROXY_RUNE_CAST_BACK,
+            SWMP_PROXY_RUNE_CAST_RIGHT_HAND, SWMP_PROXY_RUNE_CAST_RIGHT_HAND_BACK,
+            SWMP_PROXY_RUNE_CAST_RIGHT_HAND_BACK_RIGHT},
+        [SWMP_PROXY_CHEST_OPEN] = {SWMP_PROXY_CHEST_OPEN_CROUCH_LEFT, SWMP_PROXY_CHEST_OPEN_CROUCH_RIGHT},
+        [SWMP_PROXY_CHEST_OPEN_SLATE] = {SWMP_PROXY_CHEST_OPEN_SLATE_CROUCH_LEFT,
+            SWMP_PROXY_CHEST_OPEN_SLATE_CROUCH_RIGHT},
+        [SWMP_PROXY_CHEST_KICK] = {SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_LEFT, SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_RIGHT},
+        [SWMP_PROXY_CHEST_KICK_HURT] = {SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_LEFT,
+            SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_RIGHT},
     };
     if (!clip || (unsigned)action >= SWMP_PROXY_ACTION_COUNT) return SWMP_PROXY_IDLE;
     if (!strcmp(proxy_actions[action].clip, clip)) return action;
-    for (unsigned i = 0; i < 4 && variants[action][i]; i++)
+    for (unsigned i = 0; i < VARIANTS && variants[action][i]; i++)
         if (!strcmp(proxy_actions[variants[action][i]].clip, clip)) return variants[action][i];
     return SWMP_PROXY_IDLE;
 }
@@ -1062,6 +1135,14 @@ SwmpProxyAction swmp_proxy_slide_action(const char *state, const char *clip) {
     return back ? SWMP_PROXY_SLIDE_BACK : SWMP_PROXY_SLIDE_FORWARD;
 }
 
+SwmpProxyAction swmp_proxy_guard_hop(SwmpProxyAction action) {
+    if (action >= SWMP_PROXY_STEP && action <= SWMP_PROXY_STEP_LAND_BACK)
+        return SWMP_PROXY_GUARD_STEP + (action - SWMP_PROXY_STEP);
+    if (action == SWMP_PROXY_BACK_JUMP) return SWMP_PROXY_GUARD_BACK_JUMP;
+    if (action == SWMP_PROXY_BACK_JUMP_LAND) return SWMP_PROXY_GUARD_BACK_JUMP_LAND;
+    return action;
+}
+
 SwmpProxyAction swmp_proxy_carry_action(SwmpProxyAction action, unsigned count) {
     if (!count) return action;
     // Held materials keep the level carry gait on slopes.
@@ -1078,6 +1159,10 @@ SwmpBombShape swmp_bomb_shape(const char *actor) {
     if (!strcmp(actor, "RemoteBomb") || !strcmp(actor, "RemoteBomb2")) return SWMP_BOMB_ROUND;
     if (!strcmp(actor, "RemoteBombCube") || !strcmp(actor, "RemoteBombCube2")) return SWMP_BOMB_CUBE;
     return SWMP_BOMB_NONE;
+}
+
+bool swmp_ice_block(const char *actor) {
+    return actor && !strcmp(actor, "Obj_IceMakerBlock");
 }
 
 bool swmp_bomb_hold_action(SwmpProxyAction action) {
@@ -1809,10 +1894,12 @@ static uint8_t *animated_proxy_pack(const char *actor, PackFile link, PackFile m
             gait = proxy_actions[SWMP_PROXY_RUN].clip;
             mask = "ArmLR_SpineHalf";
         }
-        if (i == SWMP_PROXY_BOW_WALK || i == SWMP_PROXY_BOW_WALK_AIM ||
+        if (i == SWMP_PROXY_BOW_WALK || i == SWMP_PROXY_BOW_RUN || i == SWMP_PROXY_BOW_WALK_AIM ||
             i == SWMP_PROXY_TORCH_WALK || i == SWMP_PROXY_TORCH_RUN) {
             gait = clip;
-            clip = i == SWMP_PROXY_BOW_WALK ? "BowNoArrow_Move_Run_Upper" :
+            // Native MoveUpper blends these by speed for a bow with arrows. Without arrows it plays the
+            // BowNoArrow clips on the left arm only.
+            clip = i == SWMP_PROXY_BOW_WALK ? "A_Pose_Bow_Wait" : i == SWMP_PROXY_BOW_RUN ? "Bow_Move_Run_Upper" :
                 i == SWMP_PROXY_BOW_WALK_AIM ? proxy_actions[SWMP_PROXY_BOW_AIM].clip :
                 proxy_actions[SWMP_PROXY_TORCH_WAIT].clip;
             mask = i == SWMP_PROXY_BOW_WALK_AIM ? "Upper" : "ArmLR";

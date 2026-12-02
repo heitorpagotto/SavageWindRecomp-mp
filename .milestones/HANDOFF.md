@@ -1,5 +1,161 @@
 # Current multiplayer handoff
 
+
+## Cryonis pillars and chest openings (uncommitted, Linux)
+
+- **Protocol is now 24.** Ten new chest actions, and a pillar break claim in the item flags. Three
+  new sites in their own optional group, so **regenerate** (`make gen`) and rebuild both peers. The
+  gamelib ID is now `a1809497cc783673` (341 sites).
+- **Cryonis pillars.** The owner reads its pillars from the native Cryonis manager and publishes them
+  as released items (`Obj_IceMakerBlock` joined the item catalog). Receivers spawn the stock pillar
+  where it rose, so it has the native rise, collision and shatter. A peer's pillar does not count
+  toward the receiver's three.
+  - A pillar the owner breaks (Cryonis on it, a fourth pillar, a blast) is published as `exploded`
+    for 1 s, and receivers break their copy through the native break call. A copy that is already
+    breaking from the same blast is left to finish.
+  - A pillar that breaks on a receiver (its own Cryonis or a blast) stays gone there. For 1 s the
+    receiver publishes a claim (`carried_for` = owner + 1 with `exploded`), and the owner breaks the
+    original. Everyone else then follows the owner.
+  - Sword hits do not break pillars, natively either: the host swung four times at its own pillar
+    and it stayed.
+- **Chest openings.** The four native chest states are mapped: lid open (`ChestOpen`), the Slate
+  variant used by shrine chests (`ChestOpenSlate`), the kick from the side or back with trousers on
+  (`ChestKick`), and the barefoot kick where Link grabs his foot (`ChestKickHurt`). Each has
+  crouched FootL/FootR clips, picked by the base clip like the glide leans. Once the clip ends, the
+  state stays while the base clip becomes the wait, so the sender keeps the clip the state started
+  with (`local_chest`). Without that, a crouched Link stood up and replayed the standing open.
+  Phase sync uses the clip lengths (44, 65 and 62 frames).
+- **Fixed during the checks (2026-12-02):** a crouched chest opening no longer stands up and replays the
+  standing clip on other players (`local_chest`). A pillar copy already shattering from the same blast
+  is no longer deleted mid-shatter (`forget_actor`). A peer's pillar copy now logs why it was removed.
+- **Checked on Linux** (2026-12-01/02, gamelib `a1809497cc783673`, 30 FPS cap, 50% scale):
+  `test-multiplayer`, `-animations`, `-direct`, `-webrtc`, `test_game_sites.py`, `test_layout.py`,
+  `git diff --check`.
+  - Cryonis (two peers `ice2`…`ice6`, three peers `ice7`…`ice12`):
+    - A real cast on the Plateau pond (host on a pillar, L held, A) made a pillar that the client
+      and the third peer showed within 2 cm.
+    - Collision: the client stood on the host's pillar (y 206.2 over water at 202.7) and fell in
+      when the host broke it. The copy played the native shatter.
+    - The client's Cryonis broke the host's pillar, and the host broke its original in the same
+      second.
+    - The client's Remote Bomb broke both of the host's pillars. The client claimed both, the host
+      broke both, and the third peer broke its copies from the host's break (`ice12`).
+  - Chests (`chest1`…`chest14`, `play1`):
+    - Front `ChestOpen`, side and back `ChestKickHurt` barefoot, `ChestKick` with Hylian trousers,
+      `ChestOpenSlate` in Dungeon000, crouched `ChestOpenCrouchLeft` and
+      `ChestPunchHurtCrouchLeft`. The client held the crouched punch for the whole 11 s state
+      (the fix).
+    - Poses by eye: `fx play` forced each clip on a settled proxy in daylight. The open, the kick
+      and the sitting foot grab, the crouched open and the cast all posed correctly.
+- **Follow-up fixes (2026-12-02, uncommitted, Linux).** No protocol or site change, so the gamelib ID
+  stays `a1809497cc783673`. Rebuild both peers.
+  - **T-pose on a new remote Link: fixed.** A local event (`framepace_in_event`) or the pause menu
+    stops actors before their first animation update, so a proxy created then stood in its bind pose
+    until the event ended. Remote Links are no longer created during a local event or pause; one that
+    already exists stays. Reproduced on the first try (`tpose1`): the client opened a chest, the
+    `Demo318_0` Slate tutorial started, the host teleported next to it, and the new proxy's frame
+    stayed at 0 in a T-pose. With the fix (`tpose2`) the proxy appeared after the tutorial, posed and
+    animating. Existing proxies still freeze in their last pose during a local event (frame held at
+    12 through `Demo000_0`), like native actors.
+  - **Pillar copy that vanished after a blast: cause found and fixed.** When the owner marked a pillar
+    or bomb as broken, that sample published an empty slot, and the `exploded` pose began only with
+    the next sample. A receiver that played the empty sample deleted its copy without the shatter.
+    `push2` caught it ("removed (out of range)"). `mark_exploded` now publishes the break in the same
+    sample. Afterwards the copies shattered: `push3`, and three peers in `blast1`, where the third
+    peer broke both copies from the owner's break. The removals that were still silent (a copy never
+    active, a failed creation) now log too.
+  - **Pushed pillars: receivers follow.** Once a copy has shown, it is moved to the owner's pose when
+    the two differ by more than 5 cm (`ice_follow_m`; samples differ by about 2 cm). The check uses the
+    copy's real position, because a receiver's own copy of the rising pillar pushes it too. In `push4`
+    the owner's pillar rose from y 202.26 to 202.64. The client moved its copy four times during the
+    push, ended at 202.67 and was not moved again. The client stood on it (y 206.67) and fell when the
+    host broke it.
+  - **Crouched FootR and crouched Slate: confirmed in play.** A 14-frame crouch-walk from the FootL
+    crouch stops on `Squat_Wait_FootR`. The client played `ChestOpenCrouchRight` (iron chest, `crouch4`,
+    `crouch6`; Plateau chest 2 from the front, `crouch10`), `ChestOpenSlateCrouchLeft` and
+    `ChestOpenSlateCrouchRight` (Dungeon000, `crouch1`, `crouch7`), and `ChestPunchHurtCrouchRight`
+    (chest 2 from the side, barefoot, `crouch11`). Each was held until the native `SquatWait`. The poses
+    were not seen: the client's camera never framed the host, and `fx play` is now replaced by the
+    idle sync within a frame.
+  - **Crouched turn before a chest: fixed.** The chest event turns Link toward the chest in `DemoTurn`
+    while his base clip stays a squat (`Squat_Wait_Foot*`, `Demo_Turn_SquatFoot0_45LR`). That state
+    fell back to `Idle`, so a crouched remote Link stood up for about 0.2 s before the crouched
+    opening. A `DemoTurn` with a squat clip now plays `CrouchIdle` (`crouch12`: `CrouchIdle`,
+    `ChestPunchHurtCrouchRight`, `CrouchIdle`).
+  - **Crash after a long teleport: not reproduced, analysed.** In `chest7` the host died in
+    `f_7000c42ffc` at `stur w9, [x29, #-8]` (`0x7000c43124`) after `f_700112c420` returned. `x29` was
+    `0x3d4ccccd3ffffaf0`: the right low half, with the upper half replaced by the float 0.05.
+    `f_700112c420` saved `x29` at `0x723ffffa80`, so something wrote 0.05f to `0x723ffffa84`, a live
+    stack slot on the main thread, during that call. The presence tick's scratch space is below its own
+    `sp`, so it cannot reach that slot. The crash came during the harness's `goto`/`look` right after a
+    245 m teleport while the host was climbing. The camera cells those commands write only accept an
+    eye and target near Link, and the pitch they write was 10.0, not 0.05. Cause unknown. Not seen in
+    the 20 runs of this follow-up.
+- **Checked on Linux** (follow-up, same setup): `test-multiplayer`, `-animations`, `-direct`,
+  `-webrtc`, `test_game_sites.py`, `test_layout.py`, `git diff --check`; the gameplay runs above. No
+  crash or fatal line in them.
+- **Not checked / open:** Windows. The crouched right-foot and Slate poses by eye. The `chest7` crash.
+- **Next:** Windows build and a Windows two-peer check of both features and the follow-up fixes.
+  [Implementation](handoff/equipment.md#cryonis-pillars)
+  [Chest implementation](handoff/playback.md#chest-openings)
+  [Verification](testing/equipment.md#cryonis-pillars)
+  [Chest verification](testing/playback.md#chest-openings)
+- **Harness additions** (ignored, local, `build/m28-bombs/`): `ice_duo.py` (anim_duo steps plus
+  `go:<h|c>,x,y,z,tx,tz`, `hice:<dx>,<dz>`, `conice`, `cswing`/`hswing:<yaw>` (`SWALK` frames),
+  `view:x,z`, `probe:x,z;...`, `hcrouch`, `dismiss`, `t:` commands for a third peer with `THIRD=1`,
+  `hfootr` (crouch-walks the host in short steps until its crouch wait is `Squat_Wait_FootR`; 14 frames
+  from the FootL crouch does it), and `CFLAGS` for the client's flags). `chest_run2.sh <run> <save> <tag> "<hx,hz,crouch> ..."` opens
+  Plateau chests 2, 3 and the iron chest. Fixture: `fx ice <dx> <dz>` (native creation at world
+  offsets, without the water check; on land the pillar breaks within seconds), `fx icebreak <i>`,
+  `fx icelist`, and `fx play <state>` (forces a state on every shown proxy).
+  - Places: the Plateau pond around (-892, 202.7, 1883); chests at (-1366.2, 222.9, 1498.4),
+    (-1434.5, 292.3, 1734.0, against a wall at the back), (-1157.0, 237.1, 1324.0, front faces -x), and
+    in Dungeon000 (`WARP=9,3,-8,CDungeon/Dungeon000`, cramped, the camera hits walls).
+  - Cryonis needs `PlayerEquipItemType=4` and L held, or the manager has no pillar ready (`fx rune`
+    is overwritten every frame). `Guide_PadMenu=1` starts a Slate event; leave it out.
+  - The host enters a Slate tutorial event (`SheikPadLookWaist`) after its first teleport and ignores
+    input. It can last 16–90 s or more; clear it with `h:press,minus,4 s:2.5 h:press,b,4 s:2.5 h:press,b,4`.
+  - The fixture logs, with `SWMP_FIXTURE_REMOTE`, the local event and pause state when peer 0's proxy
+    shows, then its animation frame each second for 15 s. `fx icelist` also prints each pillar copy's
+    actor position. Teleporting back into the spawn area starts the
+    "Take the Sheikah Slate" event, and an item-get dialog needs several A presses (`dismiss`).
+
+## Guard hops, glide leans, held bow, rune casts, and the trail length (uncommitted, Linux)
+
+- **Protocol is now 23** (23 new actions, trail length in the weapon-state byte). Rebuild both peers.
+  No site change, so the gamelib ID is unchanged.
+- **Sword-and-shield hops.** Native hops layer the guard arms (`Sword_Guard_Wait` on `ArmLR`) over the
+  hop clip when a one-handed sword is drawn and a shield is equipped. The proxy played the bare hop.
+  New `GuardStep*`, `GuardStepLand*` and `GuardBackJump*` states. Screenshots show the shield up through
+  the hop.
+- **Glide lean.** The native glide blends four lean clips by the stick, and the proxy played only
+  `Float_Float`. The sender maps the strongest lean from its base clip to `GlideLeft/Right/Forward/Back`.
+  The receiver played them. The actor bank now applies only to the straight glide.
+- **Held bow.** The proxy used the no-arrow, one-handed clips, and the walk legs even while running.
+  `BowHeld`/`BowWalk` now use `A_Pose_Bow_Wait`, and a new `BowRun` uses `Bow_Move_Run_Upper` on the run
+  gait. Receiver states confirmed. Grass hid the arms, so the pose is not seen on screen yet.
+- **Rune desync.** The native cast picks one of seven clips by the target's direction. The proxy always
+  played the forward one, so the Slate and gear (placed from the sender's poses) drifted off the body.
+  Six `RuneCast*` variants plus phase sync (31 frames). The receiver played `RuneCastRight` at the
+  sender's phase. The Slate itself never appeared in this harness (its native actor stays about 25 m
+  away), so the fix is not seen with a Slate.
+- **Swing trail.** The native player writes a per-swing length into the trail event right after the
+  emit. The alias's event kept 0. The sender now sends the length, and the receiver writes it
+  (`set_blur_length`). **Not confirmed on screen:** even the native trail is hard to catch in
+  screenshots at 50% scale. Check it by eye on a real two-machine run first.
+- **Checked on Linux:** `test-multiplayer`, `-animations`, `-direct`, `-webrtc`, `git diff --check`,
+  and six two-peer runs (`build/m28-bombs/anim8`…`anim14`). Not checked: Windows, other frame-rate caps,
+  the other weapon families' hop layers, and a bow without arrows.
+- **Next:** Windows build. Then look by eye at the trail, the bow arms and a cast with a real save
+  (with the Slate). If the trail is still missing, compare the event's owner (`user+8`, the player in
+  the native emit) and the weapon scale (`user+0x18 *= weapon+0x418`).
+  [Implementation](handoff/playback.md#guard-hops-glide-leans-held-bow-rune-casts-and-the-swing-trail-length)
+  [Verification](testing/playback.md#guard-hops-glide-leans-held-bow-rune-casts-and-the-swing-trail-length)
+- **Harness additions** (ignored, local, `build/m28-bombs/`): `anim_duo.py` (step list, see the
+  verification notes), `save_full`, `tools/aamp.py` (AAMP/`.bas` dump), fixture `fx rune <n>`,
+  `SWMP_FIXTURE_BONES`, and `SWMP_FIXTURE_PHYSICS` (the armor physics dump is now off by default).
+  `remote Link pack: N files` is logged at boot (313 now, and the proxy still loads).
+
 ## Remote Link runs ahead and snaps back (fix uncommitted, Linux)
 
 - **Cause:** `800bd7b` listed the six `Slide_*_50` clips in `swmp_proxy_animation`'s root-motion table.
@@ -474,7 +630,7 @@ Checkpoint `e45852a` on `multiplayer/windows-test`, 2026-11-27.
 
 ## Matching Windows build
 
-Both peers need matching protocol 22 builds. The local Windows app is
+Both peers need matching protocol 23 builds. The local Windows app is
 `build/windows-local/savagewind.exe` for BOTW 1.9.0. Its adjacent gamelib `7fabf547b7759883`
 predates the `mp_effect_matrix` site, so regenerate and rebuild before the next Windows run. The
 Linux build is `build/savagewind` with gamelib `1c66827b18bd503a`. The multiplayer source ID is

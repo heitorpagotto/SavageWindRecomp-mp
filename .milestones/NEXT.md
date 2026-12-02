@@ -28,6 +28,16 @@ Appearance. The owner will validate Linux manually and report issues.
 - Add the remaining large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
   [Checkpoint](handoff/playback.md#held-weapon-on-the-hand-slope-slides-and-armor-cloth-coverage)
 
+## Cryonis and chest follow-up
+
+- Build and check both on Windows (two peers), including the follow-up fixes (proxy creation
+  deferred during local events, pillar pushes, the break in the marking sample, crouched `DemoTurn`).
+- Look at the crouched right-foot and Slate chest poses by eye. Their states synced in play, but the
+  camera never framed the host, and `fx play` is now overridden by the idle sync within a frame.
+- If the `chest7` crash (`f_7000c42ffc`, a frame pointer whose upper half became 0.05f) comes back,
+  note what ran just before it. See the crash notes in the handoff.
+  [Checkpoint](handoff/equipment.md#cryonis-pillars)
+
 ## Remote Bomb follow-up
 
 - Check the receiver's native blast (uncommitted) on Windows. On Linux it passed with two and

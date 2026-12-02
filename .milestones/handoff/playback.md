@@ -1,5 +1,72 @@
 # Movement and animation playback
 
+
+## Chest openings
+
+- **Native states (1.9.0).** `Player.baslist` has `GetTreasurebox_Unlock`, `_Unlock_Conductor` (the
+  Slate in the other hand), `_Kick` and `_Kick_Damage`. The last is the barefoot kick, where Link
+  grabs his foot. Each selects `Crouch` or `default`. The crouched branch picks FootL/FootR by the
+  toes. The crouched kicks both use `Demo_Get_Punch_Treasurebox_Damage_Squat_Foot*`. The default
+  branch blends the chest clip with `Nml_Wait_LookD`, and the base track reports the latter once the
+  clip ends, while the state stays.
+- **Proxy.** `ChestOpen`, `ChestOpenSlate`, `ChestKick` and `ChestKickHurt` come from the `native`
+  column. The six crouched clips are variants through `swmp_proxy_action_clip`, as the glide leans
+  are. After the clip the base track reports the wait, so `sample_action` keeps the variant the state
+  started with (`local_chest`) until the state changes. Shrine chests use the Slate state, and
+  trousers decide between `Kick` and `Kick_Damage`, both chosen by the event. Durations for phase sync are 44 frames (open, Slate open, kick and the crouched opens), 65
+  (barefoot kick) and 62 (crouched punch). The pack is 323 files.
+- **Crouched turn.** The chest event first turns a crouched Link in `DemoTurn`, with a squat base
+  clip (`Squat_Wait_Foot*` or `Demo_Turn_SquatFoot0_45LR`). `sample_action` sends `CrouchIdle` for it.
+  Unknown states otherwise fall back to `Idle`, and the remote Link stood up for about 0.2 s.
+  A 14-frame crouch-walk from the FootL crouch stops on `Squat_Wait_FootR`, which selects the FootR
+  clips.
+- **New remote Links wait out local events.** A local event or the pause menu stops actors before
+  their first animation update, so a proxy created then shows its bind pose (a T-pose) until the
+  world runs again. `rt_mp_presence_tick` does not create a remote Link while `framepace_in_event()`
+  or `framepace_paused()` is true. An existing one stays, frozen in its last pose like native actors.
+- **Protocol 24.** Ten new actions at the end of `SwmpProxyAction`.
+  [Verification](../testing/playback.md#chest-openings)
+
+## Guard hops, glide leans, held bow, rune casts, and the swing trail length
+
+- **Protocol 23.** 23 new actions at the end of `SwmpProxyAction`, and the trail length in bits 3–7 of
+  the weapon-state byte (`blur_length`, units of `SWMP_BLUR_LENGTH_UNIT` = 0.0005, valid only with the
+  trail bit). The snapshot size is unchanged. No site change, so the gamelib ID is unchanged.
+- **Native trees** (from `GameROMPlayer.sbactorpack` in `TitleBG.pack`, dumped with the local
+  `build/m28-bombs/tools/aamp.py`). `Player_Step`, `Player_StepLand`, `Player_BackJump` and
+  `Player_BackJumpLand` blend the hop clip with an arm layer picked by the drawn weapon and by
+  "has a shield" (selector parameter 30). One-handed sword with a shield: `Sword_Guard_Wait` on `ArmLR`
+  for the hops, `Sword_Lockon_Wait` on `HandLR` for the backflip. Sword alone: `Sword_Lockon_Wait` on
+  `ArmR`. Large sword, spear and bow have their own layers, not covered.
+- **Guard hops.** `swmp_proxy_guard_hop` maps `Step*`/`StepLand*`/`BackJump`/`BackJumpLand` to the
+  `GuardStep*`/`GuardBackJump*` layered states. The sender applies it after `sample_step` when
+  `weapon_in_hand`, a shield is equipped and the weapon family is `SWORD`.
+- **Glide leans.** `Player_ParashawlGlide` blends `Float_Float` with `Float_Float_R/F/L/B` by stick
+  angle and size. The sender's base clip names the strongest lean, so `swmp_proxy_action_clip` maps
+  `Glide` to `GlideLeft/Right/Forward/Back`. `glide_action()` keeps the gliding flag, the paraglider
+  alias and lean-to-lean blends (10 frames) for all five. The actor bank (roll from turn rate) is now
+  sent only for the straight `Glide`, since the lean clips tilt Link themselves. The `_Kokko` leans
+  (holding a Cucco) stay on `Glide`.
+- **Held bow.** Native `MoveUpper`/`WaitUpper` use, for a bow with arrows, `A_Pose_Bow_Wait` (walk and
+  idle) and `Bow_Move_Run_Upper` (run) on `ArmLR`. The proxy used `BowNoArrow_Move_Run_Upper` over the
+  walk even while the sender ran, and `A_Pose_BowNoArrow_Wait` for the idle, both one-handed. `BowWalk`
+  and `BowHeld` now use `A_Pose_Bow_Wait`, and the new `BowRun` plays `Bow_Move_Run_Upper` over
+  `Nml_Move_Run`. The sender splits them by speed through `sample_motion`. `BowBattleEnd` also uses
+  `A_Pose_Bow_Wait`. A bow without arrows (native `Empty`: `BowNoArrow` clips on `ArmL`) is not
+  separated.
+- **Rune casts.** `Player_ItemCommonStart` blends `Item_IceMaker_Start_{R,F,L,B}_HandL` and
+  `_{B,BR,R}_HandR` by the target's direction. The proxy always played `F_HandL`, so the Slate (placed
+  from the sender's pose) and the stowed gear left the proxy's hands. Six new `RuneCast*` actions map
+  from the base clip, and all seven casts send their phase (31 frames). `ItemBombStart` keeps
+  `RuneCast`.
+- **Swing trail.** After emitting `Blur_Default`, the native player writes a per-swing length to
+  `event+0x100` and sets `0x100` in `event+0x180` (`0x70015202ac` onward: length = a swing value / 1000,
+  measured 0.0043–0.005 for a Traveler's Sword). The alias's event kept 0 there. The sender now sends
+  that length and the receiver writes it with the flag right after its emit (`set_blur_length`).
+- **Pack size.** `multiplayer_romfs.c` logs `remote Link pack: N files`. It is 313 and the proxy loads
+  on Linux, so the old 206-file note in `animated_proxy_pack` no longer reflects a hard limit.
+  [Verification](../testing/playback.md#guard-hops-glide-leans-held-bow-rune-casts-and-the-swing-trail-length)
+
 ## Held weapon on the hand, slope slides, and armor cloth coverage
 
 - **Why the weapon floated.** `move_on_hand` places the weapon alias from the proxy's `Weapon_R` read

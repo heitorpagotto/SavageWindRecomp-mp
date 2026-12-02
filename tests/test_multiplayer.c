@@ -102,6 +102,7 @@ static void snapshot_test(void) {
         .torch_lit = true,
         .weapon_in_hand = true,
         .weapon_blur = true,
+        .blur_length = 9,
         .rune_pose = {.offset_mm = {260, 1230, 410}, .rotation = {-120, 500, 3500}},
         .arrow_pose = {.offset_mm = {-280, 1280, 450}, .rotation = {-649, -3610, 16003}},
         .items = {
@@ -137,13 +138,14 @@ static void snapshot_test(void) {
     CHECK(!memcmp(out.horse_pose.offset_mm, in.horse_pose.offset_mm, sizeof in.horse_pose.offset_mm));
     CHECK(!memcmp(out.horse_pose.rotation, in.horse_pose.rotation, sizeof in.horse_pose.rotation));
     CHECK(out.rune == in.rune && out.torch_lit == in.torch_lit && out.weapon_in_hand == in.weapon_in_hand &&
-          out.weapon_blur == in.weapon_blur);
+          out.weapon_blur == in.weapon_blur && out.blur_length == in.blur_length);
     CHECK(!memcmp(out.rune_pose.offset_mm, in.rune_pose.offset_mm, sizeof in.rune_pose.offset_mm));
     CHECK(!memcmp(out.rune_pose.rotation, in.rune_pose.rotation, sizeof in.rune_pose.rotation));
-    CHECK(data[SWMP_PLAYER_SNAPSHOT_SIZE - 14] == 7);
-    data[SWMP_PLAYER_SNAPSHOT_SIZE - 14] = 8;  // (bits 0 to 2 are the torch, the held weapon and its trail)
+    CHECK(data[SWMP_PLAYER_SNAPSHOT_SIZE - 14] == (7 | 9 << 3));
+    // Bits 0 to 2 are the torch, the held weapon and its trail. The trail length needs the trail.
+    data[SWMP_PLAYER_SNAPSHOT_SIZE - 14] = 8;
     CHECK(!swmp_player_snapshot_decode(&out, data, sizeof data));
-    data[SWMP_PLAYER_SNAPSHOT_SIZE - 14] = 7;
+    data[SWMP_PLAYER_SNAPSHOT_SIZE - 14] = 7 | 9 << 3;
     data[SWMP_PLAYER_SNAPSHOT_SIZE - 29] = SWMP_HORSE_NONE;
     CHECK(!swmp_player_snapshot_decode(&out, data, sizeof data));
     in.horse_gait = SWMP_HORSE_GAIT_COUNT;
@@ -196,8 +198,15 @@ static void snapshot_test(void) {
     CHECK(swmp_player_snapshot_decode(&out, data, sizeof data) && out.items[0].carried_for == SWMP_MAX_PEERS);
     data[120] = 2 | (SWMP_MAX_PEERS + 1) << 3;
     CHECK(!swmp_player_snapshot_decode(&out, data, sizeof data));
-    data[120] = 1 << 3 | 6;
+    data[120] = 1 << 3 | 3;
     CHECK(!swmp_player_snapshot_decode(&out, data, sizeof data));
+    // A peer that broke the owner's Cryonis pillar.
+    in.items[0].exploded = true;
+    CHECK(swmp_player_snapshot_encode(data, sizeof data, &in));
+    CHECK(data[120] == (6 | SWMP_MAX_PEERS << 3));
+    CHECK(swmp_player_snapshot_decode(&out, data, sizeof data) && out.items[0].exploded &&
+          out.items[0].carried_for == SWMP_MAX_PEERS);
+    in.items[0].exploded = false;
     in.items[0].carried_for = SWMP_MAX_PEERS + 1;
     CHECK(!swmp_player_snapshot_encode(data, sizeof data, &in));
     in.items[0].carried_for = 0;

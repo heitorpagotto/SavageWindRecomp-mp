@@ -297,6 +297,35 @@ int main(void) {
         fprintf(stderr, "multiplayer animation: bomb hold states\n");
         failures++;
     }
+    // A drawn sword with a shield keeps the guard arms through every lock-on hop.
+    expect_action(swmp_proxy_guard_hop(SWMP_PROXY_STEP_LEFT), SWMP_PROXY_GUARD_STEP_LEFT);
+    expect_action(swmp_proxy_guard_hop(SWMP_PROXY_STEP_LAND_BACK), SWMP_PROXY_GUARD_STEP_LAND_BACK);
+    expect_action(swmp_proxy_guard_hop(SWMP_PROXY_STEP), SWMP_PROXY_GUARD_STEP);
+    expect_action(swmp_proxy_guard_hop(SWMP_PROXY_BACK_JUMP_LAND), SWMP_PROXY_GUARD_BACK_JUMP_LAND);
+    expect_action(swmp_proxy_guard_hop(SWMP_PROXY_SWORD_GUARD), SWMP_PROXY_SWORD_GUARD);
+    // The glide lean and the Slate cast direction come from the native base clip.
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_GLIDE, "Float_Float_L"), SWMP_PROXY_GLIDE_LEFT);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_GLIDE, "Float_Float_B"), SWMP_PROXY_GLIDE_BACK);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_GLIDE, "Float_Float"), SWMP_PROXY_GLIDE);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_GLIDE, "Float_Float_F_Kokko"), SWMP_PROXY_IDLE);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_RUNE_CAST, "Item_IceMaker_Start_R_HandL"), SWMP_PROXY_RUNE_CAST_RIGHT);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_RUNE_CAST, "Item_IceMaker_Start_BR_HandR"),
+                  SWMP_PROXY_RUNE_CAST_RIGHT_HAND_BACK_RIGHT);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_RUNE_CAST, "Item_IceMaker_Start_F_HandL"), SWMP_PROXY_RUNE_CAST);
+    // Chest openings come from their native states. The crouched clips are variants of the same state.
+    expect_action(swmp_proxy_sample_action("GetTreasurebox_Unlock", "", (SwmpGearSet){0}, NULL, NULL, false,
+                                           SWMP_BOW_ANIM_NONE, 0), SWMP_PROXY_CHEST_OPEN);
+    expect_action(swmp_proxy_sample_action("GetTreasurebox_Kick_Damage", "", (SwmpGearSet){0}, NULL, NULL, false,
+                                           SWMP_BOW_ANIM_NONE, 0), SWMP_PROXY_CHEST_KICK_HURT);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_CHEST_OPEN, "Demo_Get_Unlock_Treasurebox_Squat_FootR"),
+                  SWMP_PROXY_CHEST_OPEN_CROUCH_RIGHT);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_CHEST_KICK, "Demo_Get_Punch_Treasurebox_Damage_Squat_FootL"),
+                  SWMP_PROXY_CHEST_PUNCH_HURT_CROUCH_LEFT);
+    expect_action(swmp_proxy_action_clip(SWMP_PROXY_CHEST_OPEN_SLATE, "Nml_Wait_LookD"), SWMP_PROXY_IDLE);
+    if (!swmp_ice_block("Obj_IceMakerBlock") || swmp_ice_block("Obj_IceMaker") || swmp_ice_block(NULL)) {
+        fprintf(stderr, "multiplayer animation: Cryonis pillar name\n");
+        failures++;
+    }
     if (!failures) puts("multiplayer animation selector: ok");
     return failures != 0;
 }
