@@ -40,6 +40,8 @@ static SwmpEnemyTable local_enemies;
 static bool enemies_valid;
 static SwmpEnemyHit incoming_hits[SWMP_ENEMY_HIT_QUEUE], outgoing_hits[SWMP_ENEMY_HIT_QUEUE];
 static unsigned incoming_hit_count, outgoing_hit_count;
+static SwmpPlayerHit incoming_player_hits[SWMP_PLAYER_HIT_QUEUE], outgoing_player_hits[SWMP_PLAYER_HIT_QUEUE];
+static unsigned incoming_player_hit_count, outgoing_player_hit_count;
 static struct {
     SwmpNotice notice;
     uint64_t expires_at;
@@ -70,6 +72,31 @@ static void enemy_hit_received(const SwmpEnemyHit *hit) {
     if (roster.lobby_generation == lobby_generation && incoming_hit_count < SWMP_ENEMY_HIT_QUEUE)
         incoming_hits[incoming_hit_count++] = *hit;
     pthread_mutex_unlock(&view_lock);
+}
+
+static void player_hit_received(const SwmpPlayerHit *hit) {
+    pthread_mutex_lock(&view_lock);
+    if (roster.lobby_generation == lobby_generation && incoming_player_hit_count < SWMP_PLAYER_HIT_QUEUE)
+        incoming_player_hits[incoming_player_hit_count++] = *hit;
+    pthread_mutex_unlock(&view_lock);
+}
+
+bool swmp_m1_send_player_hit(uint64_t generation, const SwmpPlayerHit *hit) {
+    pthread_mutex_lock(&view_lock);
+    bool queued = generation && roster.lobby_generation == generation && roster.pvp &&
+        outgoing_player_hit_count < SWMP_PLAYER_HIT_QUEUE;
+    if (queued) outgoing_player_hits[outgoing_player_hit_count++] = *hit;
+    pthread_mutex_unlock(&view_lock);
+    return queued;
+}
+
+unsigned swmp_m1_take_player_hits(uint64_t generation, SwmpPlayerHit hits[SWMP_PLAYER_HIT_QUEUE]) {
+    pthread_mutex_lock(&view_lock);
+    unsigned count = generation && roster.lobby_generation == generation ? incoming_player_hit_count : 0;
+    memcpy(hits, incoming_player_hits, count * sizeof *hits);
+    if (count) incoming_player_hit_count = 0;
+    pthread_mutex_unlock(&view_lock);
+    return count;
 }
 
 void swmp_m1_publish_enemies(uint64_t generation, const SwmpEnemyTable *table) {
@@ -200,6 +227,7 @@ static bool start_transport(void) {
     lobby.peer_changed = peer_changed;
     lobby.pickup_received = pickup_received;
     lobby.enemy_hit_received = enemy_hit_received;
+    lobby.player_hit_received = player_hit_received;
     return true;
 }
 
@@ -248,6 +276,7 @@ void swmp_m1_set_enabled(bool enabled) {
         roster = (SwmpM1Roster){0};
         incoming_count = outgoing_count = 0;
         incoming_hit_count = outgoing_hit_count = 0;
+        incoming_player_hit_count = outgoing_player_hit_count = 0;
         enemies_valid = false;
         local_position = (SwmpPosition){0};
         memset(name_anchors, 0, sizeof name_anchors);
@@ -453,6 +482,10 @@ void swmp_m1_update(void) {
     unsigned hit_count = outgoing_hit_count;
     memcpy(hits, outgoing_hits, hit_count * sizeof *hits);
     outgoing_hit_count = 0;
+    SwmpPlayerHit player_hits[SWMP_PLAYER_HIT_QUEUE];
+    unsigned player_hit_count = outgoing_player_hit_count;
+    memcpy(player_hits, outgoing_player_hits, player_hit_count * sizeof *player_hits);
+    outgoing_player_hit_count = 0;
     command = (Command){0};
     pthread_mutex_unlock(&view_lock);
 
@@ -511,6 +544,8 @@ void swmp_m1_update(void) {
         bool waiting_welcome = lobby.waiting_welcome;
         swmp_lobby_poll(&lobby, now);
         SwmpPlayerSnapshot position = {0};
+        // The host's option decides for everyone. Its position batches carry it to the clients.
+        if (lobby.session.role == SWMP_ROLE_HOST) lobby.pvp = settings_multiplayer_pvp();
         if (sample_lobby == lobby_generation && swmp_position_fresh(&sample, now)) {
             position = sample.snapshot;
             swmp_lobby_set_equipment(&lobby, gear);
@@ -522,6 +557,7 @@ void swmp_m1_update(void) {
         if (sample_lobby && sample_lobby == lobby_generation) {
             if (send_enemies) swmp_lobby_send_enemies(&lobby, &enemies, now);
             for (unsigned i = 0; i < hit_count; i++) swmp_lobby_send_enemy_hit(&lobby, &hits[i]);
+            for (unsigned i = 0; i < player_hit_count; i++) swmp_lobby_send_player_hit(&lobby, &player_hits[i]);
         }
         if (lobby.joining && lobby.waiting_welcome && !waiting_welcome)
             LOG("[multiplayer] lobby handshake sent, waiting for host\n");
@@ -544,6 +580,7 @@ void swmp_m1_update(void) {
         admitted.enemies = lobby.enemies;
         admitted.local_peer = lobby.session.local_peer;
         admitted.host = lobby.session.role == SWMP_ROLE_HOST;
+        admitted.pvp = lobby.pvp;
         memcpy(admitted.positions, lobby.positions, sizeof admitted.positions);
         memcpy(admitted.equipment, lobby.equipment, sizeof admitted.equipment);
     }
@@ -582,6 +619,7 @@ void swmp_m1_update(void) {
     if (roster.lobby_generation != admitted.lobby_generation) {
         incoming_count = outgoing_count = 0;
         incoming_hit_count = outgoing_hit_count = 0;
+        incoming_player_hit_count = outgoing_player_hit_count = 0;
         enemies_valid = false;
     }
     roster = admitted;
@@ -599,6 +637,7 @@ static atomic_bool multiplayer_enabled;
 static atomic_bool multiplayer_sync_environment = true;
 static atomic_bool multiplayer_sync_enemies = true;
 static atomic_bool multiplayer_show_names = true;
+static atomic_bool multiplayer_pvp;
 static char multiplayer_name[SWMP_PLAYER_NAME_SIZE] = "Link";  // (the F1 page edits it on the window thread)
 
 bool settings_multiplayer_enabled(void) { return atomic_load(&multiplayer_enabled); }
@@ -607,6 +646,8 @@ bool settings_multiplayer_sync_environment(void) { return atomic_load(&multiplay
 void settings_multiplayer_set_sync_environment(bool enabled) { atomic_store(&multiplayer_sync_environment, enabled); }
 bool settings_multiplayer_sync_enemies(void) { return atomic_load(&multiplayer_sync_enemies); }
 void settings_multiplayer_set_sync_enemies(bool enabled) { atomic_store(&multiplayer_sync_enemies, enabled); }
+bool settings_multiplayer_pvp(void) { return atomic_load(&multiplayer_pvp); }
+void settings_multiplayer_set_pvp(bool enabled) { atomic_store(&multiplayer_pvp, enabled); }
 bool settings_multiplayer_show_names(void) { return atomic_load(&multiplayer_show_names); }
 void settings_multiplayer_set_show_names(bool enabled) { atomic_store(&multiplayer_show_names, enabled); }
 char *settings_multiplayer_name(void) { return multiplayer_name; }
@@ -615,6 +656,7 @@ static bool ext_setting_load(const char *key, const char *value) {
     if (!strcmp(key, "multiplayer")) settings_multiplayer_set(atoi(value) != 0);
     else if (!strcmp(key, "multiplayer_sync_environment")) settings_multiplayer_set_sync_environment(atoi(value) != 0);
     else if (!strcmp(key, "multiplayer_sync_enemies")) settings_multiplayer_set_sync_enemies(atoi(value) != 0);
+    else if (!strcmp(key, "multiplayer_pvp")) settings_multiplayer_set_pvp(atoi(value) != 0);
     else if (!strcmp(key, "multiplayer_show_names")) settings_multiplayer_set_show_names(atoi(value) != 0);
     else if (!strcmp(key, "multiplayer_name")) snprintf(multiplayer_name, sizeof multiplayer_name, "%s", value);
     else return false;
@@ -625,6 +667,7 @@ static void ext_settings_save(FILE *f) {
     fprintf(f, "multiplayer = %d\n", settings_multiplayer_enabled());
     fprintf(f, "multiplayer_sync_environment = %d\n", settings_multiplayer_sync_environment());
     fprintf(f, "multiplayer_sync_enemies = %d\n", settings_multiplayer_sync_enemies());
+    fprintf(f, "multiplayer_pvp = %d\n", settings_multiplayer_pvp());
     fprintf(f, "multiplayer_show_names = %d\n", settings_multiplayer_show_names());
     if (multiplayer_name[0]) fprintf(f, "multiplayer_name = %s\n", multiplayer_name);
 }

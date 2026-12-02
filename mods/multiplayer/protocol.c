@@ -45,6 +45,7 @@ static bool type_valid(uint8_t type) {
     case SWMP_MSG_DAMAGE_REQUEST:
     case SWMP_MSG_DAMAGE_APPLIED:
     case SWMP_MSG_ACTOR_HEALTH:
+    case SWMP_MSG_PLAYER_HIT:
     case SWMP_MSG_FLAG_TRANSACTION:
     case SWMP_MSG_CHEST_REWARD:
     case SWMP_MSG_WORLD_PHASE:
@@ -59,7 +60,7 @@ static bool type_valid(uint8_t type) {
 static bool type_channel_valid(uint8_t type, uint8_t channel) {
     if ((type >= SWMP_MSG_HELLO && type <= SWMP_MSG_PONG) ||
         type == SWMP_MSG_EQUIPMENT || type == SWMP_MSG_ITEM_PICKUP ||
-        type == SWMP_MSG_DAMAGE_REQUEST || type == SWMP_MSG_DAMAGE_APPLIED)
+        type == SWMP_MSG_DAMAGE_REQUEST || type == SWMP_MSG_DAMAGE_APPLIED || type == SWMP_MSG_PLAYER_HIT)
         return channel == SWMP_CHANNEL_CONTROL;
     if (type == SWMP_MSG_PLAYER_SNAPSHOT || type == SWMP_MSG_ACTOR_HEALTH) return channel == SWMP_CHANNEL_STATE;
     return channel == SWMP_CHANNEL_EVENT;
@@ -475,6 +476,12 @@ static bool valid_enemy_hit(const SwmpEnemyHit *h) {
         h->attacker < SWMP_MAX_PEERS;
 }
 
+static bool valid_player_hit(const SwmpPlayerHit *h) {
+    return h->attacker < SWMP_MAX_PEERS && h->target < SWMP_MAX_PEERS && h->attacker != h->target &&
+        h->element < SWMP_PVP_ELEMENT_COUNT && h->source < SWMP_PVP_SOURCE_COUNT && h->damage <= SWMP_PVP_DAMAGE_MAX &&
+        (h->damage || h->element != SWMP_PVP_ELEMENT_NONE);
+}
+
 static bool enemy_state_valid(const SwmpEnemyState *e) {
     return e->id && e->family && !(e->flags & ~SWMP_ENEMY_FLAGS_KNOWN);
 }
@@ -630,6 +637,16 @@ bool swmp_control_encode(uint8_t *out, size_t capacity, size_t *size, SwmpMessag
         memcpy(out + 22, m->enemy_hit.action, enemy_action_length(m->enemy_hit.action));
         pos = SWMP_ENEMY_HIT_SIZE;
         break;
+    case SWMP_MSG_PLAYER_HIT:
+        if (capacity < SWMP_PLAYER_HIT_SIZE || !valid_player_hit(&m->player_hit)) return false;
+        out[0] = m->player_hit.attacker;
+        out[1] = m->player_hit.target;
+        out[2] = m->player_hit.element;
+        out[3] = m->player_hit.source;
+        put16(out + 4, m->player_hit.damage);
+        for (unsigned axis = 0; axis < 3; axis++) put32(out + 6 + axis * 4, (uint32_t)m->player_hit.position_mm[axis]);
+        pos = SWMP_PLAYER_HIT_SIZE;
+        break;
     case SWMP_MSG_PING:
     case SWMP_MSG_PONG:
         if (capacity < 8) return false;
@@ -722,6 +739,14 @@ bool swmp_control_decode(SwmpControl *msg, SwmpMessageType type, const uint8_t *
         for (unsigned axis = 0; axis < 3; axis++) m.enemy_hit.position_mm[axis] = (int32_t)get32(data + 10 + axis * 4);
         memcpy(m.enemy_hit.action, data + 22, SWMP_ENEMY_ACTION_SIZE);
         if (!valid_enemy_hit(&m.enemy_hit)) return false;
+        pos = size;
+        break;
+    case SWMP_MSG_PLAYER_HIT:
+        if (size != SWMP_PLAYER_HIT_SIZE) return false;
+        m.player_hit = (SwmpPlayerHit){.attacker = data[0], .target = data[1], .element = data[2], .source = data[3],
+                                       .damage = get16(data + 4)};
+        for (unsigned axis = 0; axis < 3; axis++) m.player_hit.position_mm[axis] = (int32_t)get32(data + 6 + axis * 4);
+        if (!valid_player_hit(&m.player_hit)) return false;
         pos = size;
         break;
     case SWMP_MSG_PING:

@@ -1,6 +1,48 @@
 # Current multiplayer handoff
 
 
+## PvP and arrow sync, first stage (uncommitted, Linux)
+
+- **Protocol is now 29.** It adds the PvP hit message and the host's PvP flag in its position batches. There's no
+  site change, so the gamelib ID stays `c2b91839676cfd89` and no `make gen` is needed. Rebuild both peers.
+- **Option.** "Players can damage each other (PvP)" on the multiplayer page (`multiplayer_pvp`). It is off by
+  default and translated, and the host's choice applies to everyone.
+- **With PvP on:**
+  - Swings, arrows and magic-rod bullets hurt other players. The attacker's game finds each hit on a remote Link
+    (the swing trail's hand path, the arrow's or bullet's flight), and the host passes it on.
+  - The target's game applies it natively: the damage and flinch through Link's damage component (actor `+0x840`,
+    add at vtable `+0x178`), and a lethal hit is the native death.
+  - Fire, Ice and Shock Arrows and the Fire, Ice and Lightning Rods burn, freeze or shock the target with the native
+    Chuchu bursts (`ExpandFireField`, `ExpandIceField`, `ExpandElectricField`). The weapon's damage follows 1.5 s
+    later. Without the delay, the damage's invincibility stops the burn.
+  - A Bomb Arrow hit is the native `Explode` at the hit. Every other peer shows the element on the target's remote
+    Link.
+- **With PvP off:** nothing hurts another player. Another player's Remote Bomb plays its blast without the `Explode`
+  bullet, and the enemies still take the owner's reported damage.
+- **Arrow sync (always on):**
+  - A shot arrow is published in the item slots. Peers see it fly and land, and it stays until the shooter picks it
+    up (others can't take it).
+  - Elemental arrows show `Shot` in flight. Fire, Ice, Shock and Bomb Arrows play their native chemical burst on
+    every peer where they land.
+- **Checked on Linux** (30 FPS, two peers, 3-heart client):
+  - Swings both ways: 12 → 7 quarter hearts. A second swing logged "(not taken)", the native invincibility.
+  - A Normal Arrow hit. Fire burned the client and the host saw its proxy burn. Ice froze it (12 → 5), and Shock
+    took it from 12 to 1.
+  - The Bomb Arrow and the three rods hit and played their elements.
+  - PvP off: swings, fire arrows and a bomb beside the client left all 12 quarters, and the blast still showed.
+  - A landed arrow's alias sat at the host's arrow (to 0.01 m) and went when the host picked it up.
+  - The four multiplayer test targets (new `pvp_test`), i18n and `git diff --check`.
+- **Not done or not checked:**
+  - Splash damage on a player: only the player a Bomb Arrow, fire or rod bullet hits directly is hurt.
+  - Elemental blades (plain damage), armor defense, and the attacker's hit feedback.
+  - Three peers in game, Windows, 60 FPS and packet loss.
+  [Implementation](handoff/pvp.md#pvp-and-arrow-sync-first-stage)
+  [Verification](testing/pvp.md#pvp-and-arrow-sync-first-stage)
+- **Harness** (ignored, local, `build/m28-bombs/`):
+  - `pvp_duo.py` (`PVP=1`, `HOST_SAVE`, steps `face`, `swing`, `cswing`, `shoot`, `bomb`, `hp`), the `save_pvp*`
+    saves, `keep.py` (persistent peers) with `c.py`, and `mem.py`.
+  - Fixture `mp pvp 0|1`, `fx pdmg` (calls Link's damage add), and `mp status` now has `health0..2`.
+
 ## Enemy sync, sixth stage: Molduga, replayed attacks, quieter notices (uncommitted, Linux)
 
 - **Protocol stays 28**, but its enemy message changed again: it is 46 bytes now and carries an attack name. Both

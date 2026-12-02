@@ -175,6 +175,9 @@ game, so copies stay together. Tested with placed archers, a Lynel, and a Moldug
 Enemy sync, sixth stage (Linux): followers replay the leader's attacks, Molduga follows the lowest peer whose copy
 hunts, and notices slow down while an enemy stands. Three peers and 60 FPS were checked.
 [Checkpoint](HANDOFF.md#enemy-sync-sixth-stage-molduga-replayed-attacks-quieter-notices-uncommitted-linux)
+PvP and arrow sync, first stage (Linux): a host option lets players hurt each other with swings, arrows and magic
+rods, with native damage, death and elements on the target. Fired arrows fly and land for every peer.
+[Checkpoint](HANDOFF.md#pvp-and-arrow-sync-first-stage-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.

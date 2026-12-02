@@ -49,7 +49,8 @@ enum { SWMP_MAX_GEAR_MODELS = 640 };
 typedef struct {
     uint32_t id;
     char name[48], actor[24], folder[48], model[48];
-    char elink[48];  // a melee weapon's native ELink user, which holds its swing trail
+    char elink[48];  // a melee weapon's native ELink user, which holds its swing trail, or an arrow's
+    uint16_t attack;  // ActorInfo attackPower: a weapon's or bow's attack, a Bomb or Ancient Arrow's own
     bool ready, animated;
 } SwmpGearModel;
 
@@ -445,6 +446,13 @@ SwmpProxyAction swmp_proxy_bomb_action(const char *state, const char *upper, Swm
 SwmpBombShape swmp_bomb_shape(const char *actor);
 // The pillar Cryonis raises from water.
 bool swmp_ice_block(const char *actor);
+// The arrow a stock arrow actor (NormalArrow, FireArrow, ...) is, or SWMP_ARROW_NONE.
+SwmpArrow swmp_arrow_kind(const char *actor);
+// The element of a magic rod's bullet (FireRodLv1Fire, IceRodLv2Ice, ThunderRodLv1Thunder, ...), or
+// SWMP_PVP_ELEMENT_NONE for another actor.
+SwmpPvpElement swmp_rod_bullet_element(const char *actor);
+// Whether a gear ID is one of the six magic rods, whose swings fire elemental bullets.
+bool swmp_magic_rod(uint16_t gear);
 bool swmp_bomb_hold_action(SwmpProxyAction action);
 const char *swmp_horse_gait_name(SwmpHorseGait gait);
 SwmpHorseGait swmp_horse_gait(const char *state);

@@ -13,7 +13,7 @@ Required final behavior
 - Up to eight players can share a session.
 - Remote Links show position, movement and actions, armour, weapons, shield, and bow.
 - The in-game map shows markers for remote players whose locations belong to the displayed map.
-- Players can damage each other. Whether PvP is always on or a session option remains undecided.
+- Players can damage each other when the host turns on the PvP option (off by default).
 - Players in the same encounter share enemy positions, movement, health, and death. They see the same
   enemy targeting, attacks, and reactions to each player's actions.
 - Main-story progression and story quests are shared.

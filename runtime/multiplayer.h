@@ -40,6 +40,7 @@ typedef struct {
     SwmpHostEnemies enemies;  // client: the host's latest enemy table
     uint8_t local_peer;
     bool host;
+    bool pvp;  // the host's PvP option: players can hurt each other
 } SwmpM1Roster;
 
 typedef enum {
@@ -84,12 +85,16 @@ unsigned swmp_m1_take_pickups(uint64_t generation, SwmpPickup pickups[SWMP_PICKU
 void swmp_m1_publish_enemies(uint64_t generation, const SwmpEnemyTable *table);
 bool swmp_m1_send_enemy_hit(uint64_t generation, const SwmpEnemyHit *hit);
 unsigned swmp_m1_take_enemy_hits(uint64_t generation, SwmpEnemyHit hits[SWMP_ENEMY_HIT_QUEUE]);
+// PvP, while the host allows it: hits this game found on other players, and hits from other peers.
+#define SWMP_PLAYER_HIT_QUEUE 16u
+bool swmp_m1_send_player_hit(uint64_t generation, const SwmpPlayerHit *hit);
+unsigned swmp_m1_take_player_hits(uint64_t generation, SwmpPlayerHit hits[SWMP_PLAYER_HIT_QUEUE]);
 SwmpIndicatorOverlay swmp_m1_indicator_overlay(const OutScale *output, const float world_to_clip[16]);
 bool swmp_m1_weather(SwmpEnvironment *state);
 // A null output checks whether the overlay needs to render.
 size_t swmp_m1_notices(SwmpNotice notices[SWMP_MAX_PEERS]);
 bool swmp_m1_can(const SwmpM1View *view, SwmpM1Action action);
-// Settings (savagewind.ini: multiplayer, multiplayer_sync_environment, multiplayer_sync_enemies,
+// Settings (savagewind.ini: multiplayer, multiplayer_sync_environment, multiplayer_sync_enemies, multiplayer_pvp,
 // multiplayer_show_names)
 bool settings_multiplayer_enabled(void);
 void settings_multiplayer_set(bool enabled);
@@ -97,6 +102,8 @@ bool settings_multiplayer_sync_environment(void);
 void settings_multiplayer_set_sync_environment(bool enabled);
 bool settings_multiplayer_sync_enemies(void);
 void settings_multiplayer_set_sync_enemies(bool enabled);
+bool settings_multiplayer_pvp(void);  // off by default; the host's decides
+void settings_multiplayer_set_pvp(bool enabled);
 bool settings_multiplayer_show_names(void);
 void settings_multiplayer_set_show_names(bool enabled);
 char *settings_multiplayer_name(void);  // (the lobby name: SWMP_PLAYER_NAME_SIZE bytes, window thread)

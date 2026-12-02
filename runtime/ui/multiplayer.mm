@@ -74,6 +74,13 @@ extern "C" void multiplayer_page_draw(bool in_game) {
         settings_multiplayer_set_sync_enemies(sync_enemies);
         settings_save();
     }
+    bool pvp = settings_multiplayer_pvp();
+    if (!view.enabled || !view.supported) opt_disable_next();
+    if (opt_toggle("Players can damage each other (PvP)", &pvp, false,
+                   "The host's choice decides. Off: players and their bombs and arrows can't hurt each other.")) {
+        settings_multiplayer_set_pvp(pvp);
+        settings_save();
+    }
     bool show_names = settings_multiplayer_show_names();
     if (!view.enabled || !view.supported) opt_disable_next();
     if (opt_toggle("Show overhead player names", &show_names, true, "")) {

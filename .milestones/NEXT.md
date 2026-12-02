@@ -44,6 +44,17 @@ Appearance. The owner will validate Linux manually and report issues.
 - Share weapons knocked out of an enemy's hand before it dies.
   [Checkpoint](handoff/enemies.md#enemy-sync-sixth-stage)
 
+## PvP and arrow follow-up
+
+- PvP (protocol 29) works for swings, arrows, Bomb Arrows and the three rods with native damage and elements. Still
+  open:
+  - Splash: hurt a player near a Bomb Arrow's blast, a fire spread or a rod burst, not only the one hit directly.
+  - Elemental blades: map Flameblade, Frostblade and Thunderblade (and their large and spear forms) to their element.
+  - Armor defense on PvP damage, and hit feedback (spark, hit stop) for the attacker.
+  - A remote Link's own native frozen block for the other peers (only the ice burst shows now).
+- Check PvP and arrow sync with three peers, on Windows, at 60 FPS and under packet loss.
+  [Checkpoint](handoff/pvp.md#pvp-and-arrow-sync-first-stage)
+
 ## Cryonis and chest follow-up
 
 - Build and check both on Windows (two peers), including the follow-up fixes (proxy creation

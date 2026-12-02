@@ -1195,6 +1195,134 @@ static void enemy_test(void) {
     swmp_mock_destroy(mock);
 }
 
+
+static SwmpPlayerHit player_hits[SWMP_MAX_PEERS][4];
+static unsigned player_hit_counts[SWMP_MAX_PEERS];
+#define PLAYER_HIT_CALLBACK(n) \
+    static void player_hit_##n(const SwmpPlayerHit *hit) { \
+        if (player_hit_counts[n] < 4) player_hits[n][player_hit_counts[n]] = *hit; \
+        player_hit_counts[n]++; \
+    }
+PLAYER_HIT_CALLBACK(0)
+PLAYER_HIT_CALLBACK(1)
+PLAYER_HIT_CALLBACK(2)
+
+static void pvp_test(void) {
+    SwmpControl hit = {.player_hit = {.attacker = 1, .target = 2, .element = SWMP_PVP_ELEMENT_FIRE,
+                                      .source = SWMP_PVP_SOURCE_ARROW, .damage = 9,
+                                      .position_mm = {-1041600, 251400, 1812100}}};
+    uint8_t control[SWMP_CONTROL_MAX_SIZE];
+    size_t size;
+    SwmpControl back;
+    CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &hit));
+    CHECK(size == SWMP_PLAYER_HIT_SIZE);
+    CHECK(swmp_control_decode(&back, SWMP_MSG_PLAYER_HIT, control, size));
+    CHECK(back.player_hit.attacker == 1 && back.player_hit.target == 2 && back.player_hit.damage == 9);
+    CHECK(back.player_hit.element == SWMP_PVP_ELEMENT_FIRE && back.player_hit.source == SWMP_PVP_SOURCE_ARROW);
+    CHECK(back.player_hit.position_mm[0] == -1041600 && back.player_hit.position_mm[1] == 251400 &&
+          back.player_hit.position_mm[2] == 1812100);
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_PLAYER_HIT, control, size - 1));
+    control[2] = SWMP_PVP_ELEMENT_COUNT;
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_PLAYER_HIT, control, size));
+    control[2] = SWMP_PVP_ELEMENT_NONE;
+    control[3] = SWMP_PVP_SOURCE_COUNT;
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_PLAYER_HIT, control, size));
+    control[3] = SWMP_PVP_SOURCE_MELEE;
+    control[1] = 1;  // a player does not hit itself
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_PLAYER_HIT, control, size));
+    // A Bomb Arrow's blast carries no damage of its own; a hit without damage or element is nothing.
+    SwmpControl blast = hit;
+    blast.player_hit.damage = 0;
+    blast.player_hit.element = SWMP_PVP_ELEMENT_BLAST;
+    CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &blast));
+    blast.player_hit.element = SWMP_PVP_ELEMENT_NONE;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &blast));
+    blast.player_hit.damage = SWMP_PVP_DAMAGE_MAX + 1;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &blast));
+    blast.player_hit.damage = 4;
+    blast.player_hit.target = SWMP_MAX_PEERS;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &blast));
+
+    uint8_t packet[SWMP_PACKET_HEADER_SIZE];
+    SwmpPacketHeader h = {.version = SWMP_PROTOCOL_VERSION, .type = SWMP_MSG_PLAYER_HIT, .session_id = 1,
+                          .channel = SWMP_CHANNEL_CONTROL};
+    CHECK(swmp_packet_encode(packet, sizeof packet, &h) == SWMP_PACKET_OK);
+    h.channel = SWMP_CHANNEL_STATE;
+    CHECK(swmp_packet_encode(packet, sizeof packet, &h) == SWMP_PACKET_BAD_CHANNEL);
+
+    // A host and two clients. The host's position batches carry its PvP option; hits pass only while it is on.
+    SwmpMock *mock = swmp_mock_create();
+    CHECK(mock);
+    if (!mock) return;
+    SwmpLobby lobbies[3];
+    void (*callbacks[3])(const SwmpPlayerHit *) = {player_hit_0, player_hit_1, player_hit_2};
+    for (unsigned i = 0; i < 3; i++) {
+        swmp_lobby_init(&lobbies[i], swmp_mock_transport(mock, i));
+        lobbies[i].player_hit_received = callbacks[i];
+    }
+    SwmpLobby *host = &lobbies[0];
+    CHECK(swmp_lobby_host(host, &local_build, "Host", NULL, 0x5252));
+    swmp_lobby_poll(host, 0);
+    for (unsigned i = 1; i < 3; i++) {
+        char name[SWMP_PLAYER_NAME_SIZE];
+        snprintf(name, sizeof name, "Link %u", i);
+        CHECK(swmp_lobby_join(&lobbies[i], &local_build, name, NULL, host->invite, 0));
+        swmp_lobby_poll(&lobbies[i], 0);
+    }
+    swmp_lobby_poll(host, 0);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 0);
+    swmp_lobby_poll(host, 0);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 0);
+    CHECK(swmp_session_peer_count(&lobbies[2].session) == 3);
+    CHECK(!swmp_lobby_send_player_hit(&lobbies[1], &hit.player_hit));  // off until the host says otherwise
+
+    SwmpPlayerSnapshot position = {.area_id = 1};
+    host->pvp = true;
+    lobbies[1].pvp = true;  // a client's own value is not sent: only the host's batch sets it
+    swmp_lobby_send_state(&lobbies[1], &position, NULL, 100);
+    swmp_lobby_poll(host, 100);
+    CHECK(host->pvp);
+    swmp_lobby_send_state(host, &position, NULL, 100);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 101);
+    CHECK(lobbies[1].pvp && lobbies[2].pvp);
+
+    CHECK(swmp_lobby_send_player_hit(&lobbies[1], &hit.player_hit));
+    swmp_lobby_poll(host, 110);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 110);
+    CHECK(player_hit_counts[0] == 1 && player_hits[0][0].attacker == 1 && player_hits[0][0].target == 2);
+    CHECK(player_hit_counts[2] == 1 && player_hits[2][0].damage == 9 &&
+          player_hits[2][0].element == SWMP_PVP_ELEMENT_FIRE && player_hits[2][0].position_mm[1] == 251400);
+    CHECK(player_hit_counts[1] == 0);  // the attacker found its own hit
+    // A client cannot report another peer's hit.
+    SwmpControl forged = hit;
+    forged.player_hit.attacker = 1;
+    forged.player_hit.target = 0;
+    CHECK(raw_control(&lobbies[2].transport, lobbies[2].links[0].connection, SWMP_MSG_PLAYER_HIT, 2,
+                      host->session.session_id, 100, &forged));
+    swmp_lobby_poll(host, 111);
+    CHECK(player_hit_counts[0] == 1);
+    // The host's own hit reaches every client.
+    SwmpPlayerHit own = {.target = 1, .source = SWMP_PVP_SOURCE_MELEE, .damage = 5};
+    CHECK(swmp_lobby_send_player_hit(host, &own));
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 112);
+    CHECK(player_hit_counts[1] == 1 && player_hits[1][0].attacker == 0 && player_hits[1][0].damage == 5);
+    CHECK(player_hit_counts[2] == 2 && player_hits[2][1].target == 1);
+
+    // The host turns PvP off: its next batch tells the clients, and it passes no hit on.
+    host->pvp = false;
+    swmp_lobby_send_state(host, &position, NULL, 200);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 201);
+    CHECK(!lobbies[1].pvp && !lobbies[2].pvp);
+    CHECK(!swmp_lobby_send_player_hit(&lobbies[1], &hit.player_hit));
+    forged.player_hit.attacker = 2;
+    CHECK(raw_control(&lobbies[2].transport, lobbies[2].links[0].connection, SWMP_MSG_PLAYER_HIT, 2,
+                      host->session.session_id, 101, &forged));
+    swmp_lobby_poll(host, 202);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 202);
+    CHECK(player_hit_counts[0] == 1 && player_hit_counts[1] == 1);
+    swmp_mock_destroy(mock);
+}
+
 int main(void) {
     packet_test();
     snapshot_test();
@@ -1206,6 +1334,7 @@ int main(void) {
     lobby_edge_test();
     lobby_backpressure_test();
     enemy_test();
+    pvp_test();
     mock_test();
     if (failures) {
         fprintf(stderr, "multiplayer core: %d failure(s)\n", failures);

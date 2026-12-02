@@ -219,8 +219,10 @@ bool swmp_gear_catalog(const uint8_t *src, size_t size, SwmpGearCatalog *out) {
             !strncmp(name, "Obj_Pot", 7);
         bool bomb = !strncmp(name, "RemoteBomb", 10) && !strcmp(profile, "PlayerItem");
         bool material = !strcmp(profile, "Item") || !strcmp(profile, "CapturedActor");
+        // A fired arrow is shown to the other peers as an item, from its flight to where it lands.
+        bool arrow = swmp_arrow_kind(name) != SWMP_ARROW_NONE && !strcmp(profile, "Bullet");
         if (gear ? strcmp(profile, gear_families[swmp_gear_family(gear)].profile) :
-            !material && !prop && !bomb && !swmp_ice_block(name)) continue;
+            !material && !prop && !bomb && !arrow && !swmp_ice_block(name)) continue;
         const char *folder = actor_string(&b, &t, actor, "bfres");
         const char *model = actor_string(&b, &t, actor, "mainModel");
         SwmpGearModel *asset = &out->models[out->count];
@@ -234,9 +236,13 @@ bool swmp_gear_catalog(const uint8_t *src, size_t size, SwmpGearCatalog *out) {
         memcpy(asset->model, model, strlen(model) + 1);
         const char *elink = actor_string(&b, &t, actor, "elink");
         SwmpGearFamily family = swmp_gear_family(gear);
+        // An arrow's alias plays its flight and impact effects from the arrow's own ELink user.
         if ((family == SWMP_GEAR_FAMILY_SWORD || family == SWMP_GEAR_FAMILY_LSWORD ||
-             family == SWMP_GEAR_FAMILY_SPEAR) && resource_name(elink, sizeof asset->elink))
+             family == SWMP_GEAR_FAMILY_SPEAR || arrow) && resource_name(elink, sizeof asset->elink))
             memcpy(asset->elink, elink, strlen(elink) + 1);
+        const uint8_t *attack = field(&b, t.keys, actor, "attackPower", INT);
+        int32_t power = attack ? (int32_t)read32(attack) : 0;
+        asset->attack = power > 0 && power <= UINT16_MAX ? (uint16_t)power : 0;
         out->count++;
     }
     qsort(out->models, out->count, sizeof out->models[0], compare_gear_models);
@@ -1163,6 +1169,28 @@ SwmpBombShape swmp_bomb_shape(const char *actor) {
 
 bool swmp_ice_block(const char *actor) {
     return actor && !strcmp(actor, "Obj_IceMakerBlock");
+}
+
+SwmpArrow swmp_arrow_kind(const char *actor) {
+    for (unsigned i = SWMP_ARROW_NORMAL; actor && i < SWMP_ARROW_COUNT; i++)
+        if (!strcmp(actor, swmp_gear_assets[SWMP_ARROW_ASSET_BASE + i].model_user)) return (SwmpArrow)i;
+    return SWMP_ARROW_NONE;
+}
+
+SwmpPvpElement swmp_rod_bullet_element(const char *actor) {
+    if (!actor) return SWMP_PVP_ELEMENT_NONE;
+    if (!strncmp(actor, "FireRodLv", 9)) return SWMP_PVP_ELEMENT_FIRE;
+    if (!strncmp(actor, "IceRodLv", 8)) return SWMP_PVP_ELEMENT_ICE;
+    if (!strncmp(actor, "ThunderRodLv", 12)) return SWMP_PVP_ELEMENT_SHOCK;
+    return SWMP_PVP_ELEMENT_NONE;
+}
+
+bool swmp_magic_rod(uint16_t gear) {
+    // Meteor, Blizzard and Thunderstorm Rods, then the Fire, Ice and Lightning Rods.
+    static const uint16_t rods[] = {48, 49, 50, 60, 61, 62};
+    for (unsigned i = 0; i < sizeof rods / sizeof *rods; i++)
+        if (gear == SWMP_GEAR_ID(SWORD, rods[i])) return true;
+    return false;
 }
 
 bool swmp_bomb_hold_action(SwmpProxyAction action) {

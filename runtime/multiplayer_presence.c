@@ -133,6 +133,10 @@ typedef struct {
     float last_pos[3];
     // A Cryonis pillar, and whether the native manager still lists it this update.
     bool ice, listed;
+    // An arrow Link shot. PvP tests its flight from hit_from each update; hit_peers are the players it hit.
+    SwmpArrow arrow;
+    float hit_from[3], step[3];  // step: its last move in one update
+    uint8_t hit_peers;
 } LocalItem;
 
 typedef struct {
@@ -148,6 +152,9 @@ typedef struct {
     float blast_pos[3];
     uint64_t held_at;  // Link last held this stock bomb
     ItemRef ref;
+    // A peer's fired arrow: its alias plays the arrow's flight effect, and its impact where it burst.
+    SwmpArrow arrow;
+    EffectHandle effect;
     // A peer's Cryonis pillar stays where it rose. Once it breaks here it is not shown again, and
     // until claim_until this player asks the owner to break the original at placed_pos.
     bool ice, broken;
@@ -185,6 +192,8 @@ static uint64_t item_storage[SWMP_ITEM_SLOTS], explosion_storage[SWMP_ITEM_SLOTS
 static RemoteItem remote_items[SWMP_MAX_PEERS][SWMP_ITEM_SLOTS];
 static Explosion explosions[SWMP_MAX_PEERS][SWMP_ITEM_SLOTS];
 static uint64_t local_detonated_at;
+// The host's PvP option this update: players can hurt each other (update_pvp).
+static bool pvp_on;
 // Peers' blasts that played here. The bomb's owner reports the damage its blast did to enemies, so the damage
 // enemies take here near one of these is not reported (see update_enemies).
 typedef struct {
@@ -199,6 +208,13 @@ static const uint64_t creation_defer_ns = UINT64_C(5000000000);
 static SwmpBombShape local_bomb_shape;
 static LocalItem local_items[SWMP_ITEM_SLOTS];
 static uint16_t next_item_instance;
+// The arrow on Link's bow string this update and the last, and the ones that left it: a shot, or a cancel that
+// deletes the arrow. One that gets away from Link was shot (observe_fired_arrows).
+static ItemRef local_bow_arrow, last_bow_arrow;
+static struct {
+    ItemRef ref;
+    uint64_t at;
+} released_arrows[4];
 static uint64_t local_pouch_at;
 // The discard job can complete on a different guest thread.
 static pthread_mutex_t item_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -245,6 +261,8 @@ static struct {
     uint8_t dye[SWMP_ARMOR_SLOTS];
 } local_armor;
 
+static void pvp_reset(void);
+
 RT_ON_RESET(multiplayer_presence_reset) {
     storage = lobby_generation = 0;
     local_context = local_actor = 0;
@@ -287,6 +305,7 @@ RT_ON_RESET(multiplayer_presence_reset) {
     memset(take_actors, 0, sizeof take_actors);
     take_intent = pending_take = (NativeTake){0};
     pickup_at = 0;
+    pvp_reset();
 }
 
 static bool guest_range(uint64_t addr, size_t size) {
@@ -1485,6 +1504,8 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
     if (shield) sample.shield_animation = sample_shield_animation(cpu, shield, heap_size);
     if (bow && bow_holds_arrow(sample.action) && !strcmp(g_game_version, "1.9.0"))
         sample.nocked_arrow = sample_arrow(bow, heap_size, p, &sample);
+    // The arrow on the bow string. A shot releases this same actor into its flight (observe_fired_arrows).
+    local_bow_arrow = bow && !strcmp(g_game_version, "1.9.0") ? item_ref(LD64(bow + 0x88), heap_size) : (ItemRef){0};
     // The aiming camera moves independently of the stored orbit camera. The arrow's
     // forward axis follows the actual aim. Carry that elevation through the release.
     if ((sample.action == SWMP_PROXY_BOW_AIM || sample.action == SWMP_PROXY_BOW_WALK_AIM) && sample.nocked_arrow)
@@ -1685,8 +1706,8 @@ static void mark_exploded(LocalItem *item, uint64_t now, SwmpPlayerSnapshot *sam
     item->pose.collectible = false;
     item->pose.carried_for = 0;
     sample_exploded(item, sample, i);
-    LOG("[multiplayer] local %s %u %s\n", item->ice ? "Cryonis pillar" : "Remote Bomb", item->instance,
-        item->ice ? "broke" : "detonated");
+    LOG("[multiplayer] local %s %u %s\n", item->ice ? "Cryonis pillar" : item->arrow ? "arrow" : "Remote Bomb",
+        item->instance, item->ice ? "broke" : item->arrow ? "burst" : "detonated");
 }
 
 static bool active_actor(uint64_t actor);
@@ -1712,6 +1733,65 @@ static void observe_ice_blocks(Cpu *cpu, uint64_t now) {
     }
 }
 
+static uint64_t resolve_item(Cpu *scratch, uint64_t addr, ItemRef ref) {
+    memset((void *)(uintptr_t)addr, 0, SLOT_SIZE);
+    ST64(addr + INDEX_OFFSET, ref.unit);
+    ST32(addr + INDEX_OFFSET + 8, ref.id);
+    uint64_t actor = resolve(scratch, addr);
+    call(scratch, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+    return actor && !(LD32(actor + 0x78) & 1) ? actor : 0;
+}
+
+// A shot leaves the arrow actor flying; a cancel or a change of arrow deletes it. An arrow that left the string
+// and got 2 m from Link within a second was shot: it is published as an item, so the other peers see its flight
+// and where it lands, and PvP tests what it passes through (test_arrow_hits).
+static const float arrow_shot_m = 2.0f;
+static const uint64_t arrow_shot_ns = UINT64_C(1000000000);
+
+static void observe_fired_arrows(Cpu *scratch, uint64_t addr, const SwmpPlayerSnapshot *sample, uint64_t now) {
+    if (last_bow_arrow.unit && !same_item(last_bow_arrow, local_bow_arrow)) {
+        unsigned oldest = 0;
+        for (unsigned i = 1; i < sizeof released_arrows / sizeof *released_arrows; i++)
+            if (released_arrows[i].at < released_arrows[oldest].at) oldest = i;
+        released_arrows[oldest].ref = last_bow_arrow;
+        released_arrows[oldest].at = now;
+    }
+    last_bow_arrow = local_bow_arrow;
+    uint64_t heap_size = kernel_heap_size();
+    float link[3];
+    for (unsigned axis = 0; axis < 3; axis++) link[axis] = sample->position_mm[axis] / 1000.0f;
+    for (unsigned i = 0; i < sizeof released_arrows / sizeof *released_arrows; i++) {
+        ItemRef ref = released_arrows[i].ref;
+        if (!ref.unit) continue;
+        uint64_t actor = now - released_arrows[i].at < arrow_shot_ns ? resolve_item(scratch, addr, ref) : 0;
+        SwmpArrow kind = actor && LD8(actor + 0x64) == 1 ? swmp_arrow_kind(actor_name(actor, heap_size)) : SWMP_ARROW_NONE;
+        if (!kind) {
+            released_arrows[i].ref = (ItemRef){0};
+            continue;
+        }
+        float pos[3], distance_sq = 0;
+        for (unsigned axis = 0; axis < 3; axis++) {
+            memcpy(&pos[axis], (const void *)(uintptr_t)(actor + 0x398 + 16 * axis + 12), sizeof pos[axis]);
+            distance_sq += (pos[axis] - link[axis]) * (pos[axis] - link[axis]);
+        }
+        if (!valid_position(pos) || distance_sq < arrow_shot_m * arrow_shot_m) continue;
+        released_arrows[i].ref = (ItemRef){0};
+        LocalItem *item = observe_item(ref, now, false, false);
+        if (!item || item->arrow) continue;
+        item->arrow = kind;
+        memcpy(item->hit_from, link, sizeof item->hit_from);
+        item->hit_from[1] += 1.4f;  // about where the bow released it
+        LOG("[multiplayer] local %s %u shot\n", actor_name(actor, heap_size), item->instance);
+    }
+}
+
+// Fire, Ice, Shock and Bomb Arrows burst where they land: the other peers play the burst once.
+static bool arrow_bursts(SwmpArrow arrow) {
+    return arrow == SWMP_ARROW_FIRE || arrow == SWMP_ARROW_ICE || arrow == SWMP_ARROW_SHOCK || arrow == SWMP_ARROW_BOMB;
+}
+
+static void test_arrow_hits(Cpu *cpu, LocalItem *item, const float *pos, uint64_t now);
+
 static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_GEAR_SLOTS],
                          bool changed, uint64_t now, SwmpPlayerSnapshot *sample) {
     ItemRef observed[SWMP_ITEM_SLOTS];
@@ -1724,7 +1804,11 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
     observe_drops = player != 0;
     pthread_mutex_unlock(&item_lock);
 
-    if (changed) memset(local_items, 0, sizeof local_items);
+    if (changed) {
+        memset(local_items, 0, sizeof local_items);
+        memset(released_arrows, 0, sizeof released_arrows);
+        last_bow_arrow = (ItemRef){0};
+    }
     if (!player) return;
     uint64_t heap_size = kernel_heap_size();
     uint64_t container = pouch_container(player, heap_size);
@@ -1754,6 +1838,7 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
     Cpu scratch = *cpu;
     scratch.sp -= SLOT_SIZE;
     uint64_t addr = scratch.sp;
+    observe_fired_arrows(&scratch, addr, sample, now);
     for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++) {
         LocalItem *item = &local_items[i];
         if (!item->ref.unit) continue;
@@ -1775,8 +1860,10 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
             if (!item->discarded) *item = (LocalItem){0};
             continue;
         }
-        bool explode = item->pose.model && ((item->bomb && detonating) || item->ice);
+        // An Elemental or Bomb Arrow's actor goes away where it burst.
+        bool explode = item->pose.model && ((item->bomb && detonating) || item->ice || arrow_bursts(item->arrow));
         if (!heap_object(item->ref.unit, heap_size, 0x50)) {
+            if (item->arrow) test_arrow_hits(&scratch, item, NULL, now);
             if (explode) mark_exploded(item, now, sample, i);
             else *item = (LocalItem){0};
             continue;
@@ -1787,6 +1874,7 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
         uint64_t actor = resolve(&scratch, addr);
         if (!actor || LD32(actor + 0x78) & 1 ||
             (explode && item->bomb && heap_object(actor, heap_size, 0x51c) && (LD32(actor + 0x518) & 0x20))) {
+            if (item->arrow) test_arrow_hits(&scratch, item, NULL, now);
             if (explode) mark_exploded(item, now, sample, i);
             else *item = (LocalItem){0};
         } else if (heap_object(actor, heap_size, 0x3c8) && LD8(actor + 0x64) == 1) {
@@ -1808,6 +1896,7 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
                 valid &= fabsf(offset[axis]) <= INT16_MAX;
             }
             for (unsigned n = 0; n < 12; n++) valid &= isfinite(matrix[n]);
+            bool burst = false;
             if (valid) {
                 SwmpItemPose *pose = &sample->items[i];
                 pose->model = id;
@@ -1820,6 +1909,12 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
                 // Peers carry a bomb through the owner instead of collecting it.
                 pose->collectible = !item->bomb && !item->ice && pose->released && equipment_pickups_available() &&
                     (item->discarded || released_item_settled(&scratch, item, actor, pos, now, weapon));
+                if (item->arrow) {
+                    // Peers see a landed arrow but do not collect it. An elemental one bursts as it comes to rest,
+                    // though its native actor may stay burning for a while.
+                    burst = arrow_bursts(item->arrow) && pose->collectible;
+                    pose->collectible = false;
+                }
                 if (item->held) {
                     item->resting_at = 0;
                     item->settled = false;
@@ -1829,10 +1924,12 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
                 else matrix_turns(matrix, 0, pose->rotation);
                 item->pose = *pose;
                 memcpy(item->last_pos, pos, sizeof item->last_pos);
+                if (item->arrow) test_arrow_hits(&scratch, item, pos, now);
             } else {
                 item->resting_at = 0;
                 item->settled = false;
             }
+            if (burst) mark_exploded(item, now, sample, i);
         }
         call(&scratch, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
     }
@@ -2438,10 +2535,10 @@ static bool active_actor(uint64_t actor) {
 // The stock bomb's ELink user plays the blue blast as Chemical_Explosion. Its assets take their emitter
 // matrix from the event, which the native chemical reaction places after emitting. Without that matrix
 // the emitters stay at the origin with zero scale. Like BombExplode, hide the bomb's model.
-static bool play_bomb_blast(Cpu *source, uint64_t actor, const float position[3]) {
+static bool place_effect(Cpu *source, uint64_t actor, const char *key, const float position[3], bool hide) {
     if (!g_site.mp_effect_matrix || !heap_object(actor, kernel_heap_size(), 0x570)) return false;
     EffectHandle effect = {0};
-    update_effect(source, actor, &effect, "Chemical_Explosion");
+    update_effect(source, actor, &effect, key);
     if (!effect.event) return false;
     Cpu cpu = *source;
     cpu.sp -= 0x60;
@@ -2457,8 +2554,25 @@ static bool play_bomb_blast(Cpu *source, uint64_t actor, const float position[3]
     };
     memcpy((void *)(uintptr_t)matrix, placement, sizeof placement);
     call(&cpu, g_site.mp_effect_matrix, handle, matrix, 0);
-    ST32(actor + 0x518, LD32(actor + 0x518) | 0x20);
+    if (hide) ST32(actor + 0x518, LD32(actor + 0x518) | 0x20);
     return true;
+}
+
+static bool play_burst(Cpu *source, uint64_t actor, const char *key, const float position[3]) {
+    return place_effect(source, actor, key, position, true);
+}
+
+static bool play_bomb_blast(Cpu *source, uint64_t actor, const float position[3]) {
+    return play_burst(source, actor, "Chemical_Explosion", position);
+}
+
+// A peer's Elemental or Bomb Arrow burst where it landed. Its ELink user has the native chemical effects, which
+// take their matrix from the event like the bomb's blast. Only the effect plays here: the arrow's owner finds the
+// players it hit (PvP), so nothing here hurts Link.
+static bool play_arrow_burst(Cpu *source, uint64_t actor, SwmpArrow arrow, const float position[3]) {
+    const char *key = arrow == SWMP_ARROW_FIRE ? "Chemical_Fire" : arrow == SWMP_ARROW_ICE ? "Chemical_IceMagic" :
+        arrow == SWMP_ARROW_SHOCK ? "Chemical_Electricity" : arrow == SWMP_ARROW_BOMB ? "Chemical_Explosion" : NULL;
+    return key && play_burst(source, actor, key, position);
 }
 
 // Start a requested blast and leave it to the game, which removes the bullet after it explodes.
@@ -2476,7 +2590,7 @@ static void update_explosion(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now) {
     }
 }
 
-// The owner's bomb detonated. The native Explode bullet damages and knocks back the local Link
+// The owner's bomb detonated. With PvP, the native Explode bullet damages and knocks back the local Link
 // and the local world inside its radius. The blast plays on the stock bomb. A bomb that was still
 // the held alias, which has no bomb ELink user, is replaced by a stock bomb for the blast.
 static void explode_remote_bomb(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now, uint64_t context,
@@ -2501,6 +2615,13 @@ static void explode_remote_bomb(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now
     memcpy(slot->blast_pos, target->position, sizeof slot->blast_pos);
     Explosion *blast = &explosions[peer][i];
     if (blast->requested) return;
+    if (!pvp_on) {
+        // Without PvP another player's blast does not hurt Link: only the sphere plays here. The owner reports
+        // the damage its blast did to enemies, and the host takes all of it, since its copy took none here.
+        LOG("[multiplayer] remote Remote Bomb %u from peer %u exploded at %.1f, %.1f, %.1f (no player damage)\n",
+            pose->instance, peer, at.position[0], at.position[1], at.position[2]);
+        return;
+    }
     if (!explosion_storage[i]) explosion_storage[i] = actor_slots_alloc();
     if (!explosion_storage[i]) return;
     if (request_actor(cpu, explosion_storage[i] + peer * SLOT_SIZE, context, &at, "Explode", 0)) {
@@ -2690,6 +2811,7 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
         uint64_t addr = item_storage[i] + peer * SLOT_SIZE;
         bool bomb = model && !granted && swmp_bomb_shape(model->name) != SWMP_BOMB_NONE;
         bool ice = model && !granted && swmp_ice_block(model->name);
+        SwmpArrow arrow = model && !granted ? swmp_arrow_kind(model->name) : SWMP_ARROW_NONE;
         if (slot->broken) {
             // A broken pillar is not shown again while its owner still publishes it.
             if (pose && pose->model == slot->model && pose->instance == slot->instance) continue;
@@ -2729,7 +2851,8 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
             if (slot->blast && slot->retained) {
                 uint64_t actor = resolve(cpu, addr);
                 if (active_actor(actor)) {
-                    play_bomb_blast(cpu, actor, slot->blast_pos);
+                    if (slot->arrow) play_arrow_burst(cpu, actor, slot->arrow, slot->blast_pos);
+                    else play_bomb_blast(cpu, actor, slot->blast_pos);
                     slot->blast = false;
                     slot->deadline = now + bomb_effect_ns;
                 } else if (now >= slot->deadline) {
@@ -2751,13 +2874,36 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
             if (context) explode_remote_bomb(cpu, peer, i, now, context, &target, pose);
             continue;
         }
+        if (arrow && pose->exploded) {
+            // The owner's arrow burst. This copy plays the burst where it is, then goes with the native effect.
+            bool same = slot->model == pose->model && slot->instance == pose->instance;
+            bool shown = false;
+            if (same && slot->retained && context) {
+                uint64_t actor = resolve(cpu, addr);
+                shown = active_actor(actor) && play_arrow_burst(cpu, actor, arrow, target.position);
+                call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+            }
+            if (slot->model && !shown) release_actor(cpu, addr, slot->retained);
+            // A short flight can burst before this copy appeared: an alias plays the burst once it is ready.
+            bool requested = !shown && context && g_site.mp_effect_matrix &&
+                request_actor(cpu, addr, context, &target, model->actor, 0);
+            LOG("[multiplayer] remote %s %u from peer %u burst at %.1f, %.1f, %.1f%s\n", model->name,
+                pose->instance, peer, target.position[0], target.position[1], target.position[2],
+                shown ? "" : requested ? " (on a new copy)" : " (not shown)");
+            *slot = (RemoteItem){.model = pose->model, .instance = pose->instance, .arrow = arrow, .exploded = true,
+                                 .retained = shown, .blast = requested,
+                                 .deadline = now + (shown ? bomb_effect_ns : request_ns)};
+            memcpy(slot->blast_pos, target.position, sizeof slot->blast_pos);
+            continue;
+        }
         // The owner's snapshot can remove the item before the reliable grant arrives.
         if (awaiting_take && !granted && (!model || slot->instance != pose->instance || slot->model != pose->model))
             continue;
         // A released bomb is the stock actor, so Link can pick it up and throw it. Its physics
         // body ignores the moves that follow the owner's hands, so a held bomb uses the alias.
         // The owner reports the bomb Link carries as held, and Link keeps his stock actor.
-        bool native = model && (pose->released || (bomb && slot->carried)) &&
+        // A peer's arrow is its passive alias: Link does not collect it, and it hurts nothing here.
+        bool native = model && !arrow && (pose->released || (bomb && slot->carried)) &&
             (bomb || ice || (g_site.mp_take_material && equipment_pickups_available() &&
             ((slot->native && slot->model == pose->model) || pickup_item(pose->model) >= 0)));
         if (slot->model && (!model || slot->model != pose->model || slot->instance != pose->instance ||
@@ -2782,8 +2928,8 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
                 target.roll = ice ? 0 : pose->rotation[2] * (pi / 32768.0f);
             }
             if (request_actor(cpu, addr, context, &target, native ? model->name : model->actor, 0)) {
-                *slot = (RemoteItem){.model = pose->model, .instance = pose->instance,
-                                     .native = native, .bomb = bomb, .ice = ice, .deadline = now + request_ns};
+                *slot = (RemoteItem){.model = pose->model, .instance = pose->instance, .native = native,
+                                     .bomb = bomb, .ice = ice, .arrow = arrow, .deadline = now + request_ns};
                 memcpy(slot->placed_pos, target.position, sizeof slot->placed_pos);
                 continue;
             }
@@ -2836,6 +2982,9 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
                 if (slot->native && !slot->bomb)
                     set_take_actor(peer, i, (TakeActor){.ref = item_ref(actor, kernel_heap_size()),
                         .model = slot->model, .instance = slot->instance, .collectible = pose->collectible});
+                // An Elemental or Ancient Arrow flies with its native flight effect. The arrow's deletion ends it.
+                if (!slot->visible && slot->arrow > SWMP_ARROW_NORMAL && slot->arrow != SWMP_ARROW_BOMB)
+                    update_effect(cpu, actor, &slot->effect, "Shot");
                 if (!slot->visible) LOG("[multiplayer] remote %sitem %s ready for peer %u\n",
                     slot->native ? "native " : "", model->name, peer);
                 slot->visible = true;
@@ -4663,6 +4812,448 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     }
 }
 
+
+// ---- PvP (1.9.0, the host's "Players can damage each other"). The attacker's game finds its hits on the other
+// players' remote Links: a weapon swing (while its native trail plays), an arrow it shot, a magic rod's bullet. It
+// sends each hit through the host, and the target's own game applies it to its Link natively: the damage and flinch
+// through Link's damage component, and an element through the burst an elemental Chuchu leaves (fire, ice, shock).
+// The other peers show the element on the target's remote Link. Without PvP nothing a peer does hurts Link: there is
+// no detection, the host passes no hit on, and another player's bomb plays its blast without the Explode bullet.
+
+// A remote Link's body: a capsule over the snapshot position. The proxy's target capsule is 0.35 m wide.
+static const float pvp_body_low = 0.25f, pvp_body_high = 1.55f, pvp_body_radius = 0.45f;
+// A swing reaches this far from the hand: one-handed, two-handed, spear.
+static const float pvp_reach[SWMP_GEAR_FAMILY_COUNT] = {
+    [SWMP_GEAR_FAMILY_SWORD] = 1.1f, [SWMP_GEAR_FAMILY_LSWORD] = 1.5f, [SWMP_GEAR_FAMILY_SPEAR] = 2.0f,
+};
+// A target is hit at most this often, whatever hits it.
+static const uint64_t pvp_hit_gap_ns = UINT64_C(250000000);
+// A hit that arrives while Link cannot take it (paused, in an event) waits this long.
+static const uint64_t pvp_pending_ns = UINT64_C(10000000000);
+// An element's burst hits Link first: the weapon's damage would start his invincibility and the burst would not burn,
+// freeze or shock him. The damage follows once he can take it again.
+static const uint64_t pvp_element_damage_ns = UINT64_C(1500000000);
+// How long the other peers show a hit's element on the target's remote Link.
+static const uint64_t pvp_effect_ns = UINT64_C(3000000000);
+// A rod's bullet is Link's when it appears this close to him while he holds a rod. It is followed this long.
+static const float pvp_rod_spawn_m = 6.0f;
+static const uint64_t pvp_rod_life_ns = UINT64_C(6000000000);
+
+enum { PVP_BULLETS = 8, PVP_PENDING = 8, PVP_BURSTS = SWMP_MAX_PEERS };
+
+static struct {
+    uint8_t swing_hits;           // the targets this swing already hit
+    uint8_t swing_activation;     // the clip instance of that swing
+    bool swinging;
+    float hand[3];                // the weapon hand at the last update of the swing
+    uint64_t last_hit[SWMP_MAX_PEERS];
+    uint16_t bow_attack;          // the equipped bow's attack, for the arrows it shot
+    struct {
+        ItemRef ref;
+        SwmpPvpElement element;
+        float from[3], step[3];
+        uint8_t hit_peers;
+        uint64_t seen_at;
+    } bullets[PVP_BULLETS];
+    struct {
+        SwmpPlayerHit hit;
+        uint64_t at, damage_at;  // damage_at: an element's burst played, the damage comes then
+    } pending[PVP_PENDING];
+    uint64_t burst_storage;
+    Explosion bursts[PVP_BURSTS];
+    struct {
+        EffectHandle effect;
+        uint64_t generation, until;
+    } shown[SWMP_MAX_PEERS];
+} pvp;
+
+static void pvp_reset(void) {
+    pvp_on = false;
+    memset(&pvp, 0, sizeof pvp);
+    memset(released_arrows, 0, sizeof released_arrows);
+    local_bow_arrow = last_bow_arrow = (ItemRef){0};
+}
+
+// The closest points of segments a0-a1 and b0-b1: the squared distance, and the point on a.
+static float segment_distance_sq(const float a0[3], const float a1[3], const float b0[3], const float b1[3],
+                                 float closest[3]) {
+    float d1[3], d2[3], r[3];
+    for (unsigned i = 0; i < 3; i++) d1[i] = a1[i] - a0[i], d2[i] = b1[i] - b0[i], r[i] = a0[i] - b0[i];
+    float a = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2], e = d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2];
+    float f = d2[0] * r[0] + d2[1] * r[1] + d2[2] * r[2];
+    float sa = 0, tb = 0;
+    if (a <= 1e-8f && e <= 1e-8f) {
+        sa = tb = 0;
+    } else if (a <= 1e-8f) {
+        tb = fminf(fmaxf(f / e, 0), 1);
+    } else {
+        float c = d1[0] * r[0] + d1[1] * r[1] + d1[2] * r[2];
+        if (e <= 1e-8f) {
+            sa = fminf(fmaxf(-c / a, 0), 1);
+        } else {
+            float b = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2], denom = a * e - b * b;
+            sa = denom > 1e-8f ? fminf(fmaxf((b * f - c * e) / denom, 0), 1) : 0;
+            tb = (b * sa + f) / e;
+            if (tb < 0) tb = 0, sa = fminf(fmaxf(-c / a, 0), 1);
+            else if (tb > 1) tb = 1, sa = fminf(fmaxf((b - c) / a, 0), 1);
+        }
+    }
+    float distance_sq = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        float pa = a0[i] + d1[i] * sa, pb = b0[i] + d2[i] * tb;
+        closest[i] = pa;
+        distance_sq += (pa - pb) * (pa - pb);
+    }
+    return distance_sq;
+}
+
+// The first shown remote Link outside skip whose body the segment passes within reach of, or -1.
+static int pvp_target(const float from[3], const float to[3], float reach, uint8_t skip, float at[3]) {
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        const Placeholder *slot = &slots[peer];
+        if (!slot->generation || !slot->visible || !slot->proxy || (skip & (1u << peer))) continue;
+        const float *feet = slot->applied.position;
+        float low[3] = {feet[0], feet[1] + pvp_body_low, feet[2]}, high[3] = {feet[0], feet[1] + pvp_body_high, feet[2]};
+        float radius = pvp_body_radius + reach;
+        if (segment_distance_sq(from, to, low, high, at) <= radius * radius) return peer;
+    }
+    return -1;
+}
+
+static void send_pvp_hit(Cpu *cpu, uint8_t target, SwmpPvpElement element, SwmpPvpSource source, unsigned damage,
+                         const float at[3], uint64_t now);
+
+// An arrow Link shot passes from where it was last update to pos. One that went (it stuck in something, or burst)
+// passes pos == NULL: it may have hit within the step after its last sample.
+static void test_arrow_hits(Cpu *cpu, LocalItem *item, const float *pos, uint64_t now) {
+    float end[3];
+    for (unsigned axis = 0; axis < 3; axis++) end[axis] = pos ? pos[axis] : item->hit_from[axis] + item->step[axis];
+    if (pvp_on && item->arrow) {
+        float at[3];
+        int peer = pvp_target(item->hit_from, end, 0.1f, item->hit_peers, at);
+        if (peer >= 0) {
+            item->hit_peers |= 1u << peer;
+            // An arrow does its bow's attack. An Ancient Arrow adds its own; a Bomb Arrow's blast is its damage.
+            static const SwmpPvpElement elements[SWMP_ARROW_COUNT] = {
+                [SWMP_ARROW_FIRE] = SWMP_PVP_ELEMENT_FIRE, [SWMP_ARROW_ICE] = SWMP_PVP_ELEMENT_ICE,
+                [SWMP_ARROW_SHOCK] = SWMP_PVP_ELEMENT_SHOCK, [SWMP_ARROW_BOMB] = SWMP_PVP_ELEMENT_BLAST,
+            };
+            const SwmpGearModel *model = swmp_romfs_gear_model(item->pose.model);
+            unsigned damage = item->arrow == SWMP_ARROW_BOMB ? 0 :
+                (pvp.bow_attack ? pvp.bow_attack : 1) + (item->arrow == SWMP_ARROW_ANCIENT && model ? model->attack : 0);
+            send_pvp_hit(cpu, (uint8_t)peer, elements[item->arrow], SWMP_PVP_SOURCE_ARROW, damage, at, now);
+        }
+    }
+    for (unsigned axis = 0; axis < 3; axis++) {
+        item->step[axis] = pos ? end[axis] - item->hit_from[axis] : 0;
+        item->hit_from[axis] = end[axis];
+    }
+}
+
+// While the weapon's native trail plays, the hand sweeps the blade through what it hits. A new clip instance is a
+// new swing of a combo.
+static void test_swing_hits(Cpu *cpu, uint64_t player, const SwmpPlayerSnapshot *local, const SwmpGearSet *gear,
+                            uint64_t now) {
+    uint64_t heap_size = kernel_heap_size();
+    SwmpGearFamily family = swmp_gear_family(gear->id[SWMP_GEAR_WEAPON]);
+    const float *bone = local->weapon_blur && local->weapon_in_hand && pvp_reach[family] > 0 ?
+        bone_matrix(player, heap_size, WEAPON_R_BONE, "Weapon_R") : NULL;
+    if (!bone) {
+        pvp.swinging = false;
+        return;
+    }
+    float hand[3] = {bone[12], bone[13], bone[14]};
+    if (!pvp.swinging || pvp.swing_activation != local->animation_activation) {
+        pvp.swing_hits = 0;
+        pvp.swing_activation = local->animation_activation;
+        memcpy(pvp.hand, hand, sizeof pvp.hand);
+    }
+    pvp.swinging = true;
+    float link[3];
+    for (unsigned axis = 0; axis < 3; axis++) link[axis] = local->position_mm[axis] / 1000.0f;
+    float reach = pvp_reach[family], at[3];
+    uint8_t skip = pvp.swing_hits;
+    int peer;
+    while ((peer = pvp_target(pvp.hand, hand, reach, skip, at)) >= 0) {
+        skip |= 1u << peer;
+        // The blade reaches from the hand: not a player beyond it from Link.
+        const float *feet = slots[peer].applied.position;
+        float dx = feet[0] - link[0], dz = feet[2] - link[2];
+        if (dx * dx + dz * dz > (reach + 1.2f) * (reach + 1.2f)) continue;
+        pvp.swing_hits |= 1u << peer;
+        const SwmpGearModel *model = swmp_romfs_gear_model(gear->id[SWMP_GEAR_WEAPON]);
+        send_pvp_hit(cpu, (uint8_t)peer, SWMP_PVP_ELEMENT_NONE, SWMP_PVP_SOURCE_MELEE,
+                     model && model->attack ? model->attack : 1, at, now);
+    }
+    memcpy(pvp.hand, hand, sizeof pvp.hand);
+}
+
+typedef struct {
+    float origin[3];
+    uint64_t now, heap_size;
+} RodScan;
+
+static void scan_rod_bullet(uint64_t actor, const char *name, void *context) {
+    RodScan *scan = context;
+    SwmpPvpElement element = swmp_rod_bullet_element(name);
+    if (!element || LD8(actor + 0x64) != 1) return;
+    float pos[3];
+    actor_position(actor, pos);
+    if (distance_sq3(pos, scan->origin) > pvp_rod_spawn_m * pvp_rod_spawn_m) return;
+    ItemRef ref = item_ref(actor, scan->heap_size);
+    if (!ref.unit) return;
+    unsigned free_slot = PVP_BULLETS;
+    for (unsigned i = 0; i < PVP_BULLETS; i++) {
+        if (same_item(pvp.bullets[i].ref, ref)) return;
+        if (!pvp.bullets[i].ref.unit && free_slot == PVP_BULLETS) free_slot = i;
+    }
+    if (free_slot == PVP_BULLETS) return;
+    pvp.bullets[free_slot].ref = ref;
+    pvp.bullets[free_slot].element = element;
+    pvp.bullets[free_slot].hit_peers = 0;
+    pvp.bullets[free_slot].seen_at = scan->now;
+    memcpy(pvp.bullets[free_slot].from, pos, sizeof pos);
+}
+
+// A magic rod's swing fires its elemental bullets (two more for the Lv2 rods). Link's are the ones that appear next
+// to him while he holds a rod; each one is followed until it goes.
+static void test_rod_hits(Cpu *cpu, uint64_t player, const SwmpPlayerSnapshot *local, const SwmpGearSet *gear,
+                          uint64_t now) {
+    uint64_t heap_size = kernel_heap_size();
+    uint16_t weapon = gear->id[SWMP_GEAR_WEAPON];
+    if (swmp_magic_rod(weapon) && local->weapon_in_hand) {
+        RodScan scan = {.now = now, .heap_size = heap_size};
+        for (unsigned axis = 0; axis < 3; axis++) scan.origin[axis] = local->position_mm[axis] / 1000.0f;
+        each_actor(player, heap_size, scan_rod_bullet, &scan);
+    }
+    Cpu scratch = *cpu;
+    scratch.sp -= SLOT_SIZE;
+    const SwmpGearModel *rod = swmp_magic_rod(weapon) ? swmp_romfs_gear_model(weapon) : NULL;
+    for (unsigned i = 0; i < PVP_BULLETS; i++) {
+        if (!pvp.bullets[i].ref.unit) continue;
+        uint64_t actor = now - pvp.bullets[i].seen_at < pvp_rod_life_ns ?
+            resolve_item(&scratch, scratch.sp, pvp.bullets[i].ref) : 0;
+        float pos[3], at[3];
+        if (actor) {
+            actor_position(actor, pos);
+        } else {
+            // It burst on something: it may have hit within the step after its last sample.
+            pvp.bullets[i].ref = (ItemRef){0};
+            for (unsigned axis = 0; axis < 3; axis++) pos[axis] = pvp.bullets[i].from[axis] + pvp.bullets[i].step[axis];
+        }
+        int peer = pvp_target(pvp.bullets[i].from, pos, 0.4f, pvp.bullets[i].hit_peers, at);
+        if (peer >= 0) {
+            pvp.bullets[i].hit_peers |= 1u << peer;
+            send_pvp_hit(cpu, (uint8_t)peer, pvp.bullets[i].element, SWMP_PVP_SOURCE_ROD,
+                         rod && rod->attack ? rod->attack : 1, at, now);
+        }
+        for (unsigned axis = 0; axis < 3; axis++) {
+            pvp.bullets[i].step[axis] = pos[axis] - pvp.bullets[i].from[axis];
+            pvp.bullets[i].from[axis] = pos[axis];
+        }
+    }
+}
+
+static const char *pvp_element_name(uint8_t element) {
+    static const char *const names[SWMP_PVP_ELEMENT_COUNT] = {"", " fire", " ice", " shock", " blast"};
+    return element < SWMP_PVP_ELEMENT_COUNT ? names[element] : "";
+}
+
+static const char *pvp_source_name(uint8_t source) {
+    static const char *const names[SWMP_PVP_SOURCE_COUNT] = {"swing", "arrow", "rod"};
+    return source < SWMP_PVP_SOURCE_COUNT ? names[source] : "?";
+}
+
+static void show_pvp_element(Cpu *cpu, uint8_t peer, uint8_t element, uint64_t now);
+
+static void send_pvp_hit(Cpu *cpu, uint8_t target, SwmpPvpElement element, SwmpPvpSource source, unsigned damage,
+                         const float at[3], uint64_t now) {
+    if (now - pvp.last_hit[target] < pvp_hit_gap_ns) return;
+    if (damage > SWMP_PVP_DAMAGE_MAX) damage = SWMP_PVP_DAMAGE_MAX;
+    SwmpPlayerHit hit = {.target = target, .element = element, .source = source, .damage = (uint16_t)damage};
+    for (unsigned axis = 0; axis < 3; axis++) hit.position_mm[axis] = (int32_t)lroundf(at[axis] * 1000);
+    if (!swmp_m1_send_player_hit(lobby_generation, &hit)) return;
+    pvp.last_hit[target] = now;
+    // The host sends the hit on to the other clients; this game shows its element itself.
+    show_pvp_element(cpu, target, element, now);
+    LOG("[multiplayer] pvp: %s hit peer %u for %u%s at %.1f, %.1f, %.1f\n", pvp_source_name(source), target, damage,
+        pvp_element_name(element), at[0], at[1], at[2]);
+}
+
+// The burst an elemental Chuchu leaves burns, freezes or shocks Link where it appears, as natively. A Bomb Arrow's
+// hit is the Explode bullet. The game removes each once it has played.
+static void request_pvp_burst(Cpu *cpu, uint64_t context, const char *actor, const float at[3], uint64_t now) {
+    if (!pvp.burst_storage) pvp.burst_storage = actor_slots_alloc();
+    for (unsigned i = 0; pvp.burst_storage && i < PVP_BURSTS; i++) {
+        if (pvp.bursts[i].requested) continue;
+        Pose pose = {0};
+        memcpy(pose.position, at, sizeof pose.position);
+        bool requested = request_actor(cpu, pvp.burst_storage + i * SLOT_SIZE, context, &pose, actor, 0);
+        if (requested) pvp.bursts[i] = (Explosion){.requested = true, .deadline = now + request_ns};
+        LOG("[multiplayer] pvp: %s at %.1f, %.1f, %.1f%s\n", actor, at[0], at[1], at[2], requested ? "" : " rejected");
+        return;
+    }
+}
+
+static void update_pvp_bursts(Cpu *cpu, uint64_t now) {
+    for (unsigned i = 0; pvp.burst_storage && i < PVP_BURSTS; i++) {
+        Explosion *burst = &pvp.bursts[i];
+        if (!burst->requested) continue;
+        uint64_t addr = pvp.burst_storage + i * SLOT_SIZE;
+        if (call(cpu, g_site.mp_presence_ready, addr, 0, 0) & 1) {
+            if (retain_actor(cpu, addr)) call(cpu, g_site.actor_index_release, addr + INDEX_OFFSET, 0, 0);
+            call(cpu, g_site.mp_presence_release, addr, 0, 0);
+            *burst = (Explosion){0};
+        } else if (now >= burst->deadline || (call(cpu, g_site.mp_presence_failed, addr, 0, 0) & 1)) {
+            LOG("[multiplayer] pvp: burst %u failed\n", i);
+            release_actor(cpu, addr, false);
+            *burst = (Explosion){0};
+        }
+    }
+}
+
+// Link's damage component (actor +0x840) adds a hit through its own vtable +0x178 (1.9.0 0x7000cc4fbc), as the
+// native damage update does each frame, and Link's damage handling takes the life and plays the reaction in the same
+// frame. Kind 7 with reaction 6 at priority 2 is the native flinch of a melee hit; a lethal hit is his native death.
+static bool damage_link(Cpu *source, uint64_t player, unsigned damage) {
+    uint64_t heap_size = kernel_heap_size();
+    if (strcmp(g_game_version, "1.9.0") || !heap_object(player, heap_size, 0x848)) return false;
+    uint64_t component = LD64(player + 0x840);
+    if (!heap_object(component, heap_size, 0x90) || LD64(component + 0x18) != player) return false;
+    uint64_t vtable = LD64(component);
+    if (!guest_range(vtable, 0x180) || LD64(vtable + 0x178) != UINT64_C(0x7000cc4fbc)) return false;
+    Cpu cpu = *source;
+    cpu.x[0] = component;
+    cpu.x[1] = 7;
+    cpu.x[2] = damage;
+    cpu.x[3] = cpu.x[4] = 0;
+    cpu.x[5] = 6;
+    cpu.x[6] = 2;
+    cpu.x[7] = 1;
+    guest_call(&cpu, LD64(vtable + 0x178));
+    return (cpu.x[0] & 1) != 0;
+}
+
+static void apply_pvp_damage(Cpu *cpu, uint64_t player, const SwmpPlayerHit *hit) {
+    bool damaged = damage_link(cpu, player, hit->damage);
+    LOG("[multiplayer] pvp: peer %u's %s hit Link for %u%s%s\n", hit->attacker, pvp_source_name(hit->source),
+        hit->damage, pvp_element_name(hit->element), damaged ? "" : " (not taken)");
+}
+
+// The element's burst, if any. Returns whether the damage waits for it.
+static bool apply_pvp_element(Cpu *cpu, uint64_t context, const SwmpPlayerSnapshot *local, const SwmpPlayerHit *hit,
+                              uint64_t now) {
+    static const char *const bursts[SWMP_PVP_ELEMENT_COUNT] = {
+        [SWMP_PVP_ELEMENT_FIRE] = "ExpandFireField", [SWMP_PVP_ELEMENT_ICE] = "ExpandIceField",
+        [SWMP_PVP_ELEMENT_SHOCK] = "ExpandElectricField", [SWMP_PVP_ELEMENT_BLAST] = "Explode",
+    };
+    const char *burst = hit->element < SWMP_PVP_ELEMENT_COUNT ? bursts[hit->element] : NULL;
+    float at[3];
+    for (unsigned axis = 0; axis < 3; axis++) {
+        // An element bursts on Link, a blast where the arrow hit.
+        at[axis] = (hit->element == SWMP_PVP_ELEMENT_BLAST ? hit->position_mm[axis] : local->position_mm[axis]) / 1000.0f;
+    }
+    if (hit->element != SWMP_PVP_ELEMENT_BLAST) at[1] += 0.5f;
+    if (!burst || !valid_position(at)) return false;
+    request_pvp_burst(cpu, context, burst, at, now);
+    LOG("[multiplayer] pvp: peer %u's %s hit Link with%s\n", hit->attacker, pvp_source_name(hit->source),
+        pvp_element_name(hit->element));
+    return true;
+}
+
+// The other peers show a hit's element on the target's remote Link with Link's own effects: he burns and is shocked
+// for a while, and the ice bursts on him (Link's native frozen block is not an effect).
+static void show_pvp_element(Cpu *cpu, uint8_t peer, uint8_t element, uint64_t now) {
+    static const char *const keys[SWMP_PVP_ELEMENT_COUNT] = {
+        [SWMP_PVP_ELEMENT_FIRE] = "Chemical_Fire", [SWMP_PVP_ELEMENT_ICE] = "Chemical_IceMagic",
+        [SWMP_PVP_ELEMENT_SHOCK] = "ElectricShock",
+    };
+    const char *key = element < SWMP_PVP_ELEMENT_COUNT ? keys[element] : NULL;
+    Placeholder *slot = &slots[peer];
+    if (!key || !storage || !slot->generation || !slot->visible || !slot->proxy) return;
+    uint64_t addr = storage + peer * SLOT_SIZE, actor = resolve(cpu, addr);
+    if (actor && element == SWMP_PVP_ELEMENT_ICE) {
+        float chest[3];
+        memcpy(chest, slot->applied.position, sizeof chest);
+        chest[1] += 1.0f;
+        place_effect(cpu, actor, key, chest, false);
+    } else if (actor) {
+        if (pvp.shown[peer].generation != slot->generation) pvp.shown[peer].effect = (EffectHandle){0};
+        update_effect(cpu, actor, &pvp.shown[peer].effect, key);
+        pvp.shown[peer].generation = slot->generation;
+        pvp.shown[peer].until = now + pvp_effect_ns;
+    }
+    call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+}
+
+static void fade_pvp_elements(Cpu *cpu, uint64_t now) {
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        if (!pvp.shown[peer].effect.event) continue;
+        Placeholder *slot = &slots[peer];
+        // A retired remote Link took its effect with it.
+        if (!storage || slot->generation != pvp.shown[peer].generation || !slot->visible) {
+            memset(&pvp.shown[peer], 0, sizeof pvp.shown[peer]);
+            continue;
+        }
+        if (now < pvp.shown[peer].until) continue;
+        uint64_t addr = storage + peer * SLOT_SIZE, actor = resolve(cpu, addr);
+        if (actor) update_effect(cpu, actor, &pvp.shown[peer].effect, NULL);
+        call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+        memset(&pvp.shown[peer], 0, sizeof pvp.shown[peer]);
+    }
+}
+
+static void update_pvp(Cpu *cpu, uint64_t player, uint64_t context, const SwmpM1Roster *roster,
+                       const SwmpPlayerSnapshot *local, const SwmpGearSet *gear, uint64_t now) {
+    update_pvp_bursts(cpu, now);
+    fade_pvp_elements(cpu, now);
+    SwmpPlayerHit hits[SWMP_PLAYER_HIT_QUEUE];
+    unsigned count = swmp_m1_take_player_hits(roster->lobby_generation, hits);
+    for (unsigned i = 0; i < count && pvp_on; i++) {
+        if (hits[i].target != roster->local_peer) {
+            show_pvp_element(cpu, hits[i].target, hits[i].element, now);
+            continue;
+        }
+        unsigned free_slot = 0;
+        for (unsigned j = 1; j < PVP_PENDING; j++)
+            if (pvp.pending[j].at < pvp.pending[free_slot].at) free_slot = j;
+        pvp.pending[free_slot].hit = hits[i];
+        pvp.pending[free_slot].at = now;
+        pvp.pending[free_slot].damage_at = 0;
+    }
+    if (!pvp_on || !player || !context) {
+        memset(pvp.pending, 0, sizeof pvp.pending);
+        memset(pvp.bullets, 0, sizeof pvp.bullets);
+        pvp.swinging = false;
+        return;
+    }
+    const SwmpGearModel *bow = swmp_romfs_gear_model(gear->id[SWMP_GEAR_BOW]);
+    if (bow && bow->attack) pvp.bow_attack = bow->attack;
+    // A paused game or an event holds the hits until Link can take them. A dead Link takes none.
+    bool ready = !framepace_paused() && !framepace_in_event() && local->health_q4 && !(local->flags & SWMP_PLAYER_DEAD);
+    for (unsigned i = 0; i < PVP_PENDING; i++) {
+        if (!pvp.pending[i].at) continue;
+        if (now - pvp.pending[i].at >= pvp_pending_ns || (local->flags & SWMP_PLAYER_DEAD)) {
+            pvp.pending[i].at = 0;
+        } else if (ready && !pvp.pending[i].damage_at) {
+            const SwmpPlayerHit *hit = &pvp.pending[i].hit;
+            if (apply_pvp_element(cpu, context, local, hit, now) && hit->damage) {
+                pvp.pending[i].damage_at = now + pvp_element_damage_ns;
+                pvp.pending[i].at = now;  // it waits from here
+            } else {
+                if (hit->damage) apply_pvp_damage(cpu, player, hit);
+                pvp.pending[i].at = 0;
+            }
+        } else if (ready && now >= pvp.pending[i].damage_at) {
+            apply_pvp_damage(cpu, player, &pvp.pending[i].hit);
+            pvp.pending[i].at = pvp.pending[i].damage_at = 0;
+        }
+    }
+    if (framepace_paused() || (local->flags & SWMP_PLAYER_DEAD)) return;
+    test_swing_hits(cpu, player, local, gear, now);
+    test_rod_hits(cpu, player, local, gear, now);
+}
+
 void rt_mp_presence_tick(Cpu *cpu) {
 #ifdef SW_MULTIPLAYER
     SwmpM1Roster roster = swmp_m1_roster();
@@ -4703,6 +5294,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
         memset(equipped, 0, sizeof equipped);
     }
     bool world_changed = local_context != context || local_actor != player || local_area != local.area_id;
+    pvp_on = roster.lobby_generation && roster.pvp;
     update_enemies(cpu, player, equipped, &roster, &local, now, world_changed || changed);
     if (g_site.mp_material_manager)
         sample_items(cpu, player, equipped, world_changed || changed, now, &local);
@@ -4803,6 +5395,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
         }
     }
     swmp_m1_publish_name_anchors(roster.lobby_generation, anchors);
+    update_pvp(cpu, player, context, &roster, &local, &gear, now);
 #else
     (void)cpu;
 #endif

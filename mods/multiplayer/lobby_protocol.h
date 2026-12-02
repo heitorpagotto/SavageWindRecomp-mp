@@ -9,6 +9,7 @@
 #define SWMP_PICKUP_SIZE 30u
 #define SWMP_ENEMY_ACTION_SIZE 24u
 #define SWMP_ENEMY_HIT_SIZE 46u
+#define SWMP_PLAYER_HIT_SIZE 18u
 
 typedef struct {
     uint16_t protocol;
@@ -53,6 +54,14 @@ typedef struct {
     char action[SWMP_ENEMY_ACTION_SIZE];  // NUL-terminated, only on an action
 } SwmpEnemyHit;
 
+// A PvP hit (SWMP_MSG_PLAYER_HIT): a client sends its own hit to the host, and the host sends its own and the ones
+// it accepted to every client but the attacker. Damage is in quarter hearts; the position is where the hit landed.
+typedef struct {
+    uint8_t attacker, target, element, source;
+    uint16_t damage;
+    int32_t position_mm[3];
+} SwmpPlayerHit;
+
 typedef union {
     struct {
         SwmpCompatibility compatibility;
@@ -79,6 +88,7 @@ typedef union {
     } equipment;
     SwmpPickup pickup;
     SwmpEnemyHit enemy_hit;
+    SwmpPlayerHit player_hit;
     uint64_t ping_token;
 } SwmpControl;
 

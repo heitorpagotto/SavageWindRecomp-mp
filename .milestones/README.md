@@ -14,6 +14,7 @@ or test evidence.
 | Shields, bows, and arrows | [Shield and bow](handoff/shield-bow.md) | [Shield and bow tests](testing/shield-bow.md) |
 | Swimming, climbing, gliding, dodges, and hits | [Traversal and reactions](handoff/traversal.md) | [Traversal tests](testing/traversal.md) |
 | Enemy health, reactions, deaths, and drops | [Enemies](handoff/enemies.md) | [Enemy tests](testing/enemies.md) |
+| PvP damage and fired arrows | [PvP](handoff/pvp.md) | [PvP tests](testing/pvp.md) |
 | Host clock, weather, and join/leave notices | [Environment](handoff/environment.md) | [Environment tests](testing/environment.md) |
 | Presence, range, shrines, and travel | [M2 checkpoints](handoff/m2.md), [Plateau research](M2_POSITION_HANDOFF.md) | [M2 tests](testing/m2.md) |
 | Lobby, invites, and platform builds | [Direct invites](DIRECT_MULTIPLAYER_HANDOFF.md), [Build compatibility](handoff/builds.md) | [Build recipes and test matrix](TESTING.md) |

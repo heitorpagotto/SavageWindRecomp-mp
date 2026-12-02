@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
+// The first byte of a position batch. Only the host sets it: its environment follows, and its PvP option.
+enum { STATE_ENVIRONMENT = 1u << 0, STATE_PVP = 1u << 1 };
+
 void swmp_lobby_init(SwmpLobby *l, SwmpTransport transport) {
     *l = (SwmpLobby){.transport = transport};
     swmp_session_init(&l->session);
@@ -13,11 +16,13 @@ void swmp_lobby_leave(SwmpLobby *l) {
     void (*peer_changed)(const char *, bool, uint64_t) = l->peer_changed;
     void (*pickup_received)(const SwmpPickup *) = l->pickup_received;
     void (*enemy_hit_received)(const SwmpEnemyHit *) = l->enemy_hit_received;
+    void (*player_hit_received)(const SwmpPlayerHit *) = l->player_hit_received;
     if (transport.stop) transport.stop(transport.context);
     swmp_lobby_init(l, transport);
     l->peer_changed = peer_changed;
     l->pickup_received = pickup_received;
     l->enemy_hit_received = enemy_hit_received;
+    l->player_hit_received = player_hit_received;
 }
 
 static void fail(SwmpLobby *l, SwmpRejectCode code, const char *reason) {
@@ -361,9 +366,10 @@ void swmp_lobby_send_state(SwmpLobby *l, const SwmpPlayerSnapshot *local,
     payload[0] = 0;
     bool host = s->role == SWMP_ROLE_HOST;
     if (host && local->area_id && swmp_environment_encode(payload + size, environment)) {
-        payload[0] = 1;
+        payload[0] = STATE_ENVIRONMENT;
         size += SWMP_ENVIRONMENT_SIZE;
     }
+    if (host && l->pvp) payload[0] |= STATE_PVP;
     // Each host datagram replaces the entire state for this link. A dropped datagram or a late join
     // recovers from the next one without letting one player's sample overwrite another's in the transport.
     for (uint8_t i = 0; i < SWMP_MAX_PEERS; i++) {
@@ -418,6 +424,24 @@ static void enemies_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8_
     l->enemies = (SwmpHostEnemies){.table = table, .received_at = now};
 }
 
+bool swmp_lobby_send_player_hit(SwmpLobby *l, const SwmpPlayerHit *hit) {
+    SwmpSession *s = &l->session;
+    SwmpControl msg = {.player_hit = *hit};
+    msg.player_hit.attacker = s->local_peer;
+    if (!l->pvp || !swmp_session_peer(s, hit->target)) return false;
+    if (s->role == SWMP_ROLE_HOST) {
+        broadcast(l, SWMP_MSG_PLAYER_HIT, &msg, SWMP_UNASSIGNED_PEER);
+        return true;
+    }
+    if (s->role != SWMP_ROLE_CLIENT) return false;
+    for (size_t i = 0; i < SWMP_LOBBY_LINKS; i++) {
+        SwmpLobbyLink *link = &l->links[i];
+        if (link->connection && !link->closing && link->peer == SWMP_HOST_PEER)
+            return send_control(l, link, SWMP_MSG_PLAYER_HIT, &msg);
+    }
+    return false;
+}
+
 bool swmp_lobby_send_enemy_hit(SwmpLobby *l, const SwmpEnemyHit *hit) {
     SwmpSession *s = &l->session;
     SwmpControl msg = {.enemy_hit = *hit};
@@ -439,8 +463,9 @@ static void position_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8
     bool host = l->session.role == SWMP_ROLE_HOST;
     size_t size = h->payload_size;
     SwmpHostEnvironment environment = {0};
-    if (!size || data[0] > 1 || (host && data[0])) return;
-    bool has_environment = *data++ != 0;
+    if (!size || (data[0] & ~(STATE_ENVIRONMENT | STATE_PVP)) || (host && data[0])) return;
+    bool has_environment = (data[0] & STATE_ENVIRONMENT) != 0, pvp = (data[0] & STATE_PVP) != 0;
+    data++;
     size--;
     if (has_environment) {
         if (size < SWMP_ENVIRONMENT_SIZE || !swmp_environment_decode(&environment.state, data)) return;
@@ -470,6 +495,7 @@ static void position_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8
         l->positions[h->sender_peer] = positions[h->sender_peer];
     } else {
         l->environment = environment;
+        l->pvp = pvp;
         for (uint8_t i = 0; i < SWMP_MAX_PEERS; i++)
             if (i != l->session.local_peer) l->positions[i] = positions[i];
     }
@@ -505,7 +531,8 @@ static void packet(SwmpLobby *l, const SwmpTransportEvent *event, SwmpLobbyLink 
     }
     if (h.sender_peer != link->peer) return;
     if (host && h.type != SWMP_MSG_PING && h.type != SWMP_MSG_PONG &&
-        h.type != SWMP_MSG_EQUIPMENT && h.type != SWMP_MSG_ITEM_PICKUP && h.type != SWMP_MSG_DAMAGE_REQUEST) return;
+        h.type != SWMP_MSG_EQUIPMENT && h.type != SWMP_MSG_ITEM_PICKUP && h.type != SWMP_MSG_DAMAGE_REQUEST &&
+        h.type != SWMP_MSG_PLAYER_HIT) return;
     SwmpSession *s = &l->session;
     if (swmp_session_accept(s, &h) != SWMP_RECEIVE_ACCEPT) return;
     switch (h.type) {
@@ -525,6 +552,22 @@ static void packet(SwmpLobby *l, const SwmpTransportEvent *event, SwmpLobbyLink 
             !swmp_session_peer(s, m.enemy_hit.attacker)) return;
         if (l->enemy_hit_received) l->enemy_hit_received(&m.enemy_hit);
         break;
+    case SWMP_MSG_PLAYER_HIT: {
+        // Only the attacker reports its own hit, on a player in the session, and only while the host allows PvP.
+        // The host applies a hit on itself and tells every client but the attacker; the target applies it, the
+        // others show its element.
+        const SwmpPlayerHit *hit = &m.player_hit;
+        if (host) {
+            if (!l->pvp || hit->attacker != h.sender_peer || !swmp_session_peer(s, hit->target)) return;
+            if (l->player_hit_received) l->player_hit_received(hit);
+            broadcast(l, SWMP_MSG_PLAYER_HIT, &m, h.sender_peer);
+        } else {
+            if (h.sender_peer != SWMP_HOST_PEER || !l->pvp || hit->attacker == s->local_peer ||
+                !swmp_session_peer(s, hit->attacker) || !swmp_session_peer(s, hit->target)) return;
+            if (l->player_hit_received) l->player_hit_received(hit);
+        }
+        break;
+    }
     case SWMP_MSG_EQUIPMENT: {
         uint8_t peer = m.equipment.peer;
         if ((host && peer != h.sender_peer) || peer == s->local_peer || !swmp_session_peer(s, peer)) return;

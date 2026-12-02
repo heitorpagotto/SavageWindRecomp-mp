@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 28u
+#define SWMP_PROTOCOL_VERSION 29u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -53,6 +53,7 @@ typedef enum {
     SWMP_MSG_DAMAGE_REQUEST = 32,
     SWMP_MSG_DAMAGE_APPLIED = 33,
     SWMP_MSG_ACTOR_HEALTH = 34,
+    SWMP_MSG_PLAYER_HIT = 35,
 
     SWMP_MSG_FLAG_TRANSACTION = 48,
     SWMP_MSG_CHEST_REWARD = 49,
@@ -239,6 +240,27 @@ typedef enum {
     SWMP_RUNE_BOMB,   // the Slate raised to create or detonate a Remote Bomb
     SWMP_RUNE_COUNT,
 } SwmpRune;
+
+// PvP (the host's option): a hit on another player. The attacker's game finds it, the host checks and passes it on,
+// and the target's own game applies it. An element plays its native burst on the target.
+typedef enum {
+    SWMP_PVP_ELEMENT_NONE,
+    SWMP_PVP_ELEMENT_FIRE,
+    SWMP_PVP_ELEMENT_ICE,
+    SWMP_PVP_ELEMENT_SHOCK,
+    SWMP_PVP_ELEMENT_BLAST,  // a Bomb Arrow's explosion at the hit position
+    SWMP_PVP_ELEMENT_COUNT,
+} SwmpPvpElement;
+
+typedef enum {
+    SWMP_PVP_SOURCE_MELEE,
+    SWMP_PVP_SOURCE_ARROW,
+    SWMP_PVP_SOURCE_ROD,
+    SWMP_PVP_SOURCE_COUNT,
+} SwmpPvpSource;
+
+// Quarter hearts: the most a hit can take, above any native attack.
+#define SWMP_PVP_DAMAGE_MAX 4000u
 
 static inline unsigned swmp_gear_pose_flag(SwmpGearSlot slot) {
     return SWMP_PLAYER_WEAPON_POSE << slot;

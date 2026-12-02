@@ -51,7 +51,10 @@ typedef struct {
     void (*pickup_received)(const SwmpPickup *pickup);
     // Host: a client's hit request. Client: a hit the host applied.
     void (*enemy_hit_received)(const SwmpEnemyHit *hit);
+    // A PvP hit from another peer: on the host, a client's; on a client, one the host passed on.
+    void (*player_hit_received)(const SwmpPlayerHit *hit);
     uint32_t features;  // client: negotiated features; host: supported features
+    bool pvp;           // host: its PvP option (set by the caller); client: the option in the host's latest batch
     bool joining;       // session ID is unknown until WELCOME
     bool waiting_welcome;
     char name[SWMP_PLAYER_NAME_SIZE];
@@ -76,6 +79,8 @@ bool swmp_lobby_send_pickup(SwmpLobby *lobby, const SwmpPickup *pickup, uint64_t
 void swmp_lobby_send_enemies(SwmpLobby *lobby, const SwmpEnemyTable *table, uint64_t now_ms);
 // A client requests the hit from the host. The host applied it and tells every client but the attacker.
 bool swmp_lobby_send_enemy_hit(SwmpLobby *lobby, const SwmpEnemyHit *hit);
+// PvP, while the host allows it: the hit this game found on another player.
+bool swmp_lobby_send_player_hit(SwmpLobby *lobby, const SwmpPlayerHit *hit);
 // Consumes control, position and lifecycle events.
 void swmp_lobby_poll(SwmpLobby *lobby, uint64_t now_ms);
 bool swmp_lobby_start(SwmpLobby *lobby);
