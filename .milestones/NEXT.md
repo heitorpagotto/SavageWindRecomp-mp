@@ -30,19 +30,17 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Enemy sync follow-up
 
-- Make enemies target every player (requested). Each peer's copy only fights its own Link, and positions are
-  not synced, so from the host's view enemies ignore the client's Link. Two routes:
-  - Native targets: the AI has non-player target parameters (`IsTargetNPC`, `TargetBait`,
-    `AttackTargetActorLink`). Find where an enemy keeps its current target and point the host's enemy at a
-    remote Link's proxy. Hits on the proxy then become damage requests to that player.
-  - Owners: the peer of the nearest player runs the enemy natively and streams its pose and AS state, and the
-    other peers drive their copy. This needs a way to stop a copy's AI while its animation runs. Stasis
-    stops both, so it does not fit as is.
+- Enemies now go after the nearest player (third stage, protocol 27). Still open:
+  - A copy that never noticed its own player only goes on alert for a remote one (`Notice`/`Warn` loop). Find
+    what native perception feeds the alert level, or what raises it to battle (being hit, a `Cry` from an ally).
+  - Lynels keep their target elsewhere (`+0xc50` stays empty). Find their target and check the other families
+    with their own AI class (Guardians, Hinox, Molduga, Taluses), and armed enemies with bows.
+  - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15), and
   Molduga, Hinox and Lynel in game.
-- Check both stages (protocol 26) on Windows and with three peers.
+- Check all three stages (protocol 27) on Windows and with three peers.
 - Share weapons knocked out of an enemy's hand before it dies.
-  [Checkpoint](handoff/enemies.md#enemy-sync-second-stage)
+  [Checkpoint](handoff/enemies.md#enemy-sync-third-stage)
 
 ## Cryonis and chest follow-up
 

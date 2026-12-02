@@ -1094,8 +1094,8 @@ static void enemy_test(void) {
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size - 1));
     hit.enemy_hit.damage = 0;
     CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
-    // Stasis and its release carry no damage.
-    for (uint8_t reaction = SWMP_ENEMY_REACTION_STASIS; reaction <= SWMP_ENEMY_REACTION_RELEASE; reaction++) {
+    // Stasis, its release and a notice carry no damage.
+    for (uint8_t reaction = SWMP_ENEMY_REACTION_STASIS; reaction <= SWMP_ENEMY_REACTION_NOTICE; reaction++) {
         hit.enemy_hit.reaction = reaction;
         CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
         CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));

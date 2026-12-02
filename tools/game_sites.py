@@ -81,7 +81,7 @@ MP_WARP_SITES = ('mp_warp_amount', 'mp_warp_effect_key', 'mp_warp_effect_lookup'
                  'mp_warp_effect_emit', 'mp_warp_effect_fade')
 MP_EFFECT_MATRIX_SITES = ('mp_effect_matrix',)
 MP_ICEMAKER_SITES = ('mp_icemaker_manager', 'mp_icemaker_break', 'mp_link_receiver')
-MP_ENEMY_SITES = ('mp_actor_message',)
+MP_ENEMY_SITES = ('mp_actor_message', 'mp_enemy_target', 'mp_enemy_target_link', 'mp_profile_player')
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
                    MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
@@ -127,6 +127,18 @@ SITES = [
          '2a0403f6 aa0303f3 aa0203f4 aa0103f5 b4000000/ff00001f 528005c1 94000000/fc000000 0a160019 aa1703e0 '
          '94000000/fc000000 910062f7 aa0003f8 aa1703e0 94000000/fc000000 f9400308 120002d6 aa0003e1 12000326 '
          'aa1803e0 f9401908', 0),
+    # Sets an enemy's battle target (its target block at +0xc48, a process link, the target's matrix or null, a
+    # position or null). The block keeps the link at +8; the AI reads it there, so the hook can retarget the enemy.
+    Site('mp_enemy_target', 'code', 'd10143ff a9027bfd a90357f6 a9044ff4 910083fd 91002015 aa0003f3 aa0303f6 '
+         'aa1503e0 aa0203f4 94000000/fc000000 52800048 b9007e68', 0),
+    # An enemy's target link (actor +0xc50, inside the target block), or null for an actor of another class.
+    Site('mp_enemy_target_link', 'code', 'a9be7bfd f9000bf3 910003fd aa0003f3 94000000/fc000000 b4000013/ff00001f '
+         'f9400268 aa0003e1 aa1303e0 f9400908 d63f0100 7200001f 9a9f1268 f9400bf3 91314109 f100011f 9a8903e0', 0),
+    # Whether a resolved actor link's actor has the Player profile. Enemy AI chooses its engagement range, approach
+    # and attacks by it, so a remote player's proxy (profile MapConstActive) must count as one.
+    Site('mp_profile_player', 'code', 'f9400408 b4000468 a9be7bfd f9000bf3 910003fd 94000000/fc000000 f9400008 '
+         'aa0003f3 f9400d08 d63f0100 f9400268 aa1303e0 f9400d08 d63f0100 f9400668 90000009/9f00001f '
+         '91000129/ffc003ff eb09011f 54000280 3940010a 7101415f', 0),
     # The message receiver of a resolved actor link.
     Site('mp_link_receiver', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b5000013/ff00001f 90000000/9f00001f '
          '91000000/ffc003ff f9400bf3 a8c27bfd d65f03c0 94000000/fc000000 f9400268 aa0003e1 aa1303e0 f9400908 '
@@ -1009,6 +1021,9 @@ KNOWN = {
         'mp_icemaker_break': 0x7000b2e03c,
         'mp_link_receiver': 0x7001070e58,
         'mp_actor_message': 0x700140409c,
+        'mp_enemy_target': 0x70007a3608,
+        'mp_enemy_target_link': 0x7000aa6b60,
+        'mp_profile_player': 0x700120cdf0,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

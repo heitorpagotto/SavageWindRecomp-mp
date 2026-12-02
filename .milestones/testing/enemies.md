@@ -1,6 +1,29 @@
 # Enemies
 
 
+## Enemy sync, third stage
+
+- Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `c018a6c780e0bc13` (345 sites;
+  `8cbd10597023a2d3` with 344 sites before the class guard), protocol 27, 30 FPS cap, two local peers at 50% render
+  scale, `save_full`, `GOD=1`, `Enemy_Bokoblin_Middle` spawned at the same spot on both peers.
+  Runs `build/m28-bombs/et1`…`et16` through `enemy_duo.py`. Research runs `tgt1`…`tgt50` (one or two peers, gdb).
+- Checked:
+  - `et1`, `et9`: the host fought it, then moved 23 m away. The host logged `enemy 1 now targets peer 1`; its copy
+    ran from z 1811 to 1823 (the client stood at 1822) and kept punching and throwing rocks (`GrabAndShoot`). The
+    client's copy fought the client. Host screenshot `et6/host/a.png` shows the Bokoblin beside the remote Link.
+  - `et4`, `et14`, `et15`: the host left at the start, and the client walked up. The host's copy chased the client's
+    remote Link and stayed within about 1 m of the client's own position, as the client moved.
+  - `et5`: the host locked on to the remote Link with ZL (orange arrow) while the profile hook was active.
+  - `et12`, `et16`: the client's copy noticed the client and sent the notice. The host's copy, which had never seen
+    the host, took the proxy as its target and looped `Notice`, `Warn`, `Turn` without entering battle.
+  - `et7`, `et8`, `et11`: a Lynel was given the proxy, but its own target link stayed empty, and it did not fight
+    either player within the run. No crash.
+  - `test-multiplayer` (notice carries no damage), `-animations`, `-direct`, `-webrtc`, `test_game_sites.py`,
+    `test_layout.py`, `i18n_check.py`, `git diff --check`. No crash or fatal line in any run.
+- Not checked: three peers, Windows, 60 FPS, armed enemies with weapons and bows, Guardians, Hinox, Molduga,
+  Taluses, a camp where several players fight several enemies.
+
+
 ## Enemy sync, second stage
 
 - Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `69435b9d5dd7766d` (342 sites),

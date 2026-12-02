@@ -152,6 +152,17 @@ def _mp_item_drop_ready(gen, a):
             'c->x[1] = c->x[22] + 0x398; }')
 
 
+def _mp_enemy_target(gen, a):
+    assert _word(gen, a) == 0xd10143ff  # sub sp, sp, #0x50
+    return '{ extern void rt_mp_enemy_target(Cpu *); rt_mp_enemy_target(c); c->sp -= 0x50; }'
+
+
+def _mp_profile_player(gen, a):
+    assert _word(gen, a) == 0xf9400408  # ldr x8, [x0, #8]
+    return ('{ extern int rt_mp_proxy_is_player(uint64_t); '
+            'if (rt_mp_proxy_is_player(LD64(c->x[0] + 8))) { c->x[0] = 1; return; } c->x[8] = LD64(c->x[0] + 8); }')
+
+
 def _mp_take_material(gen, a):
     assert _word(gen, a) == 0xd100c3ff
     return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
@@ -1690,6 +1701,8 @@ PATCHES = {
     'mp_weather_scroll': _mp_weather_scroll,
     'mp_item_drop_ready': _mp_item_drop_ready,
     'mp_take_material': _mp_take_material,
+    'mp_enemy_target': _mp_enemy_target,
+    'mp_profile_player': _mp_profile_player,
     'mp_take_weapon': _mp_take_weapon,
     'mp_take_event': _mp_take_event,
     'mp_take_discovery': _mp_take_discovery,

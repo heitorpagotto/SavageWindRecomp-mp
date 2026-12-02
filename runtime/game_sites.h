@@ -164,7 +164,10 @@
     X(mp_icemaker_manager) \
     X(mp_icemaker_break) \
     X(mp_link_receiver) \
-    X(mp_actor_message)
+    X(mp_actor_message) \
+    X(mp_enemy_target) \
+    X(mp_enemy_target_link) \
+    X(mp_profile_player)
 
 typedef struct {
 #define GAME_SITE_FIELD(n) uint64_t n;

@@ -455,8 +455,9 @@ static bool client_id_valid(uint8_t id) {
 }
 
 static bool valid_enemy_hit(const SwmpEnemyHit *h) {
-    bool stasis = h->reaction == SWMP_ENEMY_REACTION_STASIS || h->reaction == SWMP_ENEMY_REACTION_RELEASE;
-    return h->id && h->family && (stasis ? !h->damage : h->damage != 0) && h->reaction < SWMP_ENEMY_REACTION_COUNT &&
+    bool no_damage = h->reaction == SWMP_ENEMY_REACTION_STASIS || h->reaction == SWMP_ENEMY_REACTION_RELEASE ||
+        h->reaction == SWMP_ENEMY_REACTION_NOTICE;
+    return h->id && h->family && (no_damage ? !h->damage : h->damage != 0) && h->reaction < SWMP_ENEMY_REACTION_COUNT &&
         h->attacker < SWMP_MAX_PEERS;
 }
 

@@ -1,6 +1,41 @@
 # Enemies
 
 
+## Enemy sync, third stage
+
+- **Design.** Copies stay native and damage stays native: a player is hurt only by the copy in their own game. Each
+  copy goes after the nearest player instead of always the local Link: a remote Link within 30 m that is nearer by
+  2 m (hysteresis toward the current target) takes it. Every peer then sees the enemy go after the same player.
+  `update_enemy_targets` in `runtime/multiplayer_presence.c` chooses each tracked enemy's target every update.
+- **Target block (1.9.0).** The enemy class keeps its battle target in a block at actor `+0xc48`: a process link
+  at `+8` (`+0xc50`: unit, ID at `+0xc58`, acquired byte at `+0xc5c`), the target's position (`+0x18`), a copy of
+  its matrix (`+0x24`) and more positions after it. `0x70007a3608` (block, link, matrix or null, position or null)
+  sets it. With a null position it takes one from the link. Callers pass `PlayerInfo +0x68` (`0x7000bd4dd0`, the
+  player's link). The AI calls it only when the target is not what it expects, never during a steady fight, so
+  writing the block once is undone within frames. `0x7000aa6b60(actor)` returns `actor +0xc50` for an actor of the
+  enemy class and null otherwise (site `mp_enemy_target_link`, the guard before the tick calls the setter).
+- **Hooks.** `mp_enemy_target` (entry of `0x70007a3608`): when the new link's unit is this game's Link and the
+  enemy has a redirect, pass the proxy's process link (guest memory, one per peer, `acquired` 0), the proxy's matrix
+  (`+0x398`) and a null position. The tick calls the native setter itself when its choice changes, and only while
+  the current target is a player (this Link or a proxy), not a horse or bait.
+- **Profile.** With only the link swapped, the enemy noticed and turned to the proxy but stayed in
+  `BattleWait`/`Noise`/`Cry`. Its engagement range (`0x70008677c4`, from `0x7000867638`) and much of the battle AI
+  (114 callers of `0x700120cf00`) classify the target by its actor profile string (`0x7001070fd4` returns the
+  profile; `0x700120cdf0` compares `"Player"`, `0x700120d060` `"NPC"`). The proxy's profile is `MapConstActive`.
+  `mp_profile_player` hooks `0x700120cdf0` to return true for the current proxies (`enemy_proxies`, set only while
+  enemy sync runs). A test that renamed the proxy profile to `"Player"` first proved this (`tgt50`). A second
+  Bokoblin as a stand-in target behaved like the proxy (`tgt48`), so the gate was the profile, not the proxy actor.
+- **Dead ends.** The alert action `0x700088d4e4` (checks for state "警戒", writes `TargetPos`) reads a fixed player
+  link at action `+0x90`, set once from the AI tree and never rewritten; it is not the chase. Nothing changes in the
+  enemy actor's first 0x2000 bytes or two pointer levels between idle and battle except `+0xc50`. A breakpoint
+  on the AI tree update (`0x7001536ebc`) stalls the game.
+- **Notice (protocol 27).** `SWMP_ENEMY_REACTION_NOTICE` (no damage) is sent while a copy's valid target is the
+  local Link, every 2 s. Receivers set an unaware copy (target unit 0 or ID -1) on that peer's proxy, retried every
+  0.5 s for 3 s after each notice.
+- **Lynel.** Its target link at `+0xc50` stayed 0 while it turned and howled, so it uses another target system.
+  [Verification](../testing/enemies.md#enemy-sync-third-stage)
+
+
 ## Enemy sync, second stage
 
 - **Stasis (1.9.0).** The rune's apply function (`0x7000b3d68c`) skips an enemy whose actor flags (`+0x518`)

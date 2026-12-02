@@ -3729,6 +3729,10 @@ typedef struct {
     bool stasis_here;     // stopped by this peer's own Stasis, and reported
     bool stasis_remote;   // stopped here for a peer's Stasis
     uint64_t stasis_remote_at;  // when a peer's Stasis last stopped or released this copy
+    uint8_t target_peer;  // the remote player this copy fights instead of this game's Link, plus one
+    bool noticed_here;    // this copy's target is this game's Link
+    uint8_t noticed_by;   // the last peer whose own copy noticed that peer's player, plus one
+    uint64_t noticed_until, notice_set_at, notice_sent_at;
 } TrackedEnemy;
 
 typedef struct {
@@ -3752,7 +3756,39 @@ static bool enemies_published;
 static uint8_t blood_moons;
 static bool blood_moon_playing, blood_moons_known;
 
+// Enemies fight every player. Each copy picks its battle target natively, and that target is always this game's
+// Link. When a remote Link is clearly nearer to the enemy, the target hook hands the copy that player's proxy
+// instead, so every peer sees the enemy go after the same player. The damage stays native on that player's own
+// game, where the same enemy fights that player. (1.9.0) The enemy's target block at +0xc48 keeps a process link at +8
+// (unit, ID, acquired) and copies of the target's matrix and position; the AI resolves the link.
+enum { ENEMY_TARGET_BLOCK = 0xc48, PROC_LINK_SIZE = 0x10 };
+static const float enemy_target_radius = 30.0f, enemy_target_margin = 2.0f;
+// A copy that keeps its player reports it every 2 s. The other peers keep setting their unaware copy on that player
+// for 3 s after each report: native perception sees only this game's Link and lets a copy given a remote target calm
+// down.
+static const uint64_t enemy_notice_ns = UINT64_C(2000000000), enemy_notice_hold_ns = UINT64_C(3000000000),
+    enemy_notice_retry_ns = UINT64_C(500000000);
+typedef struct {
+    _Atomic uint64_t enemy;  // the enemy actor, or zero
+    _Atomic uint8_t peer;    // its target's peer
+} EnemyRedirect;
+static EnemyRedirect enemy_redirects[ENEMY_TRACKED];
+// This game's Link's process unit while redirects run, and one process link per remote player's proxy (guest
+// memory, so the native code can copy it).
+static _Atomic uint64_t redirect_player_unit, proxy_links;
+// The remote players' proxies while enemies sync. Enemy AI picks its engagement range, approach and attacks by the
+// target's profile, so the profile hook makes these count as players.
+static _Atomic uint64_t enemy_proxies[SWMP_MAX_PEERS];
+
+static void clear_enemy_redirects(void) {
+    atomic_store(&redirect_player_unit, 0);
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) atomic_store(&enemy_proxies[peer], 0);
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) atomic_store(&enemy_redirects[i].enemy, 0);
+}
+
 RT_ON_RESET(multiplayer_enemies_reset) {
+    clear_enemy_redirects();
+    atomic_store(&proxy_links, 0);
     memset(tracked_enemies, 0, sizeof tracked_enemies);
     memset(enemy_actors, 0, sizeof enemy_actors);
     memset(enemy_deaths, 0, sizeof enemy_deaths);
@@ -3909,6 +3945,154 @@ static TrackedEnemy *enemy_by_id(uint16_t id, uint32_t family, uint64_t *actor) 
     return NULL;
 }
 
+// Whether an actor counts as a player for the native profile check (any thread).
+int rt_mp_proxy_is_player(uint64_t actor) {
+#ifdef SW_MULTIPLAYER
+    if (!actor) return 0;
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++)
+        if (atomic_load(&enemy_proxies[peer]) == actor) return 1;
+#else
+    (void)actor;
+#endif
+    return 0;
+}
+
+// Runs on the AI's threads: reads only the redirect table and the guest links.
+void rt_mp_enemy_target(Cpu *cpu) {
+#ifdef SW_MULTIPLAYER
+    uint64_t unit = atomic_load(&redirect_player_unit), links = atomic_load(&proxy_links), link = cpu->x[1];
+    if (!unit || !links || !guest_range(link, PROC_LINK_SIZE) || LD64(link) != unit) return;
+    uint64_t enemy = cpu->x[0] - ENEMY_TARGET_BLOCK;
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
+        if (atomic_load(&enemy_redirects[i].enemy) != enemy) continue;
+        uint8_t peer = atomic_load(&enemy_redirects[i].peer);
+        if (peer >= SWMP_MAX_PEERS) return;
+        uint64_t proxy_link = links + peer * PROC_LINK_SIZE, proxy_unit = LD64(proxy_link);
+        // The proxy may have been deleted since the presence tick: the unit then holds another ID.
+        if (!guest_range(proxy_unit, 0x50) || LD32(proxy_unit + 0x40) != LD32(proxy_link + 8)) return;
+        uint64_t proxy = LD64(proxy_unit + 0x48);
+        if (!guest_range(proxy, 0x3c8) || LD8(proxy + 0x64) != 1) return;
+        cpu->x[1] = proxy_link;
+        cpu->x[2] = proxy + 0x398;
+        cpu->x[3] = 0;  // the native code takes the position from the link
+        return;
+    }
+#else
+    (void)cpu;
+#endif
+}
+
+// The AI sets the target only when it finds the enemy's target is not the one it expects, so a changed choice is
+// set here through the native function. The AI's own corrections then pass through the hook.
+static void set_enemy_target(Cpu *cpu, uint64_t actor, uint64_t link, uint64_t target) {
+    Cpu c = *cpu;
+    c.x[0] = actor + ENEMY_TARGET_BLOCK;
+    c.x[1] = link;
+    c.x[2] = target + 0x398;
+    c.x[3] = 0;
+    guest_call(&c, g_site.mp_enemy_target);
+}
+
+// Point each tracked enemy at the nearest player: this game's Link, or a remote Link nearer by the margin.
+static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3], const SwmpM1Roster *roster,
+                                 uint64_t now) {
+    if (!g_site.mp_enemy_target || !g_site.mp_enemy_target_link || !g_site.player_info) return;
+    uint64_t links = atomic_load(&proxy_links);
+    if (!links) {
+        links = (uintptr_t)hle_alloc(SWMP_MAX_PEERS * PROC_LINK_SIZE);
+        if (!links) return;
+        memset((void *)(uintptr_t)links, 0, SWMP_MAX_PEERS * PROC_LINK_SIZE);
+        atomic_store(&proxy_links, links);
+    }
+    float proxy_pos[SWMP_MAX_PEERS][3];
+    uint64_t proxies[SWMP_MAX_PEERS] = {0};
+    bool shown[SWMP_MAX_PEERS] = {0};
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        uint64_t link = links + peer * PROC_LINK_SIZE, actor = 0;
+        const Placeholder *slot = &slots[peer];
+        if (storage && slot->retained && slot->visible && slot->proxy) {
+            uint64_t addr = storage + peer * SLOT_SIZE;
+            actor = resolve(cpu, addr);
+            call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+            if (actor && (LD8(actor + 0x64) != 1 || (LD32(actor + 0x78) & 1))) actor = 0;
+        }
+        // A process link without a reference (acquired = 0): the target block copies only the unit and the ID.
+        ST64(link, actor ? LD64(actor + 0x68) : 0);
+        ST32(link + 8, actor ? LD32(actor + 0x60) : UINT32_MAX);
+        ST8(link + 12, 0);
+        atomic_store(&enemy_proxies[peer], actor);
+        if (!actor) continue;
+        actor_position(actor, proxy_pos[peer]);
+        shown[peer] = valid_position(proxy_pos[peer]);
+        proxies[peer] = actor;
+    }
+    uint64_t player_unit = LD64(player + 0x68), player_link = LD64(g_site.player_info) + 0x68;
+    if (LD64(player_link) != player_unit) return;
+    atomic_store(&redirect_player_unit, player_unit);
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
+        TrackedEnemy *e = &tracked_enemies[i];
+        uint8_t target = 0;
+        if (e->ref.unit && enemy_actors[i] && e->health > 0) {
+            // The current target keeps the enemy unless another player is nearer by the margin, so it does not
+            // flicker between two.
+            float best = sqrtf(distance_sq3(e->pos, origin)) - (e->target_peer ? 0 : enemy_target_margin);
+            for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+                if (!shown[peer]) continue;
+                float d = sqrtf(distance_sq3(e->pos, proxy_pos[peer]));
+                if (d > enemy_target_radius) continue;
+                d -= e->target_peer == peer + 1 ? enemy_target_margin : 0;
+                if (d < best) best = d, target = (uint8_t)(peer + 1);
+            }
+        }
+        if (target != e->target_peer) {
+            if (e->ref.unit && target) LOG("[multiplayer] enemy %u now targets peer %u\n", e->id, target - 1);
+            else if (e->ref.unit) LOG("[multiplayer] enemy %u now targets this player\n", e->id);
+            e->target_peer = target;
+        }
+        if (target) {
+            atomic_store(&enemy_redirects[i].peer, (uint8_t)(target - 1));
+            atomic_store(&enemy_redirects[i].enemy, enemy_actors[i]);
+        } else {
+            atomic_store(&enemy_redirects[i].enemy, 0);
+        }
+        if (!enemy_actors[i] || e->health <= 0) continue;
+        // Only an enemy of the class with the target block, and only a target that is a player: the enemy may be
+        // after something else (a horse, bait).
+        uint64_t actor = enemy_actors[i];
+        if (call(cpu, g_site.mp_enemy_target_link, actor, 0, 0) != actor + ENEMY_TARGET_BLOCK + 8) continue;
+        uint64_t current = LD64(actor + ENEMY_TARGET_BLOCK + 8);
+        bool target_valid = current && LD32(actor + ENEMY_TARGET_BLOCK + 16) != UINT32_MAX;
+        // Perception is native and sees only this game's Link. When this copy notices this player, the other peers
+        // set their copy on this player's proxy, and when a peer's copy noticed its player, an unaware copy here goes
+        // after that player.
+        bool noticed = target_valid && current == player_unit;
+        if (noticed && e->id && now - e->notice_sent_at >= enemy_notice_ns) {
+            SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = SWMP_ENEMY_REACTION_NOTICE};
+            if (swmp_m1_send_enemy_hit(roster->lobby_generation, &hit)) {
+                if (!e->noticed_here) LOG("[multiplayer] enemy %u noticed this player\n", e->id);
+                e->notice_sent_at = now;
+            }
+        }
+        e->noticed_here = noticed;
+        uint8_t by = e->noticed_by;
+        if (by && now < e->noticed_until && !target_valid && proxies[by - 1] &&
+            now - e->notice_set_at >= enemy_notice_retry_ns) {
+            if (!e->notice_set_at)
+                LOG("[multiplayer] enemy %u set on peer %u, whose own copy noticed that player\n", e->id, by - 1);
+            e->notice_set_at = now;
+            set_enemy_target(cpu, actor, links + (by - 1) * PROC_LINK_SIZE, proxies[by - 1]);
+            continue;
+        }
+        uint64_t want = target ? LD64(links + (target - 1) * PROC_LINK_SIZE) : player_unit;
+        bool on_player = current == player_unit;
+        for (uint8_t peer = 0; peer < SWMP_MAX_PEERS && !on_player; peer++)
+            on_player = proxies[peer] && current == LD64(proxies[peer] + 0x68);
+        if (!on_player || current == want) continue;
+        if (target) set_enemy_target(cpu, actor, links + (target - 1) * PROC_LINK_SIZE, proxies[target - 1]);
+        else set_enemy_target(cpu, actor, player_link, player);
+    }
+}
+
 static void play_enemy_reaction(Cpu *cpu, uint64_t actor, uint8_t reaction) {
     if (reaction == SWMP_ENEMY_REACTION_SMALL) play_animation(cpu, actor, "SmallDamage", -1, -1);
     else if (reaction == SWMP_ENEMY_REACTION_BLOWN) play_animation(cpu, actor, "BlownOff", -1, -1);
@@ -3973,6 +4157,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     SwmpEnemyHit hits[SWMP_ENEMY_HIT_QUEUE];
     unsigned hit_count = swmp_m1_take_enemy_hits(roster->lobby_generation, hits);
     if (reset || !enabled) {
+        clear_enemy_redirects();
         memset(tracked_enemies, 0, sizeof tracked_enemies);
         memset(enemy_deaths, 0, sizeof enemy_deaths);
         if (enemies_published) swmp_m1_publish_enemies(roster->lobby_generation, NULL);
@@ -4119,6 +4304,13 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         TrackedEnemy *e = enemy_by_id(hits[k].id, hits[k].family, &actor);
         if (!e || e->health <= 0) continue;
         uint8_t reaction = hits[k].reaction;
+        if (reaction == SWMP_ENEMY_REACTION_NOTICE) {
+            if (hits[k].attacker < SWMP_MAX_PEERS) {
+                e->noticed_by = (uint8_t)(hits[k].attacker + 1);
+                e->noticed_until = now + enemy_notice_hold_ns;
+            }
+            continue;
+        }
         if (reaction == SWMP_ENEMY_REACTION_STASIS || reaction == SWMP_ENEMY_REACTION_RELEASE) {
             bool stop = reaction == SWMP_ENEMY_REACTION_STASIS;
             // A copy this player stopped stays with this player's Stasis.
@@ -4143,6 +4335,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         LOG("[multiplayer] enemy %u hit by peer %u for %u (health %d)\n", e->id, hits[k].attacker, hits[k].damage,
             e->health);
     }
+    update_enemy_targets(cpu, player, scan.origin, roster, now);
 
     if (host) {
         // The table holds the nearest enemies, and a dead one for a few seconds so every copy dies.

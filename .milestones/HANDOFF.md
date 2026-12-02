@@ -1,7 +1,55 @@
 # Current multiplayer handoff
 
 
-## Enemy sync, second stage: Stasis, bombs, bosses, Blood Moon (uncommitted, Linux)
+## Enemy sync, third stage: enemies fight every player (uncommitted, Linux)
+
+- **Protocol is now 27**, and there are **three new sites** in the enemy group (`mp_enemy_target`,
+  `mp_enemy_target_link`, `mp_profile_player`), so **regenerate** (`make gen`) and rebuild both peers. The gamelib
+  ID is now `c018a6c780e0bc13` (345 sites). Everything runs only while "Sync enemies" is on.
+- **What changed.** Each peer still runs its own copy of every enemy, and damage stays native: a player is hurt only
+  by the copy in their own game. On top of that, each copy now goes after the nearest player, local or remote, so
+  every peer sees the enemy chase and attack the same player. When a remote Link is nearer to an enemy than this
+  game's Link by 2 m (within 30 m), the copy is given that player's proxy as its target. Hits on the proxy do
+  nothing; the remote player's own copy does the real attacking.
+- **How (1.9.0).** An enemy keeps its battle target in a block at `+0xc48` (a process link at `+0xc50`).
+  `0x70007a3608` sets it, and the AI calls it only when the target is not the one it expects. The presence tick
+  sets it when the choice changes, and an entry hook swaps the player's link for the proxy's on the AI's own
+  calls. Enemy AI then chooses its engagement range, approach and attacks by the target's actor **profile**
+  (`"Player"`, `"NPC"`, other). The proxy's profile is `MapConstActive`, so the profile check (`0x700120cdf0`) is
+  hooked to answer "Player" for the current proxies. Without that, the enemy only turned and taunted.
+- **Noticing.** Perception is native and sees only the local Link. A copy that notices its own player reports it
+  (`SWMP_ENEMY_REACTION_NOTICE`, no damage, routed like hits, repeated every 2 s). Other peers set their unaware
+  copy on that player's proxy. That copy turns toward that player and goes on alert (`Notice`, `Warn`), but stays out of battle
+  until it notices its own player or the remote player gets nearer to an already-fighting copy.
+- **Checked on Linux** (two local peers, 30 FPS cap, god mode, Blue Bokoblin, gamelib `c018a6c780e0bc13`):
+  - The host fought it, then moved 23 m away (`et1`, `et9`). The host's copy switched to the client, ran 12 m to
+    the client's remote Link and kept punching it and throwing rocks. The client's copy fought the client.
+  - The host left before the fight and the client walked up (`et4`, `et14`, `et15`). The host's copy chased the
+    client's remote Link and stayed within about 1 m of where the client really was.
+  - Lock-on (ZL) on the remote Link still shows the orange arrow (`et5`).
+  - All four multiplayer test targets, `test_game_sites.py`, `test_layout.py`, i18n and `git diff --check`. No crash.
+- **Not done or not checked:**
+  - A copy that never noticed its own player only goes on alert for a remote one (`et16`: `Notice`, `Warn`, `Turn`
+    loop).
+  - A **Lynel** keeps no target in that block. Its copy was never redirected, so it ignores remote players as
+    before. Other families with their own AI class (Guardians, Taluses, Hinox, Molduga) are not checked.
+  - The profile hook makes proxies count as "Player" in every check that uses `0x700120cdf0` while enemy sync is on.
+    Lock-on still works. Watch for other places that treat the remote Link differently now (NPC reactions,
+    Guardian lasers).
+  - Three peers, Windows, 60 FPS.
+  [Implementation](handoff/enemies.md#enemy-sync-third-stage)
+  [Verification](testing/enemies.md#enemy-sync-third-stage)
+- **Harness** (ignored, local, `build/m28-bombs/`): `enemy_duo.py` gained `brk:<h|c>:<f_...>` (gdb
+  `gdbbrk.py`; `BRK_ENEMY=1` keeps only calls whose `[x0+8]` is the enemy), `bw:<h|c>` (watch the alert action's
+  target slot), `rw:<h|c>:player+<hex>|proxy+<hex>` (read-watch, `gdbrwatch.py`) and `slot:<h|c>[:ro]`.
+  `probe_enemy.py` gained `watchp:<off>:<off>…`, `rwatch:`, `brk:`, `scanslot` (`memscan.py`, pointer paths through
+  `/proc/<pid>/mem`) and takes `EDX`/`SPAWN_WAIT`. Fixture: `fx efind [ptr]`, `fx etarget <slot|+off> [link|self]`,
+  `fx eoverride` (the latest spawned actor stands in for peer 1's proxy), `fx eprofile` (names a proxy's profile
+  "Player"); `fx spawn` can now spawn a second actor. `elist` logs each enemy's target link and target block.
+  Spawn on both peers at one world spot with per-peer `fx spawn` offsets (see `et16`); the Plateau spawn has
+  cliffs 15 m behind and to the side, and a teleport to z 1840 falls through the ground.
+
+## Enemy sync, second stage: Stasis, bombs, bosses, Blood Moon (committed `9602202`, Linux)
 
 - **Protocol is now 26**, and there is a **new site** (`mp_actor_message`, its own optional group), so
   **regenerate** (`make gen`) and rebuild both peers. The gamelib ID is now `69435b9d5dd7766d` (342 sites).
@@ -33,10 +81,7 @@
 - **Not checked:** a Blood Moon at a natural midnight. The synthetic save's clock stays at 05:15 on the Plateau,
   so midnight never comes there. Also not checked: Molduga, Hinox, Lynel in game; a Stasis release message arriving
   before the copy's own countdown ends; Windows; three peers.
-- **Not done: enemies target only their own peer's Link.** On each peer, each copy fights that peer's Link, so
-  from the host's view enemies ignore the client's Link. This needs one of the designs in
-  [next work](NEXT.md#enemy-sync-follow-up). The native AI has non-player target parameters (`IsTargetNPC`,
-  `TargetBait`, `AttackTargetActorLink`), which are the leads for letting enemies attack remote Links.
+- **Not done: enemies target only their own peer's Link.** Done in the third stage above.
   [Implementation](handoff/enemies.md#enemy-sync-second-stage)
   [Verification](testing/enemies.md#enemy-sync-second-stage)
 - **Harness** (ignored, local, `build/m28-bombs/`): `enemy_duo.py` (two peers, the same spawned enemy; steps

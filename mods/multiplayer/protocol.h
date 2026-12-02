@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 26u
+#define SWMP_PROTOCOL_VERSION 27u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -338,14 +338,16 @@ typedef struct {
 size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTable *table);
 bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t size);
 
-// The native reaction a hit caused, replayed on the other peers' copies. Stasis and its release carry no damage:
-// the other peers stop or release their copy.
+// The native reaction a hit caused, replayed on the other peers' copies. Stasis, its release and a notice carry no
+// damage: the other peers stop or release their copy, or set an unaware copy on the player
+// whose own copy noticed that player.
 typedef enum {
     SWMP_ENEMY_REACTION_NONE,
     SWMP_ENEMY_REACTION_SMALL,   // SmallDamage
     SWMP_ENEMY_REACTION_BLOWN,   // BlownOff
     SWMP_ENEMY_REACTION_STASIS,
     SWMP_ENEMY_REACTION_RELEASE,
+    SWMP_ENEMY_REACTION_NOTICE,  // the attacker's own copy noticed the attacker
     SWMP_ENEMY_REACTION_COUNT,
 } SwmpEnemyReaction;
 
