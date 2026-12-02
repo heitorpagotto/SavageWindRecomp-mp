@@ -1,6 +1,67 @@
 # Enemies
 
 
+## Enemy sync, fifth stage
+
+- Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0 + DLC, RTX 4050 Laptop, gamelib `c2b91839676cfd89` (347 sites,
+  unchanged), protocol 28, 30 FPS cap, two local peers at 50% render scale, `save_full`, `GOD=1`, test hour 12. Runs
+  `build/m28-bombs/et31`, `et32` (`notice_run.sh`, `Enemy_Lizalfos_Junior`), `bow1` (`camp_run.sh` defaults),
+  `lyn1`…`lyn3`, `mold1`…`mold4` (`camp_run.sh` with other spots).
+- Checked:
+  - `et31` (follow at 4 m/s, snap at 10 m) and `et32` (the final pull): the host's copy (host 24 m away) logged
+    `alerted for peer 1` and then fought only the client. In `et32` it followed 9 times (gaps 1.6 to 3.7 m) and
+    caught up to 0.6 to 1.0 m each time. It never logged `now targets this player`. That's unlike `et29`, where it
+    switched to the host.
+  - `bow1`: the camp's four Bokoblins (`Bokoblin_Junior` x3, one with a bow, and the lookout `Bokoblin_Guard_Junior`
+    with a bow) matched at 0.0 m. The host's copies all targeted peer 1. Its archer went `Notice`, `SignalStart`,
+    `ArrowReload`, `ArrowDraw`, `ArrowShoot` (twice), then `BattleWait`/`Search`, the same sequence as the client's copy.
+    The host's bow-armed `Bokoblin_Junior` stayed in `Run` near its post while the client's copy shot. Melee copies
+    followed with gaps of 1.5 to 1.8 m.
+  - `lyn2`: the host's Red Lynel (`Enemy_Lynel_Junior`, placed at (-1146, 152, 1276), with weapons) went `QuickTurn`,
+    `DrawnWeaponToCloseBattle`, `AttackSwordNear1/2/3` at the client's remote Link. The client's copy went `DrawWeapon`,
+    `Howl`, `AttackSwordNear1`, `FrontLargeAttack`. `lyn3` (final pull): `FrontLargeAttack` and `DrawBowFromWeapon`
+    on the host while the client's copy did `HornAttackStart`/`Loop`/`End`. The host's copy followed with gaps of 1.5
+    to 4.3 m and was moved once at 20.7 m. In `lyn1` the host fell off the ledge and lost the enemies (scan radius).
+  - `mold4`: Molduga at (-4555, 137, 3256), host 40 m south, client 20 m. Both matched it. The host's copy went
+    `SwimFast`, `JumpAttack` at the host (target ID -1 throughout), `SwimNormal`, then `JumpAttack` again. The
+    client's copy stayed in `Wait`/`SwimNormal`, so the client didn't move on the sand. `mold1`…`mold3`: no enemy
+    actor near (-2391, 119, 3733) (`fx anames Enemy_`), so that `SandwormR` didn't load.
+  - `test-multiplayer` (notice position encode/decode, the host passes it on to a third peer), `-animations`,
+    `-direct`, `-webrtc`, `git diff --check`. No crash or fatal line.
+- Not checked: the slide by eye, three peers, Windows, 60 FPS, packet loss, a Molduga fight with both players on sand,
+  Master Mode (`AoC_HardMode_Enabled`).
+
+
+## Enemy sync, fourth stage
+
+- Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `c2b91839676cfd89` (347 sites;
+  `fb53ec1033739dee` with 346 sites for `et17`, before the candidate hook), protocol 27, 30 FPS cap, two local
+  peers at 50% render scale, `save_full`, `GOD=1`. `notice_run.sh`: the host moves 24 m away (z 1828) before the
+  spawn, both peers spawn the enemy at the same spot, and the client looks toward it from 6 m. Runs
+  `build/m28-bombs/et17`…`et30`, Lynel probes `ly1`…`ly3` (one peer, gdb).
+- Checked:
+  - `et17`, `et19` (Bokoblin): the host's copy logged `alerted for peer 1`, went `Notice`, `Search`, `Run`,
+    `NoWeaponAttack` and kept fighting the client's remote Link. Last positions: host's copy (-1030.0, 1814.5), the
+    client at (-1031.1, 1814.2) in `et17`; copies 0.8 m apart in `et19`.
+  - `et20` (only the candidate hook, the alert hook switched off by a temporary environment check): the host's copy
+    looped `Notice`, `Warn`, `Turn`, `Hide` as in `et16`.
+  - `et24` (Guardian Scout): the host's copy `NoticeTurn`, then `BeamSmall` at the remote Link; copies 0.9 m apart.
+  - `et27`, `et29` (Lizalfos): the host's copy fought the client (`AttackTail`, `Catch`, `JumpAttack`). In `et29` it
+    later backstepped toward the host, noticed the host natively and switched (`now targets this player`).
+  - `et26` (before the engagement gate): the client's Lizalfos switched to the host's remote Link although the
+    host's copy was fighting the client, then lost it (`Search`, target ID -1). Not seen after the gate.
+  - `et18` (Lynel): the host's copy held the proxy as its target (`0x439`); neither copy attacked. `ly1` (one peer,
+    write watch on `+0xc50`): the Lynel set its target through `0x70007a3608` from `0x700095ceb0` and
+    `0x7000862ec4`. `ly3`: `0x7000868010` is called for candidate types 0 to 10 every search.
+  - `et23` (Stone Talus): host's copy targeted the proxy but stayed in `SleepForwardA`; the client's woke and fought.
+    `et22` (Hinox): asleep on both. `et21`, `et25`: Moblin spawns failed.
+  - `test-multiplayer`, `-animations`, `-direct`, `-webrtc`, `test_game_sites.py`, `test_layout.py`, `i18n_check.py`,
+    `git diff --check`. No crash or fatal line in any run.
+- Not checked: three peers, Windows, 60 FPS, armed enemies and bows, Molduga, an attacking Lynel, NPCs near a remote
+  Link with the profile hook active. `et28` ran on the build before the gate (its fixture build failed), and `et30`
+  (the `et9` walk-away steps) put the client away from its planned spot; neither is evidence either way.
+
+
 ## Enemy sync, third stage
 
 - Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `c018a6c780e0bc13` (345 sites;

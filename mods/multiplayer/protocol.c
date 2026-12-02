@@ -611,6 +611,7 @@ bool swmp_control_encode(uint8_t *out, size_t capacity, size_t *size, SwmpMessag
         put16(out + 6, m->enemy_hit.damage);
         out[8] = m->enemy_hit.reaction;
         out[9] = m->enemy_hit.attacker;
+        for (unsigned axis = 0; axis < 3; axis++) put32(out + 10 + axis * 4, (uint32_t)m->enemy_hit.position_mm[axis]);
         pos = SWMP_ENEMY_HIT_SIZE;
         break;
     case SWMP_MSG_PING:
@@ -702,6 +703,7 @@ bool swmp_control_decode(SwmpControl *msg, SwmpMessageType type, const uint8_t *
         if (size != SWMP_ENEMY_HIT_SIZE) return false;
         m.enemy_hit = (SwmpEnemyHit){.family = get32(data), .id = get16(data + 4), .damage = get16(data + 6),
                                      .reaction = data[8], .attacker = data[9]};
+        for (unsigned axis = 0; axis < 3; axis++) m.enemy_hit.position_mm[axis] = (int32_t)get32(data + 10 + axis * 4);
         if (!valid_enemy_hit(&m.enemy_hit)) return false;
         pos = size;
         break;

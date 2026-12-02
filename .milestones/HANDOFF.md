@@ -1,7 +1,101 @@
 # Current multiplayer handoff
 
 
-## Enemy sync, third stage: enemies fight every player (uncommitted, Linux)
+## Enemy sync, fifth stage: copies converge on the fighting copy (uncommitted, Linux)
+
+- **Protocol is now 28** (the notice carries a position). There's no site change, so the gamelib ID stays
+  `c2b91839676cfd89`. Rebuild both peers; there's no need to regenerate. Everything runs only while "Sync enemies" is on.
+- **What changed.** The copy that fights its own player leads. Its notice now goes out every 250 ms (was 2 s) and
+  carries that copy's position. A copy on another peer whose battle target is that player's proxy is pulled toward
+  the leader when it is more than 1.5 m away. The pull stops at 1 m. It moves at 4 m/s, or at the gap's own size per
+  second when the gap is wider, on top of the AI's own movement. From 20 m the copy is moved there at once. The move
+  uses the native matrix setter (`mp_presence_move`, motion kept). A copy that is stopped (Stasis) or that has noticed
+  this game's Link doesn't follow.
+- **Checked on Linux** (two local peers, 30 FPS cap, god mode, gamelib `c2b91839676cfd89`):
+  - The `et29` split is gone. In `et31` and `et32` (Lizalfos, the `notice_run.sh` setup), the host's copy fought
+    the client's remote Link for the whole run and never switched to the host. Backsteps opened gaps of 1.5 to 6 m,
+    and each closed to about 1 m.
+  - Placed archers (`bow1`, the camp at (-1432, 194, 1597) west of the Temple of Time; the host 68 m away, the client
+    25 m): the client matched all four copies at 0.0 m. The host's copy of the lookout archer (`Bokoblin_Guard_Junior`)
+    went `Notice`, `Signal`, `ArrowReload`/`ArrowDraw`/`ArrowShoot` at the client's remote Link, as the client's own
+    copy did. All four host copies targeted the client, and the melee ones followed their leaders.
+  - Lynel (`lyn2`, `lyn3`, the Red Lynel placed at (-1146, 152, 1276) south of the Plateau in normal mode; Master
+    Mode isn't needed): the host's copy targeted the client and ran `DrawnWeaponToCloseBattle`, then
+    `AttackSwordNear1-3` and `FrontLargeAttack` at the client's remote Link. Each copy still picks its own attacks:
+    once, the client's copy did a horn charge while the host's drew its bow, and the host's copy was moved 20.7 m.
+  - Molduga (`mold4`, the one at (-4555, 137, 3256) in A-8): copies matched and health syncs, but Molduga never
+    sets the `+0xc48` target block (target ID -1 even in `JumpAttack`). It gets no notices, redirects or pull.
+    Each copy hunts its own player by sand vibration (the host's copy attacked the host twice while the client's
+    copy waited). The `SandwormR` at (-2391, 119, 3733) didn't load with this save (`mold1`…`mold3`).
+  - `test-multiplayer` (the notice position round trip, and the host passing it on), `-animations`, `-direct` and
+    `-webrtc`, plus `git diff --check`. No crash.
+- **Not done or not checked:**
+  - Molduga targeting and position (see above). Stone Talus wake-up and Hinox are unchanged from the fourth stage.
+  - Only position converges. Actions don't, so the copies can play different attacks. The pull slides the copy,
+    which hasn't been looked at on screen yet.
+  - Notices now go out at 4 Hz per engaged enemy, per peer, on the reliable control channel (32-entry queues).
+    That's fine for a camp, but large fights and packet loss haven't been checked.
+  - Three peers, Windows, 60 FPS.
+  [Implementation](handoff/enemies.md#enemy-sync-fifth-stage)
+  [Verification](testing/enemies.md#enemy-sync-fifth-stage)
+- **Harness** (ignored, local, `build/m28-bombs/`): `camp_run.sh` (placed enemies: the host waits at `HX/HY/HZ`, the
+  client goes to `CX/CY/CZ` and looks `LOOK`; it clears the Slate tutorial event after each teleport). With
+  `SWMP_FIXTURE_ESTATES=1` (set by `camp_run.sh`), the fixture logs every tracked enemy's layer 0 state with its name,
+  position, target ID, target peer and follow flag (`[fixture] e<id> ...`). `fx anames <text>` lists live actors whose
+  name contains the text, and `elist` now prints names. `tools/byml.py` reads map placements (BYML), and `tools/find.py <name part>
+  <smubin...>` lists enemies with their weapons and the Master Mode flag. Use the DLC copies in
+  `extracted/aoc1/Map/MainField/<section>/`. The Plateau is in D-6 and the Gerudo Desert in A-8 to C-8.
+
+## Enemy sync, fourth stage: unaware copies join the fight (uncommitted, Linux)
+
+- **Two new sites** in the enemy group (`mp_enemy_alert_level`, `mp_enemy_player_candidate`), so **regenerate**
+  (`make gen`) and rebuild both peers. The gamelib ID is now `c2b91839676cfd89` (347 sites). Protocol stays 27.
+  Everything runs only while "Sync enemies" is on.
+- **What changed.** A copy that never saw its own player now goes into battle when a peer's copy notices that peer's
+  player. Before, it only went on alert (`Notice`, `Warn`, `Turn`). Perception stays native and still sees only
+  the local Link. While a peer's notice holds (3 s, renewed every 2 s), two hooks treat that peer's player as found:
+  - The alert action's awareness level for its target (`0x700088d020`) returns "found" (2). Bokoblins and
+    Lizalfos go through it.
+  - The player candidate of the enemy target search (`0x70008689a0`) hands over the peer's proxy (link, matrix,
+    position), which becomes the battle target. Guardians and Lynels find targets this way.
+- **Switching is gated.** A copy now goes after a remote player only while that player's own copy of the enemy fights
+  them (a notice from that peer within 3 s). Without this, a copy that wandered near a player whose own copy was idle
+  switched to that player, so each game showed the enemy after a different player, and the copy lost the proxy
+  (`et26`: `Search`, target ID -1).
+- **Checked on Linux** (two local peers, 30 FPS cap, god mode, gamelib `c2b91839676cfd89`; the host stands 24 m
+  away and never sees the enemy; the client walks up):
+  - Bokoblin (`et17`, `et19`): the host's copy went `Notice`, `Search`, `Run`, then kept attacking the client's remote
+    Link, ending 0.8 to 1.1 m from the client's real position. With only the candidate hook (`et20`) it looped
+    `Notice`/`Warn`/`Turn`/`Hide`, so both hooks are needed.
+  - Guardian Scout (`et24`): the host's copy turned and fired `BeamSmall` at the client's remote Link. The two copies
+    stayed about 1 m apart.
+  - Lizalfos (`et27`, `et29`): the host's copy fought the client (`AttackTail`, `Catch`, `JumpAttack`).
+  - Lynel (`et18`): the host's copy now takes and keeps the client's proxy as its target (empty in `et7`), but
+    neither copy attacked. A Lynel spawned by the fixture stays passive even toward its own player (`ly1`), probably
+    because it has no weapons.
+  - Stone Talus (`et23`): the host's copy took the proxy as target but stayed asleep (`SleepForwardA`) while the
+    client's copy woke and fought. Taluses wake another way.
+  - Hinox (`et22`): asleep on both peers, nothing to compare. A Moblin did not spawn on the Plateau (`et21`, `et25`).
+  - All four multiplayer test targets, `test_game_sites.py`, `test_layout.py`, i18n and `git diff --check`. No crash.
+- **Not done or not checked:**
+  - Copies still split when their positions do. In `et29` the host's Lizalfos backstepped toward the host, noticed
+    the host natively and fought the host while the client's copy fought the client. Converging enemy positions is
+    the next step.
+  - Stone Talus wake-up, Hinox, Molduga, bow-armed enemies (the fixture cannot give a spawned enemy weapons), and a
+    Lynel that really fights.
+  - The profile hook side effect: a static look at callers of `0x700120cf00`/`0x700120cdf0` outside enemy AI found
+    only flag updates, with no player-class casts after a "Player" answer. Nothing was checked in game near NPCs.
+  - Three peers, Windows, 60 FPS.
+  [Implementation](handoff/enemies.md#enemy-sync-fourth-stage)
+  [Verification](testing/enemies.md#enemy-sync-fourth-stage)
+- **Harness** (ignored, local, `build/m28-bombs/`): `notice_run.sh` (the `et16` setup: the host 24 m away and the
+  client walking up; `RUN`, `ENEMY`, `EXTRA` steps), `esum.sh <run>` (enemy lines, state sequence, last positions;
+  in `elist`, `peer N` is the target peer plus one, 0 for this game's Link). `gdbbrk.py` gained `BRK_NEAR=<actor>`
+  (only calls whose x0 points into that actor, logged as `actor+<off>`; `enemy_duo.py` sets it with `BRK_INSIDE=1`)
+  and `BRK_X2W=1` (the word at x2). `fixture/mkpatched.sh` anchors on the target-choice line in
+  `update_enemy_targets`, so update it when that line changes.
+
+## Enemy sync, third stage: enemies fight every player (committed `afa10c9`, Linux)
 
 - **Protocol is now 27**, and there are **three new sites** in the enemy group (`mp_enemy_target`,
   `mp_enemy_target_link`, `mp_profile_player`), so **regenerate** (`make gen`) and rebuild both peers. The gamelib
@@ -30,7 +124,7 @@
   - All four multiplayer test targets, `test_game_sites.py`, `test_layout.py`, i18n and `git diff --check`. No crash.
 - **Not done or not checked:**
   - A copy that never noticed its own player only goes on alert for a remote one (`et16`: `Notice`, `Warn`, `Turn`
-    loop).
+    loop). Done in the fourth stage above.
   - A **Lynel** keeps no target in that block. Its copy was never redirected, so it ignores remote players as
     before. Other families with their own AI class (Guardians, Taluses, Hinox, Molduga) are not checked.
   - The profile hook makes proxies count as "Player" in every check that uses `0x700120cdf0` while enemy sync is on.

@@ -1081,7 +1081,8 @@ static void enemy_test(void) {
     CHECK(!swmp_enemy_table_encode(data, size - 1, &in));
 
     SwmpControl hit = {.enemy_hit = {.family = 0x80001234u, .id = 1, .damage = 5,
-                                     .reaction = SWMP_ENEMY_REACTION_BLOWN, .attacker = 2}};
+                                     .reaction = SWMP_ENEMY_REACTION_BLOWN, .attacker = 2,
+                                     .position_mm = {-1030500, 120250, 1814000}}};
     uint8_t control[SWMP_CONTROL_MAX_SIZE];
     SwmpControl back;
     CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
@@ -1089,6 +1090,8 @@ static void enemy_test(void) {
     CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
     CHECK(back.enemy_hit.family == 0x80001234u && back.enemy_hit.id == 1 && back.enemy_hit.damage == 5);
     CHECK(back.enemy_hit.reaction == SWMP_ENEMY_REACTION_BLOWN && back.enemy_hit.attacker == 2);
+    CHECK(back.enemy_hit.position_mm[0] == -1030500 && back.enemy_hit.position_mm[1] == 120250 &&
+          back.enemy_hit.position_mm[2] == 1814000);
     control[8] = SWMP_ENEMY_REACTION_COUNT;
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size));
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size - 1));
@@ -1159,6 +1162,7 @@ static void enemy_test(void) {
     for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 20);
     CHECK(enemy_hit_counts[0] == 1 && enemy_hits[0][0].attacker == 1 && enemy_hits[0][0].damage == 5);
     CHECK(enemy_hit_counts[2] == 1 && enemy_hits[2][0].attacker == 1 && enemy_hits[2][0].id == 1);
+    CHECK(enemy_hits[2][0].position_mm[2] == 1814000);  // the host passes the attacker's copy's position on
     CHECK(enemy_hit_counts[1] == 0);  // the attacker already played its own hit
     // A client cannot report another peer's hit.
     SwmpControl forged = hit;

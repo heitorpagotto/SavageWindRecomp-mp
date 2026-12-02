@@ -165,7 +165,13 @@ overworld bosses, and the host's Blood Moon on every peer.
 [Checkpoint](HANDOFF.md#enemy-sync-second-stage-stasis-bombs-bosses-blood-moon-committed-9602202-linux)
 Enemy sync, third stage (Linux): every peer's copy goes after the nearest player, local or remote, and a copy
 that notices its player alerts the other peers' copies. Damage stays native to each player's own game.
-[Checkpoint](HANDOFF.md#enemy-sync-third-stage-enemies-fight-every-player-uncommitted-linux)
+[Checkpoint](HANDOFF.md#enemy-sync-third-stage-enemies-fight-every-player-committed-afa10c9-linux)
+Enemy sync, fourth stage (Linux): a copy that never saw its own player joins the fight when a peer's copy notices
+that peer, and copies only switch to a remote player whose own copy is fighting them.
+[Checkpoint](HANDOFF.md#enemy-sync-fourth-stage-unaware-copies-join-the-fight-uncommitted-linux)
+Enemy sync, fifth stage (Linux): copies that fight a remote player follow the copy that fights that player in its own
+game, so copies stay together. Tested with placed archers, a Lynel, and a Molduga that isn't covered yet.
+[Checkpoint](HANDOFF.md#enemy-sync-fifth-stage-copies-converge-on-the-fighting-copy-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.

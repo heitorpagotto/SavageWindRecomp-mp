@@ -163,6 +163,18 @@ def _mp_profile_player(gen, a):
             'if (rt_mp_proxy_is_player(LD64(c->x[0] + 8))) { c->x[0] = 1; return; } c->x[8] = LD64(c->x[0] + 8); }')
 
 
+def _mp_enemy_alert_level(gen, a):
+    assert _word(gen, a) == 0xd101c3ff  # sub sp, sp, #0x70
+    return ('{ extern int rt_mp_enemy_alerted(uint64_t); '
+            'if (rt_mp_enemy_alerted(LD64(c->x[0] + 8))) { c->x[0] = 2; return; } c->sp -= 0x70; }')
+
+
+def _mp_enemy_player_candidate(gen, a):
+    assert _word(gen, a) == 0xd10183ff  # sub sp, sp, #0x60
+    return ('{ extern int rt_mp_enemy_candidate(uint64_t, uint64_t); '
+            'if (rt_mp_enemy_candidate(c->x[0], c->x[1])) { c->x[0] = 1; return; } c->sp -= 0x60; }')
+
+
 def _mp_take_material(gen, a):
     assert _word(gen, a) == 0xd100c3ff
     return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
@@ -1703,6 +1715,8 @@ PATCHES = {
     'mp_take_material': _mp_take_material,
     'mp_enemy_target': _mp_enemy_target,
     'mp_profile_player': _mp_profile_player,
+    'mp_enemy_alert_level': _mp_enemy_alert_level,
+    'mp_enemy_player_candidate': _mp_enemy_player_candidate,
     'mp_take_weapon': _mp_take_weapon,
     'mp_take_event': _mp_take_event,
     'mp_take_discovery': _mp_take_discovery,

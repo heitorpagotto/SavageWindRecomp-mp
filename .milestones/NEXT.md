@@ -30,17 +30,16 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Enemy sync follow-up
 
-- Enemies now go after the nearest player (third stage, protocol 27). Still open:
-  - A copy that never noticed its own player only goes on alert for a remote one (`Notice`/`Warn` loop). Find
-    what native perception feeds the alert level, or what raises it to battle (being hit, a `Cry` from an ally).
-  - Lynels keep their target elsewhere (`+0xc50` stays empty). Find their target and check the other families
-    with their own AI class (Guardians, Hinox, Molduga, Taluses), and armed enemies with bows.
+- Enemies go after the nearest player that their own copy fights, and copies follow the copy that fights its own player
+  (third to fifth stages, protocol 28). Still open:
+  - Molduga never uses the target block (`mold4`). Find how it picks its prey before syncing its target or position.
+  - Stone Taluses stay asleep for a remote player (`et23`). Find their wake-up path, and check Hinox.
+  - Look at the follow slide by eye. Each copy still picks its own attacks (`lyn3`: horn charge against a bow draw).
   - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
-- Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15), and
-  Molduga, Hinox and Lynel in game.
-- Check all three stages (protocol 27) on Windows and with three peers.
+- Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
+- Check all five stages (protocol 28) on Windows, with three peers and under packet loss (4 Hz notices per enemy).
 - Share weapons knocked out of an enemy's hand before it dies.
-  [Checkpoint](handoff/enemies.md#enemy-sync-third-stage)
+  [Checkpoint](handoff/enemies.md#enemy-sync-fifth-stage)
 
 ## Cryonis and chest follow-up
 

@@ -81,7 +81,8 @@ MP_WARP_SITES = ('mp_warp_amount', 'mp_warp_effect_key', 'mp_warp_effect_lookup'
                  'mp_warp_effect_emit', 'mp_warp_effect_fade')
 MP_EFFECT_MATRIX_SITES = ('mp_effect_matrix',)
 MP_ICEMAKER_SITES = ('mp_icemaker_manager', 'mp_icemaker_break', 'mp_link_receiver')
-MP_ENEMY_SITES = ('mp_actor_message', 'mp_enemy_target', 'mp_enemy_target_link', 'mp_profile_player')
+MP_ENEMY_SITES = ('mp_actor_message', 'mp_enemy_target', 'mp_enemy_target_link', 'mp_profile_player',
+                  'mp_enemy_alert_level', 'mp_enemy_player_candidate')
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
                    MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
@@ -139,6 +140,14 @@ SITES = [
     Site('mp_profile_player', 'code', 'f9400408 b4000468 a9be7bfd f9000bf3 910003fd 94000000/fc000000 f9400008 '
          'aa0003f3 f9400d08 d63f0100 f9400268 aa1303e0 f9400d08 d63f0100 f9400668 90000009/9f00001f '
          '91000129/ffc003ff eb09011f 54000280 3940010a 7101415f', 0),
+    # The awareness level (0 to 2, 2 = found) an enemy's alert action reads for its fixed target, this game's Link.
+    # Perception sees only the local Link, so a copy whose peer noticed that peer's player is reported as found.
+    Site('mp_enemy_alert_level', 'code', 'd101c3ff a9047bfd a90557f6 a9064ff4 910103fd f9400408 39546d09 37080429 '
+         'f942a915 b40004d5 f9403c08 aa0003f4 39400108 35000488 2a1f03f3', 0),
+    # The player candidate of an enemy's target search (AI, candidate: process link pointer, matrix, position). A
+    # found candidate becomes the battle target. Lynels go to battle this way, not through the alert action.
+    Site('mp_enemy_player_candidate', 'code', 'd10183ff a9037bfd a90457f6 a9054ff4 9100c3fd aa0203f5 52800022 '
+         'aa0103f3 aa1503e3 aa0003f4 52800036 94000000/fc000000 360000e0 2a1603e0', 0),
     # The message receiver of a resolved actor link.
     Site('mp_link_receiver', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b5000013/ff00001f 90000000/9f00001f '
          '91000000/ffc003ff f9400bf3 a8c27bfd d65f03c0 94000000/fc000000 f9400268 aa0003e1 aa1303e0 f9400908 '
@@ -1024,6 +1033,8 @@ KNOWN = {
         'mp_enemy_target': 0x70007a3608,
         'mp_enemy_target_link': 0x7000aa6b60,
         'mp_profile_player': 0x700120cdf0,
+        'mp_enemy_alert_level': 0x700088d020,
+        'mp_enemy_player_candidate': 0x70008689a0,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

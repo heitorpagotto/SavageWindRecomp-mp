@@ -1,6 +1,61 @@
 # Enemies
 
 
+## Enemy sync, fifth stage
+
+- **Problem.** Every copy runs its own AI. Copies that fight the same player drift apart (dodges, backsteps,
+  different attack choices). A copy that drifts near its own player notices that player natively and splits from
+  the fight (`et29`).
+- **Leader.** The copy whose battle target is its own game's Link leads. Its notice
+  (`SWMP_ENEMY_REACTION_NOTICE`) now goes out every 250 ms (`enemy_notice_ns`) and carries its position
+  (`SwmpEnemyHit.position_mm`, 12 more bytes, protocol 28). The host passes a client's notice on to the other
+  clients as before. Receivers keep it as `owner_peer`, `owner_pos` and `owner_at`.
+- **Follow.** In `update_enemy_targets`, a copy follows (`follow_enemy`) when all of these hold:
+  - it hasn't noticed this game's Link, and its valid target unit is the leader's proxy unit;
+  - the last notice is less than 1 s old;
+  - it isn't stopped and isn't held by a peer's Stasis.
+
+  It starts when the gap is over 1.5 m and stops at 1 m. Each step moves it at 4 m/s, or at the gap's size per second
+  when the gap is wider (dt capped at 0.1 s), or all the way from 20 m. The step shifts the translation of the
+  actor's matrix (`+0x398`) and goes through `publish_matrix` (`mp_presence_move`, reset-motion bit clear), which
+  also moves the physics body. The AI keeps its own movement and velocity.
+- **Molduga (1.9.0).** `Enemy_Sandworm` keeps health at `+0x848` and passes the target-block class check, but its
+  target link stays empty (ID -1) while it swims at and jumps on a player. It finds its prey some other way, so
+  none of the target, notice or follow logic reaches it.
+- **Lynel.** A placed Lynel (with weapons) fights, and the host's copy attacked the client's proxy. Each copy picks its
+  own attack (sword combo, bow, horn charge), so its gait can carry it far from the leader. A gap over 20 m snaps.
+  [Verification](../testing/enemies.md#enemy-sync-fifth-stage)
+
+
+## Enemy sync, fourth stage
+
+- **Problem.** Perception is per target. An enemy's awareness (actor `+0x550`) keeps tables of sensed actors (sight
+  at `+0x260`, a second sense at `+0x278`; entries of 0xb8 bytes with the actor's link, matrix `+0x58`, position
+  `+0x88` and level `+0xa0`: 0, 1, 2 = found). Only this game's Link is ever sensed as a player, so a copy that a
+  peer's notice set on a proxy never found it.
+- **Alert action (1.9.0).** The alert action (params `IsSight` `+0x78`, `IsWorry` `+0x80`, `ForceNotice` `+0x88`,
+  `TargetActor` `+0x90`, the fixed player link) reads its target's level with `0x700088d020`: the max of both tables
+  for `TargetActor`, or 2 when actor flag `+0x518` bit 25 is set (battle actions set it). Its callers go on to the
+  chase state (`追跡`) at level 2. `mp_enemy_alert_level` hooks the entry: for an alerted copy (`[x0+8]` in
+  `enemy_alerted`) it returns 2.
+- **Target search (1.9.0).** The enemy root AI's search (`0x7000862ec4`, AI object with the actor at `+8`) walks the
+  candidate types (vtable `+0x1a8` count, `+0x188`/`+0x190` producers) and checks each with `0x7000868010`, a switch
+  on the type. Type 0 is the player (`0x70008689a0`, vtable `+0x218`; it asks the awareness for category 1 and falls
+  back to the `PlayerInfo` link). A found candidate (a process link pointer, the matrix at `+8`, the position at
+  `+0x38`) goes to vtable `+0x1c8`, and `0x70008648fc` passes it to `0x7000aa6a00` and the target setter. The Lynel's
+  `+0x1c8` (`0x700095ceb0`) does the same, so Lynels use the `+0xc50` block after all; they just never noticed anyone
+  before. `mp_enemy_player_candidate` hooks type 0: for an alerted copy with no target, or with that peer's proxy
+  already, it fills the candidate with the proxy and returns found.
+- **Alerted copies.** `enemy_alerted` (actor) and `enemy_alerted_peer`, set each tick while a peer's notice holds
+  (`noticed_by`, 3 s) and the copy has not noticed this game's Link. The hooks run on AI threads and read only these
+  and the proxy links (`proxy_behind`, shared with `rt_mp_enemy_target`).
+- **Engagement gate.** Each notice also sets `engaged_until[peer]`. The nearest-player choice skips a remote player
+  whose own copy has not reported a notice within 3 s.
+- **Not covered.** A sleeping Stone Talus takes the proxy as target but does not wake (`et23`). Copies whose
+  positions drift apart can each notice their own player natively and split.
+  [Verification](../testing/enemies.md#enemy-sync-fourth-stage)
+
+
 ## Enemy sync, third stage
 
 - **Design.** Copies stay native and damage stays native: a player is hurt only by the copy in their own game. Each
@@ -32,7 +87,8 @@
 - **Notice (protocol 27).** `SWMP_ENEMY_REACTION_NOTICE` (no damage) is sent while a copy's valid target is the
   local Link, every 2 s. Receivers set an unaware copy (target unit 0 or ID -1) on that peer's proxy, retried every
   0.5 s for 3 s after each notice.
-- **Lynel.** Its target link at `+0xc50` stayed 0 while it turned and howled, so it uses another target system.
+- **Lynel.** Its target link at `+0xc50` stayed 0 while it turned and howled. The fourth stage found it uses the same
+  block once it notices a player.
   [Verification](../testing/enemies.md#enemy-sync-third-stage)
 
 
