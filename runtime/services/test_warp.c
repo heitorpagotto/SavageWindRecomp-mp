@@ -234,11 +234,12 @@ bool game_data_s32_values(uint32_t hash, uint64_t values[2]) {
 }
 
 // The pending-write buffer uses proxy flags (value at +0x10, primary flag at +8); the current-read buffer uses
-// primary flags (value at +0x18, name hash at +0x1c). Verify each float getter and the primary's WM_Time hash.
-static bool time_flags(float *now, uint64_t flags[2]) {
-    uint64_t tm = (uintptr_t)now - 0xb8, mgr = game_data_manager(tm);
+// primary flags (value at +0x18, name hash at +0x1c). Verify each float getter and the primary's name hash.
+// TimeMgr keeps the handle of the flag at handle_offset.
+static bool f32_flags(uint64_t tm, unsigned handle_offset, const char *name, uint64_t flags[2]) {
+    uint64_t mgr = game_data_manager(tm);
     uint32_t handle;
-    if (!mgr || !control_mem_peek(tm + 0xd4, &handle, sizeof handle) || handle == UINT32_MAX) return false;
+    if (!mgr || !control_mem_peek(tm + handle_offset, &handle, sizeof handle) || handle == UINT32_MAX) return false;
     handle &= 0xffffff;
     for (int i = 0; i < 2; i++) {
         uint32_t count, hash;
@@ -252,10 +253,14 @@ static bool time_flags(float *now, uint64_t flags[2]) {
             value_offset = 0x10;
             primary = read_pointer(flag + 8);
         } else return false;
-        if (!primary || !control_mem_peek(primary + 0x1c, &hash, sizeof hash) || hash != crc32_of("WM_Time")) return false;
+        if (!primary || !control_mem_peek(primary + 0x1c, &hash, sizeof hash) || hash != crc32_of(name)) return false;
         flags[i] = flag + value_offset;
     }
     return true;
+}
+
+static bool time_flags(float *now, uint64_t flags[2]) {
+    return f32_flags((uintptr_t)now - 0xb8, 0xd4, "WM_Time", flags);
 }
 
 static bool write_time(float *now, float tod, bool override_gate) {
@@ -301,6 +306,41 @@ void world_time_sync(float target, float step) {
         if (corrected < 0.0f) corrected += 360.0f;
     }
     write_time(now, corrected, false);
+}
+
+// TimeMgr's Blood Moon timer (1.9.0): TimeMgr keeps WM_BloodyMoonTimer (its handle at +0x120) at +0xc8, adds the
+// game time that passes, and writes it back each update; like WM_Time, the game-data value is what it reads next.
+// At midnight a timer above 2520 plays the Blood Moon (Demo011_0 and the BloodyMoon reset) and starts again from
+// zero; where the Blood Moon is prohibited it holds the timer at 2880 for the next midnight. Verify the handle names
+// that flag before using the field.
+static float *blood_moon_timer(uint64_t flags[2]) {
+    float *now = time_of_day();
+    uint64_t tm = now ? (uintptr_t)now - 0xb8 : 0;
+    return tm && f32_flags(tm, 0x120, "WM_BloodyMoonTimer", flags) ? (float *)(uintptr_t)(tm + 0xc8) : NULL;
+}
+
+bool world_blood_moon_read(float *timer) {
+    uint64_t flags[2];
+    float *t = blood_moon_timer(flags);
+    if (!t || !(*t >= 0 && *t < 100000)) return false;
+    *timer = *t;
+    return true;
+}
+
+void world_blood_moon_follow(float host) {
+    uint64_t flags[2];
+    float *t = blood_moon_timer(flags), tod;
+    if (!t || !(host >= 0 && host < 100000) || !world_time_read(&tod)) return;
+    // Around this game's midnight a due timer stays just below due: the host's own Blood Moon starts this one
+    // (runtime/multiplayer_presence.c), so it cannot play here alone, or twice. The rest of the night keeps the
+    // host's timer and its red moon.
+    const float due = 2520.0f, window = 15.0f;
+    float target = host;
+    if (target > due && (tod >= 360.0f - window || tod < window)) target = due;
+    if (fabsf(target - *t) > 0.5f) LOG("[multiplayer] Blood Moon timer %.1f follows the host's %.1f\n", *t, host);
+    // Both game-data buffers and the field, as write_time does for the clock.
+    if (control_mem_poke(flags[0], &target, sizeof target) && control_mem_poke(flags[1], &target, sizeof target))
+        *t = target;
 }
 
 static void read_test_time(void) {

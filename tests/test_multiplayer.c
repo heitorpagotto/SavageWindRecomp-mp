@@ -1047,26 +1047,28 @@ ENEMY_HIT_CALLBACK(1)
 ENEMY_HIT_CALLBACK(2)
 
 static void enemy_test(void) {
-    SwmpEnemyTable in = {.area_id = 7, .count = 2};
+    SwmpEnemyTable in = {.area_id = 7, .blood_moon_milli = 2520500, .blood_moons = 3, .count = 2};
     in.enemies[0] = (SwmpEnemyState){.id = 1, .family = 0x80001234u, .position_mm = {-1041600, 250200, 1812100},
                                      .yaw = -12000, .health = 72};
     in.enemies[1] = (SwmpEnemyState){.id = 9, .family = 0x80004321u, .position_mm = {1, -2, 3},
                                      .flags = SWMP_ENEMY_DEAD};
     uint8_t data[SWMP_ENEMY_TABLE_MAX_SIZE];
     size_t size = swmp_enemy_table_encode(data, sizeof data, &in);
-    CHECK(size == 5 + 2 * SWMP_ENEMY_STATE_SIZE);
+    CHECK(size == SWMP_ENEMY_TABLE_HEADER_SIZE + 2 * SWMP_ENEMY_STATE_SIZE);
     SwmpEnemyTable out;
     CHECK(swmp_enemy_table_decode(&out, data, size));
+    CHECK(out.blood_moon_milli == 2520500 && out.blood_moons == 3);
     CHECK(out.area_id == 7 && out.count == 2 && out.enemies[0].id == 1 && out.enemies[0].family == 0x80001234u);
     CHECK(out.enemies[0].position_mm[0] == -1041600 && out.enemies[0].position_mm[2] == 1812100);
     CHECK(out.enemies[0].yaw == -12000 && out.enemies[0].health == 72 && !out.enemies[0].flags);
     CHECK(out.enemies[1].flags == SWMP_ENEMY_DEAD && out.enemies[1].position_mm[1] == -2);
     CHECK(!swmp_enemy_table_decode(&out, data, size - 1));
-    data[5 + SWMP_ENEMY_STATE_SIZE + 22] = 0x80;  // an unknown flag
+    const unsigned second = SWMP_ENEMY_TABLE_HEADER_SIZE + SWMP_ENEMY_STATE_SIZE;
+    data[second + 22] = 0x80;  // an unknown flag
     CHECK(!swmp_enemy_table_decode(&out, data, size));
-    data[5 + SWMP_ENEMY_STATE_SIZE + 22] = SWMP_ENEMY_DEAD;
-    data[5 + SWMP_ENEMY_STATE_SIZE + 1] = 1;  // a repeated ID
-    data[5 + SWMP_ENEMY_STATE_SIZE] = 0;
+    data[second + 22] = SWMP_ENEMY_DEAD;
+    data[second + 1] = 1;  // a repeated ID
+    data[second] = 0;
     CHECK(!swmp_enemy_table_decode(&out, data, size));
     in.enemies[1].id = 1;
     CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
@@ -1092,6 +1094,17 @@ static void enemy_test(void) {
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size - 1));
     hit.enemy_hit.damage = 0;
     CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    // Stasis and its release carry no damage.
+    for (uint8_t reaction = SWMP_ENEMY_REACTION_STASIS; reaction <= SWMP_ENEMY_REACTION_RELEASE; reaction++) {
+        hit.enemy_hit.reaction = reaction;
+        CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+        CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
+        CHECK(back.enemy_hit.reaction == reaction && !back.enemy_hit.damage);
+        hit.enemy_hit.damage = 5;
+        CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+        hit.enemy_hit.damage = 0;
+    }
+    hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_BLOWN;
     hit.enemy_hit.damage = 5;
 
     // The table travels on the state channel, hits on the control channel.

@@ -1,6 +1,7 @@
 #include "cpu.h"
 
 #ifdef SW_MULTIPLAYER
+#include "blood_moon.h"
 #include "control_cells.h"
 #include "framepace.h"
 #include "game_place.h"
@@ -184,8 +185,14 @@ static uint64_t item_storage[SWMP_ITEM_SLOTS], explosion_storage[SWMP_ITEM_SLOTS
 static RemoteItem remote_items[SWMP_MAX_PEERS][SWMP_ITEM_SLOTS];
 static Explosion explosions[SWMP_MAX_PEERS][SWMP_ITEM_SLOTS];
 static uint64_t local_detonated_at;
-// A peer's blast also plays here. The enemies it hits take that damage on every peer, so it is not reported.
-static uint64_t remote_blast_at;
+// Peers' blasts that played here. The bomb's owner reports the damage its blast did to enemies, so the damage
+// enemies take here near one of these is not reported (see update_enemies).
+typedef struct {
+    float pos[3];
+    uint64_t at;
+} RemoteBlast;
+static RemoteBlast remote_blasts[4];
+static unsigned next_remote_blast;
 // When a remote Link's creation first waited for a local event to end.
 static uint64_t creation_deferred_at[SWMP_MAX_PEERS];
 static const uint64_t creation_defer_ns = UINT64_C(5000000000);
@@ -266,7 +273,9 @@ RT_ON_RESET(multiplayer_presence_reset) {
     memset(explosion_storage, 0, sizeof explosion_storage);
     memset(remote_items, 0, sizeof remote_items);
     memset(explosions, 0, sizeof explosions);
-    local_detonated_at = remote_blast_at = 0;
+    local_detonated_at = 0;
+    memset(remote_blasts, 0, sizeof remote_blasts);
+    next_remote_blast = 0;
     memset(creation_deferred_at, 0, sizeof creation_deferred_at);
     local_bomb_shape = SWMP_BOMB_NONE;
     memset(local_items, 0, sizeof local_items);
@@ -2496,7 +2505,9 @@ static void explode_remote_bomb(Cpu *cpu, uint8_t peer, unsigned i, uint64_t now
     if (!explosion_storage[i]) return;
     if (request_actor(cpu, explosion_storage[i] + peer * SLOT_SIZE, context, &at, "Explode", 0)) {
         *blast = (Explosion){.requested = true, .deadline = now + request_ns};
-        remote_blast_at = now;
+        RemoteBlast *record = &remote_blasts[next_remote_blast++ % (sizeof remote_blasts / sizeof *remote_blasts)];
+        memcpy(record->pos, at.position, sizeof record->pos);
+        record->at = now;
     }
     LOG("[multiplayer] remote Remote Bomb %u from peer %u exploded at %.1f, %.1f, %.1f\n",
         pose->instance, peer, at.position[0], at.position[1], at.position[2]);
@@ -3688,13 +3699,17 @@ void rt_mp_ragdoll_palette(uint64_t skeleton) {
 // copies to them by family and position and takes the host's health, so a death on the host is a death
 // everywhere. Each peer reports the health its own hits took, and the other peers replay the native reaction.
 // Drops follow the host: its drops become its shared items, and a client removes the ones its copy dropped.
+// A bomb's owner reports the damage its blast did. Stasis on a copy stops every peer's copy until its caster's
+// releases. The host's Blood Moon timer travels with the table, so every peer has the Blood Moon at the same midnight.
 
 enum { ENEMY_TRACKED = 64, ENEMY_DEATHS = 8, ENEMY_DEATH_ITEMS = 24, ENEMY_HEALTH_OFFSET = 0x848 };
 static const float enemy_scan_radius = 80.0f, enemy_match_radius = 6.0f, enemy_drop_radius = 6.0f,
-    enemy_weapon_radius = 2.5f;
+    enemy_weapon_radius = 2.5f, enemy_blast_radius = 10.0f;
 static const uint64_t enemy_lost_ns = UINT64_C(1000000000), enemy_dead_ns = UINT64_C(3000000000),
     enemy_drop_ns = UINT64_C(8000000000), enemy_reaction_ns = UINT64_C(150000000),
-    enemy_blast_ns = UINT64_C(1500000000);
+    enemy_blast_ns = UINT64_C(1500000000), enemy_own_blast_ns = UINT64_C(600000000),
+    enemy_stasis_grace_ns = UINT64_C(1000000000),
+    enemy_stasis_limit_ns = UINT64_C(30000000000);
 
 typedef struct {
     ItemRef ref;
@@ -3705,7 +3720,15 @@ typedef struct {
     int16_t yaw;
     uint64_t seen_at, died_at, hit_at;
     uint32_t hit_damage;  // health a local hit took, sent once its reaction is known
+    uint8_t hit_reaction; // the reaction that hit played, once seen
+    // Host: health a peer's blast took from its copy here. The bomb's owner reports its own count, and the host
+    // applies only what goes beyond this.
+    uint32_t blast_damage;
+    uint64_t blast_at;
     uint8_t death;        // its EnemyDeath slot plus one, while that slot follows the body
+    bool stasis_here;     // stopped by this peer's own Stasis, and reported
+    bool stasis_remote;   // stopped here for a peer's Stasis
+    uint64_t stasis_remote_at;  // when a peer's Stasis last stopped or released this copy
 } TrackedEnemy;
 
 typedef struct {
@@ -3724,6 +3747,10 @@ static uint64_t enemy_actors[ENEMY_TRACKED];  // this update's actor for each tr
 static EnemyDeath enemy_deaths[ENEMY_DEATHS];
 static uint16_t next_enemy_id;
 static bool enemies_published;
+// Host: its Blood Moons this session, and whether its Blood Moon cutscene (Demo011_0) is playing.
+// Client: the host's count last seen, once known.
+static uint8_t blood_moons;
+static bool blood_moon_playing, blood_moons_known;
 
 RT_ON_RESET(multiplayer_enemies_reset) {
     memset(tracked_enemies, 0, sizeof tracked_enemies);
@@ -3731,6 +3758,8 @@ RT_ON_RESET(multiplayer_enemies_reset) {
     memset(enemy_deaths, 0, sizeof enemy_deaths);
     next_enemy_id = 0;
     enemies_published = false;
+    blood_moons = 0;
+    blood_moon_playing = blood_moons_known = false;
 }
 
 static int32_t enemy_health(uint64_t actor, uint64_t heap_size) {
@@ -3738,9 +3767,11 @@ static int32_t enemy_health(uint64_t actor, uint64_t heap_size) {
 }
 
 // Enemy_Bokoblin_Junior and Enemy_Bokoblin_Gold are one family: peers' saves can rank a placement differently.
+// Pebblits are not Taluses.
 static uint32_t enemy_family(const char *name) {
     char family[48];
     const char *second = strchr(name + 6, '_');
+    if (!strncmp(name, "Enemy_Golem_Little", 18)) second = strchr(name + 12, '_');
     size_t n = second ? (size_t)(second - name) : strlen(name);
     if (n >= sizeof family) return 0;
     memcpy(family, name, n);
@@ -3831,9 +3862,9 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
     EnemyScan *scan = context;
     if (scan->drops) scan_drop(scan, actor, name);
     if (strncmp(name, "Enemy_", 6) || !heap_object(actor, scan->heap_size, 0x3c8)) return;
-    // Bosses and Taluses run their own fight scripts around their health. They are left unsynced.
-    if (strstr(name, "SiteBoss") || strstr(name, "Ganon") || strstr(name, "Sandworm") ||
-        (!strncmp(name, "Enemy_Golem", 11) && strncmp(name, "Enemy_Golem_Little", 18))) return;
+    // Overworld bosses (Hinox, Stalnox, Talus, Molduga, Lynel) are synced. The Divine Beasts' bosses and Ganon run
+    // their own fight scripts around their health, and every peer has them alone.
+    if (strstr(name, "SiteBoss") || strstr(name, "Ganon")) return;
     float pos[3];
     actor_position(actor, pos);
     if (!valid_position(pos) || distance_sq3(pos, scan->origin) > enemy_scan_radius * enemy_scan_radius) return;
@@ -3883,6 +3914,39 @@ static void play_enemy_reaction(Cpu *cpu, uint64_t actor, uint8_t reaction) {
     else if (reaction == SWMP_ENEMY_REACTION_BLOWN) play_animation(cpu, actor, "BlownOff", -1, -1);
 }
 
+// Stasis (1.9.0): the rune sends the enemy 0x03000003 to stop it and 0x03000004 (argument 1) to release it, and the
+// enemy holds bit 6 of its actor flags (+0x518) while it is stopped. A peer's Stasis reaches this copy through the same
+// messages, sent from the Cryonis manager's messenger (+0x90).
+static bool enemy_stopped(uint64_t actor) {
+    return LD8(actor + 0x518) & 0x40;
+}
+
+static bool send_enemy_stasis(Cpu *source, uint64_t actor, bool stop) {
+    if (!g_site.mp_actor_message || !g_site.mp_icemaker_manager) return false;
+    uint64_t heap_size = kernel_heap_size(), manager = LD64(g_site.mp_icemaker_manager);
+    uint64_t receiver = heap_object(actor, heap_size, 0x5f8) ? LD64(actor + 0x5f0) : 0;
+    if (!heap_object(manager, heap_size, 0x190) || !heap_object(receiver, heap_size, 8)) return false;
+    Cpu cpu = *source;
+    cpu.sp -= 0x20;
+    ST32(cpu.sp + 0x10, stop ? UINT32_C(0x03000003) : UINT32_C(0x03000004));
+    cpu.x[0] = manager + 0x90;
+    cpu.x[1] = receiver;
+    cpu.x[2] = cpu.sp + 0x10;
+    cpu.x[3] = !stop;
+    cpu.x[4] = 1;
+    guest_call(&cpu, g_site.mp_actor_message);
+    return true;
+}
+
+static bool near_remote_blast(const float pos[3], uint64_t now) {
+    for (unsigned i = 0; i < sizeof remote_blasts / sizeof *remote_blasts; i++) {
+        const RemoteBlast *blast = &remote_blasts[i];
+        if (blast->at && now - blast->at < enemy_blast_ns &&
+            distance_sq3(pos, blast->pos) <= enemy_blast_radius * enemy_blast_radius) return true;
+    }
+    return false;
+}
+
 static void set_enemy_health(TrackedEnemy *e, uint64_t actor, int32_t health) {
     if (health < 0) health = 0;
     ST32(actor + ENEMY_HEALTH_OFFSET, (uint32_t)health);
@@ -3913,7 +3977,10 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         memset(enemy_deaths, 0, sizeof enemy_deaths);
         if (enemies_published) swmp_m1_publish_enemies(roster->lobby_generation, NULL);
         enemies_published = false;
-        if (!enabled) return;
+        if (!enabled) {
+            blood_moons_known = false;
+            return;
+        }
     }
     if (framepace_paused()) return;
     uint64_t heap_size = kernel_heap_size(), now_ms = now / UINT64_C(1000000);
@@ -3938,12 +4005,31 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     each_actor(player, heap_size, scan_enemy, &scan);
     for (unsigned i = 0; i < ENEMY_DEATHS; i++) enemy_deaths[i].captured = true;
 
-    // A peer's blast also hits the copies here. Only the host counts that damage.
-    bool blast = !host && ((remote_blast_at && now - remote_blast_at < enemy_blast_ns) ||
-                           (local_detonated_at && now - local_detonated_at < enemy_blast_ns));
     const SwmpHostEnemies *table = &roster->enemies;
-    bool table_fresh = !host && table->received_at && now_ms - table->received_at < SWMP_POSITION_TIMEOUT_MS &&
-        table->table.area_id == local->area_id;
+    bool table_recent = !host && table->received_at && now_ms - table->received_at < SWMP_POSITION_TIMEOUT_MS;
+    bool table_fresh = table_recent && table->table.area_id == local->area_id;
+    if (host) {
+        // The native midnight Blood Moon and the one the game starts itself when its memory runs low both play
+        // Demo011_0.
+        bool playing = framepace_in_event() && !strcmp(framepace_event_name(), "Demo011_0");
+        if (playing && !blood_moon_playing) {
+            blood_moons++;
+            LOG("[multiplayer] Blood Moon %u on the host\n", blood_moons);
+        }
+        blood_moon_playing = playing;
+    } else if (table_recent) {
+        // The Blood Moon timer follows the host's in any area, and the host's Blood Moon starts this game's.
+        if (table->table.blood_moon_milli != SWMP_BLOOD_MOON_UNKNOWN && !framepace_in_event())
+            world_blood_moon_follow(table->table.blood_moon_milli / 1000.0f);
+        // A game outside the open world has its Blood Moon once it is back.
+        uint8_t count = table->table.blood_moons;
+        bool behind = blood_moons_known && count != blood_moons;
+        if (!behind || blood_moon_request()) {
+            if (behind) LOG("[multiplayer] the host's Blood Moon %u starts this game's\n", count);
+            blood_moons = count;
+            blood_moons_known = true;
+        }
+    }
 
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         TrackedEnemy *e = &tracked_enemies[i];
@@ -3957,23 +4043,58 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         if (e->death) memcpy(enemy_deaths[e->death - 1].pos, e->pos, sizeof e->pos);
         int32_t health = enemy_health(actor, heap_size);
         if (health < e->health) {
-            // Damage in this game: Link's attack, his bomb, fire or a fall.
+            // Damage in this game: Link's attack, his bomb, fire or a fall. A peer's blast is its owner's to report.
             uint32_t damage = (uint32_t)(e->health - health);
             e->health = health;
-            if (!blast && (host || e->id)) {
+            if (near_remote_blast(e->pos, now)) {
+                if (host) {
+                    if (now - e->blast_at >= enemy_blast_ns) e->blast_damage = 0;
+                    e->blast_damage += damage;
+                    e->blast_at = now;
+                }
+            } else if (host || e->id) {
                 e->hit_damage += damage;
                 if (!e->hit_at) e->hit_at = now;
             }
         } else if (health > e->health) {
             e->health = health;
         }
+        bool stopped = enemy_stopped(actor);
+        if (e->stasis_remote) {
+            // A peer's Stasis holds this copy until that peer's copy is released. The enemy keeps the native
+            // countdown itself, so this copy usually comes out at the same time as the caster's.
+            if (!stopped && now - e->stasis_remote_at >= enemy_stasis_grace_ns) {
+                e->stasis_remote = false;
+                e->stasis_remote_at = now;
+                LOG("[multiplayer] enemy %u came out of a peer's Stasis\n", e->id);
+            } else if (stopped && now - e->stasis_remote_at >= enemy_stasis_limit_ns) {
+                send_enemy_stasis(cpu, actor, false);
+                e->stasis_remote = false;
+                e->stasis_remote_at = now;
+                LOG("[multiplayer] enemy %u released after a peer's Stasis timed out\n", e->id);
+            }
+        } else if (stopped != e->stasis_here && (host || e->id) && !framepace_in_event() &&
+                   (!e->stasis_remote_at || now - e->stasis_remote_at >= enemy_stasis_grace_ns)) {
+            // This player's Stasis stopped or released the copy here.
+            e->stasis_here = stopped;
+            SwmpEnemyHit hit = {.family = e->family, .id = e->id,
+                                .reaction = stopped ? SWMP_ENEMY_REACTION_STASIS : SWMP_ENEMY_REACTION_RELEASE};
+            if (e->id && swmp_m1_send_enemy_hit(roster->lobby_generation, &hit))
+                LOG("[multiplayer] enemy %u %s by Stasis here\n", e->id, stopped ? "stopped" : "released");
+        }
         if (e->hit_at) {
-            // Send the hit once the reaction it played is known.
+            // Send the hit once the reaction it played is known. Damage from this player's own blast waits a moment
+            // longer: the host's copy of the blast arrives with the bomb's pose, and the host counts its damage
+            // there against this report.
             uint64_t controller = animation_controller(actor, heap_size);
             const char *state = controller ? animation_state(cpu, controller, 0, 0) : "";
-            uint8_t reaction = !strcmp(state, "BlownOff") ? SWMP_ENEMY_REACTION_BLOWN :
-                !strcmp(state, "SmallDamage") ? SWMP_ENEMY_REACTION_SMALL : SWMP_ENEMY_REACTION_NONE;
-            if (reaction || now - e->hit_at >= enemy_reaction_ns) {
+            if (!e->hit_reaction)
+                e->hit_reaction = !strcmp(state, "BlownOff") ? SWMP_ENEMY_REACTION_BLOWN :
+                    !strcmp(state, "SmallDamage") ? SWMP_ENEMY_REACTION_SMALL : SWMP_ENEMY_REACTION_NONE;
+            uint8_t reaction = e->hit_reaction;
+            bool own_blast = local_detonated_at && now - local_detonated_at < enemy_blast_ns;
+            if ((reaction || now - e->hit_at >= enemy_reaction_ns) &&
+                (!own_blast || now - e->hit_at >= enemy_own_blast_ns)) {
                 if (!reaction && e->health > 0) reaction = SWMP_ENEMY_REACTION_SMALL;
                 SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = reaction,
                                     .damage = (uint16_t)(e->hit_damage > UINT16_MAX ? UINT16_MAX : e->hit_damage)};
@@ -3982,6 +4103,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
                         reaction, e->health);
                 e->hit_at = 0;
                 e->hit_damage = 0;
+                e->hit_reaction = SWMP_ENEMY_REACTION_NONE;
             }
         }
         if (e->health <= 0 && !e->died_at) {
@@ -3996,15 +4118,38 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         uint64_t actor;
         TrackedEnemy *e = enemy_by_id(hits[k].id, hits[k].family, &actor);
         if (!e || e->health <= 0) continue;
-        if (host) set_enemy_health(e, actor, e->health - hits[k].damage);
-        if (e->health > 0) play_enemy_reaction(cpu, actor, hits[k].reaction);
+        uint8_t reaction = hits[k].reaction;
+        if (reaction == SWMP_ENEMY_REACTION_STASIS || reaction == SWMP_ENEMY_REACTION_RELEASE) {
+            bool stop = reaction == SWMP_ENEMY_REACTION_STASIS;
+            // A copy this player stopped stays with this player's Stasis.
+            if (e->stasis_here || (stop && enemy_stopped(actor)) || (!stop && !e->stasis_remote)) continue;
+            if (send_enemy_stasis(cpu, actor, stop)) {
+                e->stasis_remote = stop;
+                e->stasis_remote_at = now;
+                LOG("[multiplayer] enemy %u %s by peer %u's Stasis\n", e->id, stop ? "stopped" : "released",
+                    hits[k].attacker);
+            }
+            continue;
+        }
+        uint32_t damage = hits[k].damage;
+        if (host && e->blast_damage && now - e->blast_at < enemy_blast_ns) {
+            // A peer's blast took health from the copy here too. Count it once.
+            uint32_t absorbed = damage < e->blast_damage ? damage : e->blast_damage;
+            e->blast_damage -= absorbed;
+            damage -= absorbed;
+        }
+        if (host) set_enemy_health(e, actor, e->health - (int32_t)damage);
+        if (e->health > 0 && !enemy_stopped(actor)) play_enemy_reaction(cpu, actor, reaction);
         LOG("[multiplayer] enemy %u hit by peer %u for %u (health %d)\n", e->id, hits[k].attacker, hits[k].damage,
             e->health);
     }
 
     if (host) {
         // The table holds the nearest enemies, and a dead one for a few seconds so every copy dies.
-        SwmpEnemyTable out = {.area_id = local->area_id};
+        SwmpEnemyTable out = {.area_id = local->area_id, .blood_moon_milli = SWMP_BLOOD_MOON_UNKNOWN,
+                              .blood_moons = blood_moons};
+        float blood_moon;
+        if (world_blood_moon_read(&blood_moon)) out.blood_moon_milli = (uint32_t)lroundf(blood_moon * 1000);
         float distance[SWMP_ENEMY_SLOTS];
         for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
             const TrackedEnemy *e = &tracked_enemies[i];

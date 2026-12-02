@@ -1,6 +1,33 @@
 # Enemies
 
 
+## Enemy sync, second stage
+
+- Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `69435b9d5dd7766d` (342 sites),
+  30 FPS cap, two local peers at 50% render scale, `save_full` with the slate, Stasis and bomb flags, `GOD=1`.
+  Runs `build/m28-bombs/es1`…`es4`, `eb1`…`eb3`, `eboss1`, `ebm1`…`ebm3` through `enemy_duo.py`.
+  Research runs `stasis1`…`stasis7` (one peer, a message log in `stasis7/gdbmsg.out`, memory dumps).
+- Checked:
+  - `es3`: the host stopped a Blue Bokoblin with Stasis. The client logged `stopped by peer 0's Stasis`, its
+    copy showed the native chains and lock, and it came out with the host's.
+  - `es4`: the client's Stasis stopped the host's copy (`stopped by peer 1's Stasis`).
+  - `eb2` (before the fix): the client's bomb took 12 from its copy (13 to 1). The host applied the report,
+    and then its own copy of the blast killed its enemy. `eb3` (after): the host's copy took 10 from the
+    blast, and the host applied only 2 of the client's 12. Both ended at 1.
+  - `eboss1`: a Stone Talus on both peers matched (0.0 m, health 300). `fx ekill` on the host killed the
+    client's copy. The host shared eight ores, and the client removed its own.
+  - `ebm1`: `bloodmoon` on the host played `Demo011_0`, and the host logged `Blood Moon 1`. The client logged
+    `the host's Blood Moon 1 starts this game's` and played the same cutscene (red moon screenshot).
+  - `ebm3`: with the host's timer at 3000, the client's timer took the host's value and kept it (a write to the
+    field alone in `ebm2` was undone every update).
+  - `test-multiplayer` (table header, Stasis reactions with no damage, damage still required for hits),
+    `-animations`, `-direct`, `-webrtc`, `test_game_sites.py`, `test_layout.py`, `i18n_check.py`,
+    `git diff --check`. No crash or fatal line in any run.
+- Not checked: a natural midnight Blood Moon. The synthetic save's clock stays at 05:15 on the Plateau, even after
+  `time 23.9`. Also not checked: Molduga, Hinox, Lynel, Stasis+ damage applied at release on both peers, three
+  peers, Windows, 60 FPS.
+
+
 ## Enemy sync, first stage
 
 - Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0, RTX 4050 Laptop, gamelib `a1809497cc783673`

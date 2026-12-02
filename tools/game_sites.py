@@ -81,10 +81,11 @@ MP_WARP_SITES = ('mp_warp_amount', 'mp_warp_effect_key', 'mp_warp_effect_lookup'
                  'mp_warp_effect_emit', 'mp_warp_effect_fade')
 MP_EFFECT_MATRIX_SITES = ('mp_effect_matrix',)
 MP_ICEMAKER_SITES = ('mp_icemaker_manager', 'mp_icemaker_break', 'mp_link_receiver')
+MP_ENEMY_SITES = ('mp_actor_message',)
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
                    MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
-                   MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES)
+                   MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES + MP_ENEMY_SITES)
 MP_ANIMATION_PLAY = ('90000008/9f00001f 1e3e1001 1e204100 f9400108/ffc003ff 910003e1 aa1503e0 '
                      '2a1403e2 2a1303e3 52800024 91004108 a9005be8 94000000/fc000000')
 
@@ -119,6 +120,13 @@ SITES = [
     # the pillar the break message through the manager's messenger and drops it from the manager's list.
     Site('mp_icemaker_break', 'code', 'd101c3ff a9027bfd f9001bf9 a9045ff8 a90557f6 a9064ff4 910083fd aa0103f3 '
          'aa0003f4 52800098', 0),
+    # Sends an actor message (messenger, receiver, &type, argument, flag). Stasis stops an enemy with 0x03000003
+    # (argument 0) and releases it with 0x03000004 (argument 1).
+    # Its sibling at the next function differs only in the receiver's vtable slot (+0x38).
+    Site('mp_actor_message', 'code', 'a9bb7bfd f9000bf9 a9025ff8 a90357f6 a9044ff4 910003fd aa0003f7 f9402800 '
+         '2a0403f6 aa0303f3 aa0203f4 aa0103f5 b4000000/ff00001f 528005c1 94000000/fc000000 0a160019 aa1703e0 '
+         '94000000/fc000000 910062f7 aa0003f8 aa1703e0 94000000/fc000000 f9400308 120002d6 aa0003e1 12000326 '
+         'aa1803e0 f9401908', 0),
     # The message receiver of a resolved actor link.
     Site('mp_link_receiver', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b5000013/ff00001f 90000000/9f00001f '
          '91000000/ffc003ff f9400bf3 a8c27bfd d65f03c0 94000000/fc000000 f9400268 aa0003e1 aa1303e0 f9400908 '
@@ -809,6 +817,7 @@ OPTIONAL_GROUPS = [
     MP_WARP_SITES,
     MP_EFFECT_MATRIX_SITES,
     MP_ICEMAKER_SITES,
+    MP_ENEMY_SITES,
     ('ui_layout_draw', 'ui_layout_native', 'ui_layout_pane'),
     ('replace_layout_calculate', 'pouch_can_receive', 'replace_toast_start', 'replace_pickup_status',
      'replace_draw_info_reset', 'actor_link_copy', 'replace_interaction_target', 'actor_link_assign',
@@ -999,6 +1008,7 @@ KNOWN = {
         'mp_icemaker_manager': 0x7001e0cd10,
         'mp_icemaker_break': 0x7000b2e03c,
         'mp_link_receiver': 0x7001070e58,
+        'mp_actor_message': 0x700140409c,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

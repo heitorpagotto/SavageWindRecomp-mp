@@ -159,7 +159,10 @@ Native hit confirmation and reactions to peer attacks are the next checkpoint.
 [Checkpoint](HANDOFF.md#m3-remote-player-actors)
 Enemy sync, first stage (Linux): host-authoritative enemy health and deaths, replayed hit reactions,
 and the host's drops as shared items. Enemies do not yet react to other players or sync positions.
-[Checkpoint](HANDOFF.md#enemy-sync-first-stage-uncommitted-linux)
+[Checkpoint](HANDOFF.md#enemy-sync-first-stage-committed-29db394-linux)
+Enemy sync, second stage (Linux): Stasis on every peer's copy, other players' bomb damage counted once,
+overworld bosses, and the host's Blood Moon on every peer.
+[Checkpoint](HANDOFF.md#enemy-sync-second-stage-stasis-bombs-bosses-blood-moon-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.

@@ -1,6 +1,41 @@
 # Enemies
 
 
+## Enemy sync, second stage
+
+- **Stasis (1.9.0).** The rune's apply function (`0x7000b3d68c`) skips an enemy whose actor flags (`+0x518`)
+  have bit 6 set, which is the stopped bit. Otherwise it sends the enemy's receiver (the pointer at `+0x5f0`)
+  message `0x03000003` with argument 0 through the rune's messenger. Release is `0x03000004` with argument 1.
+  While stopped, `+0x51c` also has bit 6, `+0x710` gains bit 3 and `+0x520` loses bit 26. The send function is
+  the new site `mp_actor_message` (`0x700140409c`: messenger, receiver, &type, argument, flag). Its sibling right
+  after it calls vtable slot `+0x38` instead of `+0x30`. Peers send from the Cryonis manager's messenger
+  (`mp_icemaker_manager` `+0x90`, the one `mp_icemaker_break` uses). The enemy runs the countdown itself
+  (the rune's `0x0300000a`/`0x0300000b` pulses are only effects), so a copy stopped this way comes out with the
+  caster's.
+- **Stasis sync.** Hits gained two reactions, `SWMP_ENEMY_REACTION_STASIS` and `_RELEASE`, with zero damage,
+  routed like hits. A copy stopped by this player's own Stasis (`stasis_here`) ignores peers' messages. A copy
+  stopped for a peer (`stasis_remote`) is not reported back, and for 1 s after a peer's message no local change
+  is reported. Events are ignored.
+- **Bomb damage.** Receivers record each peer's blast point (`remote_blasts`). Damage an enemy takes within
+  10 m and 1.5 s of one is not reported. The host keeps it as `blast_damage` and subtracts it from the owner's
+  report. The owner holds a report made within 1.5 s of its own detonation for 0.6 s. Without the hold, the
+  report reached the host before the bomb's pose did, and the host's copy then died from the blast on top.
+- **Bosses.** Only `SiteBoss` and `Ganon` names are excluded. A Stone Talus (`Enemy_Golem_Junior`) keeps its
+  health (300) at `+0x848` like the others, and writing 0 plays its native death and ore drops.
+- **Blood Moon (1.9.0 TimeMgr).** In TimeMgr init (`0x7001425664`): the `WM_BloodyDay` handle is at `+0x11c`,
+  the `WM_BloodyMoonTimer` handle at `+0x120` (loaded into `+0xc8`), the `WM_bloodyEndReserveTimer` handle at
+  `+0x124` (loaded into `+0x144`), and `BloodyMoonProhibition` at `+0x140`. The calc adds the game time to
+  `+0xc8`. The new-day function (`0x7001425e98`) compares the timer with 2520, plays `Demo011_0`
+  (`0x7001425c5c`), runs the `BloodyMoon` schedule reset and zeroes the timer, or holds it at 2880 where the Blood
+  Moon is prohibited. Before `FirstTouchdown` there is none. Like `WM_Time`, the game-data value is what the next
+  update reads, so a write goes to both flag buffers (`f32_flags` in `runtime/services/test_warp.c`). The
+  host's count comes from the event name (`framepace_event_name`). A client starts its own Blood Moon with
+  `blood_moon_request` (`runtime/blood_moon.c`).
+- **Protocol 26.** The enemy table header gained the host's timer (thousandths, `SWMP_BLOOD_MOON_UNKNOWN` when it
+  cannot be read) and its Blood Moon count (10 bytes).
+  [Verification](../testing/enemies.md#enemy-sync-second-stage)
+
+
 ## Enemy sync, first stage
 
 - **Design.** Every peer keeps its own native enemies (map placements load the same group in each

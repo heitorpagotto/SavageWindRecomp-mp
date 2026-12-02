@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 25u
+#define SWMP_PROTOCOL_VERSION 26u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -308,7 +308,10 @@ bool swmp_environment_decode(SwmpEnvironment *environment, const uint8_t data[SW
 // native enemies; a client matches its copies to these entries and takes the host's health.
 #define SWMP_ENEMY_SLOTS 32u
 #define SWMP_ENEMY_STATE_SIZE 23u
-#define SWMP_ENEMY_TABLE_MAX_SIZE (5u + SWMP_ENEMY_SLOTS * SWMP_ENEMY_STATE_SIZE)
+#define SWMP_ENEMY_TABLE_HEADER_SIZE 10u
+#define SWMP_ENEMY_TABLE_MAX_SIZE (SWMP_ENEMY_TABLE_HEADER_SIZE + SWMP_ENEMY_SLOTS * SWMP_ENEMY_STATE_SIZE)
+// The host's Blood Moon timer is unknown (SwmpEnemyTable.blood_moon_milli).
+#define SWMP_BLOOD_MOON_UNKNOWN UINT32_MAX
 
 enum { SWMP_ENEMY_DEAD = 1u << 0, SWMP_ENEMY_FLAGS_KNOWN = SWMP_ENEMY_DEAD };
 
@@ -323,6 +326,10 @@ typedef struct {
 
 typedef struct {
     uint32_t area_id;
+    // The host's Blood Moon timer in thousandths (native game-time units), or SWMP_BLOOD_MOON_UNKNOWN, and how many
+    // Blood Moons the host has had this session (wrapping).
+    uint32_t blood_moon_milli;
+    uint8_t blood_moons;
     uint8_t count;
     SwmpEnemyState enemies[SWMP_ENEMY_SLOTS];
 } SwmpEnemyTable;
@@ -331,11 +338,14 @@ typedef struct {
 size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTable *table);
 bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t size);
 
-// The native reaction a hit caused, replayed on the other peers' copies.
+// The native reaction a hit caused, replayed on the other peers' copies. Stasis and its release carry no damage:
+// the other peers stop or release their copy.
 typedef enum {
     SWMP_ENEMY_REACTION_NONE,
     SWMP_ENEMY_REACTION_SMALL,   // SmallDamage
     SWMP_ENEMY_REACTION_BLOWN,   // BlownOff
+    SWMP_ENEMY_REACTION_STASIS,
+    SWMP_ENEMY_REACTION_RELEASE,
     SWMP_ENEMY_REACTION_COUNT,
 } SwmpEnemyReaction;
 

@@ -1,7 +1,50 @@
 # Current multiplayer handoff
 
 
-## Enemy sync, first stage (uncommitted, Linux)
+## Enemy sync, second stage: Stasis, bombs, bosses, Blood Moon (uncommitted, Linux)
+
+- **Protocol is now 26**, and there is a **new site** (`mp_actor_message`, its own optional group), so
+  **regenerate** (`make gen`) and rebuild both peers. The gamelib ID is now `69435b9d5dd7766d` (342 sites).
+  Everything below runs only while "Sync enemies" is on (the host's setting decides what is sent).
+- **Stasis on enemies.** Stasis sets bit 6 of the enemy's actor flags (`+0x518`). The peer whose own Stasis
+  stopped its copy reports it, and the other peers stop theirs with the same native message the rune sends
+  (`0x03000003`, through the Cryonis manager's messenger). The enemy keeps the native countdown itself, so
+  the copies come out together. A release message (`0x03000004`) follows the caster's release, with a 30 s safety
+  limit. A frozen copy can be hit on every peer, and those hits are reported as usual.
+- **Other players' bombs.** The bomb's owner reports the damage its blast did. Peers do not report damage that
+  enemies take within 10 m and 1.5 s of a peer's blast. The host nets the damage its own copy took from that blast
+  against the owner's report, and the owner holds its report for 0.6 s so the blast reaches the host first.
+- **Overworld bosses** are synced like other enemies: Hinox, Stalnox, Talus, Molduga and Lynel. Pebblits are
+  their own family. The Divine Beast bosses and Ganon stay unsynced.
+- **Blood Moon.** The host counts its Blood Moons (the `Demo011_0` cutscene starting, from the midnight check or
+  the game's own memory-relief Blood Moon) and sends the count and its Blood Moon timer in the enemy table. A
+  client whose count falls behind asks for the game's own Blood Moon (the path behind Cheats > Blood moon now). It
+  waits until that client is back in the open world. The client's timer follows the host's, but stays below due
+  (2520) within 1 h of its own midnight, so it cannot have a Blood Moon of its own or a second one.
+- **Checked on Linux** (two local peers, 30 FPS cap, god mode, gamelib `69435b9d5dd7766d`):
+  - Host's Stasis (`es3`): the client's copy stopped with the native chains and came out with the host's.
+  - Client's Stasis (`es4`): the host's copy stopped.
+  - Client's bomb (`eb3`): the client's copy took 12, the host's took 10 from its copy of the blast, and the host
+    applied only the 2 extra. Both ended at health 1.
+  - Stone Talus (`eboss1`): matched at 0.0 m with health 300. The host's kill was a death on the client, and the
+    host's ore became the shared drops while the client removed its own.
+  - Blood Moon (`ebm1`): the host's Blood Moon now started the client's, and both played `Demo011_0`.
+  - All four multiplayer test targets, `test_game_sites.py`, `test_layout.py`, i18n and `git diff --check`.
+- **Not checked:** a Blood Moon at a natural midnight. The synthetic save's clock stays at 05:15 on the Plateau,
+  so midnight never comes there. Also not checked: Molduga, Hinox, Lynel in game; a Stasis release message arriving
+  before the copy's own countdown ends; Windows; three peers.
+- **Not done: enemies target only their own peer's Link.** On each peer, each copy fights that peer's Link, so
+  from the host's view enemies ignore the client's Link. This needs one of the designs in
+  [next work](NEXT.md#enemy-sync-follow-up). The native AI has non-player target parameters (`IsTargetNPC`,
+  `TargetBait`, `AttackTargetActorLink`), which are the leads for letting enemies attack remote Links.
+  [Implementation](handoff/enemies.md#enemy-sync-second-stage)
+  [Verification](testing/enemies.md#enemy-sync-second-stage)
+- **Harness** (ignored, local, `build/m28-bombs/`): `enemy_duo.py` (two peers, the same spawned enemy; steps
+  `spawn`, `stasis:h|c`, `bomb:h|c`, `elist`, `h:`/`c:`/`b:` commands). Stasis needs the slate and rune flags
+  (`IsGet_Obj_DRStone_A_01`, `IsGet_Obj_StopTimer`, `PlayerEquipItemType=3`). "Stop Time" is A, and a
+  second L cancels. Aim with the right stick, because `look` does nothing while the rune is raised.
+
+## Enemy sync, first stage (committed `29db394`, Linux)
 
 - **Protocol is now 25** (enemy table and hit messages). Rebuild both peers. No site change, so the
   gamelib ID is unchanged (`a1809497cc783673`).

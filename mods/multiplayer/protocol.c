@@ -455,7 +455,9 @@ static bool client_id_valid(uint8_t id) {
 }
 
 static bool valid_enemy_hit(const SwmpEnemyHit *h) {
-    return h->id && h->family && h->damage && h->reaction < SWMP_ENEMY_REACTION_COUNT && h->attacker < SWMP_MAX_PEERS;
+    bool stasis = h->reaction == SWMP_ENEMY_REACTION_STASIS || h->reaction == SWMP_ENEMY_REACTION_RELEASE;
+    return h->id && h->family && (stasis ? !h->damage : h->damage != 0) && h->reaction < SWMP_ENEMY_REACTION_COUNT &&
+        h->attacker < SWMP_MAX_PEERS;
 }
 
 static bool enemy_state_valid(const SwmpEnemyState *e) {
@@ -471,14 +473,16 @@ static bool enemy_ids_unique(const SwmpEnemyTable *t) {
 
 size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTable *t) {
     if (!out || !t || !t->area_id || t->count > SWMP_ENEMY_SLOTS || !enemy_ids_unique(t)) return 0;
-    size_t size = 5u + t->count * SWMP_ENEMY_STATE_SIZE;
+    size_t size = SWMP_ENEMY_TABLE_HEADER_SIZE + t->count * SWMP_ENEMY_STATE_SIZE;
     if (capacity < size) return 0;
     put32(out, t->area_id);
-    out[4] = t->count;
+    put32(out + 4, t->blood_moon_milli);
+    out[8] = t->blood_moons;
+    out[9] = t->count;
     for (unsigned i = 0; i < t->count; i++) {
         const SwmpEnemyState *e = &t->enemies[i];
         if (!enemy_state_valid(e)) return 0;
-        uint8_t *p = out + 5 + i * SWMP_ENEMY_STATE_SIZE;
+        uint8_t *p = out + SWMP_ENEMY_TABLE_HEADER_SIZE + i * SWMP_ENEMY_STATE_SIZE;
         put16(p, e->id);
         put32(p + 2, e->family);
         for (unsigned axis = 0; axis < 3; axis++) put32(p + 6 + axis * 4, (uint32_t)e->position_mm[axis]);
@@ -490,11 +494,13 @@ size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTab
 }
 
 bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t size) {
-    if (!table || !data || size < 5) return false;
-    SwmpEnemyTable t = {.area_id = get32(data), .count = data[4]};
-    if (!t.area_id || t.count > SWMP_ENEMY_SLOTS || size != 5u + t.count * SWMP_ENEMY_STATE_SIZE) return false;
+    if (!table || !data || size < SWMP_ENEMY_TABLE_HEADER_SIZE) return false;
+    SwmpEnemyTable t = {.area_id = get32(data), .blood_moon_milli = get32(data + 4), .blood_moons = data[8],
+                        .count = data[9]};
+    if (!t.area_id || t.count > SWMP_ENEMY_SLOTS ||
+        size != SWMP_ENEMY_TABLE_HEADER_SIZE + t.count * SWMP_ENEMY_STATE_SIZE) return false;
     for (unsigned i = 0; i < t.count; i++) {
-        const uint8_t *p = data + 5 + i * SWMP_ENEMY_STATE_SIZE;
+        const uint8_t *p = data + SWMP_ENEMY_TABLE_HEADER_SIZE + i * SWMP_ENEMY_STATE_SIZE;
         SwmpEnemyState *e = &t.enemies[i];
         e->id = get16(p);
         e->family = get32(p + 2);
