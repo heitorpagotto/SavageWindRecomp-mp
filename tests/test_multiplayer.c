@@ -1034,6 +1034,134 @@ static void mock_test(void) {
     swmp_mock_destroy(mock);
 }
 
+
+static SwmpEnemyHit enemy_hits[SWMP_MAX_PEERS][4];
+static unsigned enemy_hit_counts[SWMP_MAX_PEERS];
+#define ENEMY_HIT_CALLBACK(n) \
+    static void enemy_hit_##n(const SwmpEnemyHit *hit) { \
+        if (enemy_hit_counts[n] < 4) enemy_hits[n][enemy_hit_counts[n]] = *hit; \
+        enemy_hit_counts[n]++; \
+    }
+ENEMY_HIT_CALLBACK(0)
+ENEMY_HIT_CALLBACK(1)
+ENEMY_HIT_CALLBACK(2)
+
+static void enemy_test(void) {
+    SwmpEnemyTable in = {.area_id = 7, .count = 2};
+    in.enemies[0] = (SwmpEnemyState){.id = 1, .family = 0x80001234u, .position_mm = {-1041600, 250200, 1812100},
+                                     .yaw = -12000, .health = 72};
+    in.enemies[1] = (SwmpEnemyState){.id = 9, .family = 0x80004321u, .position_mm = {1, -2, 3},
+                                     .flags = SWMP_ENEMY_DEAD};
+    uint8_t data[SWMP_ENEMY_TABLE_MAX_SIZE];
+    size_t size = swmp_enemy_table_encode(data, sizeof data, &in);
+    CHECK(size == 5 + 2 * SWMP_ENEMY_STATE_SIZE);
+    SwmpEnemyTable out;
+    CHECK(swmp_enemy_table_decode(&out, data, size));
+    CHECK(out.area_id == 7 && out.count == 2 && out.enemies[0].id == 1 && out.enemies[0].family == 0x80001234u);
+    CHECK(out.enemies[0].position_mm[0] == -1041600 && out.enemies[0].position_mm[2] == 1812100);
+    CHECK(out.enemies[0].yaw == -12000 && out.enemies[0].health == 72 && !out.enemies[0].flags);
+    CHECK(out.enemies[1].flags == SWMP_ENEMY_DEAD && out.enemies[1].position_mm[1] == -2);
+    CHECK(!swmp_enemy_table_decode(&out, data, size - 1));
+    data[5 + SWMP_ENEMY_STATE_SIZE + 22] = 0x80;  // an unknown flag
+    CHECK(!swmp_enemy_table_decode(&out, data, size));
+    data[5 + SWMP_ENEMY_STATE_SIZE + 22] = SWMP_ENEMY_DEAD;
+    data[5 + SWMP_ENEMY_STATE_SIZE + 1] = 1;  // a repeated ID
+    data[5 + SWMP_ENEMY_STATE_SIZE] = 0;
+    CHECK(!swmp_enemy_table_decode(&out, data, size));
+    in.enemies[1].id = 1;
+    CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
+    in.enemies[1].id = 0;
+    CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
+    in.enemies[1].id = 9;
+    in.count = SWMP_ENEMY_SLOTS + 1;
+    CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
+    in.count = 2;
+    CHECK(!swmp_enemy_table_encode(data, size - 1, &in));
+
+    SwmpControl hit = {.enemy_hit = {.family = 0x80001234u, .id = 1, .damage = 5,
+                                     .reaction = SWMP_ENEMY_REACTION_BLOWN, .attacker = 2}};
+    uint8_t control[SWMP_CONTROL_MAX_SIZE];
+    SwmpControl back;
+    CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    CHECK(size == SWMP_ENEMY_HIT_SIZE);
+    CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
+    CHECK(back.enemy_hit.family == 0x80001234u && back.enemy_hit.id == 1 && back.enemy_hit.damage == 5);
+    CHECK(back.enemy_hit.reaction == SWMP_ENEMY_REACTION_BLOWN && back.enemy_hit.attacker == 2);
+    control[8] = SWMP_ENEMY_REACTION_COUNT;
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size));
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size - 1));
+    hit.enemy_hit.damage = 0;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    hit.enemy_hit.damage = 5;
+
+    // The table travels on the state channel, hits on the control channel.
+    uint8_t packet[SWMP_PACKET_HEADER_SIZE];
+    SwmpPacketHeader h = {.version = SWMP_PROTOCOL_VERSION, .type = SWMP_MSG_ACTOR_HEALTH, .session_id = 1,
+                          .channel = SWMP_CHANNEL_STATE};
+    CHECK(swmp_packet_encode(packet, sizeof packet, &h) == SWMP_PACKET_OK);
+    h.channel = SWMP_CHANNEL_EVENT;
+    CHECK(swmp_packet_encode(packet, sizeof packet, &h) == SWMP_PACKET_BAD_CHANNEL);
+    h.type = SWMP_MSG_DAMAGE_APPLIED;
+    h.channel = SWMP_CHANNEL_CONTROL;
+    CHECK(swmp_packet_encode(packet, sizeof packet, &h) == SWMP_PACKET_OK);
+
+    // A host and two clients: the table reaches both, a client's hit reaches the host and the other client.
+    SwmpMock *mock = swmp_mock_create();
+    CHECK(mock);
+    if (!mock) return;
+    SwmpLobby lobbies[3];
+    void (*callbacks[3])(const SwmpEnemyHit *) = {enemy_hit_0, enemy_hit_1, enemy_hit_2};
+    for (unsigned i = 0; i < 3; i++) {
+        swmp_lobby_init(&lobbies[i], swmp_mock_transport(mock, i));
+        lobbies[i].enemy_hit_received = callbacks[i];
+    }
+    SwmpLobby *host = &lobbies[0];
+    CHECK(swmp_lobby_host(host, &local_build, "Host", NULL, 0x5151));
+    swmp_lobby_poll(host, 0);
+    for (unsigned i = 1; i < 3; i++) {
+        char name[SWMP_PLAYER_NAME_SIZE];
+        snprintf(name, sizeof name, "Link %u", i);
+        CHECK(swmp_lobby_join(&lobbies[i], &local_build, name, NULL, host->invite, 0));
+        swmp_lobby_poll(&lobbies[i], 0);
+    }
+    swmp_lobby_poll(host, 0);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 0);
+    swmp_lobby_poll(host, 0);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 0);
+    CHECK(swmp_session_peer_count(&lobbies[2].session) == 3);
+    in.count = 2;
+    swmp_lobby_send_enemies(&lobbies[1], &in, 10);  // only the host publishes a table
+    swmp_lobby_send_enemies(host, &in, 10);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 11);
+    CHECK(lobbies[1].enemies.received_at == 11 && lobbies[2].enemies.table.count == 2);
+    CHECK(lobbies[2].enemies.table.enemies[0].health == 72);
+    CHECK(!host->enemies.received_at);
+    in.enemies[0].health = 60;
+    swmp_lobby_send_enemies(host, &in, 12);  // too soon after the last table
+    swmp_lobby_poll(&lobbies[1], 13);
+    CHECK(lobbies[1].enemies.table.enemies[0].health == 72);
+
+    CHECK(swmp_lobby_send_enemy_hit(&lobbies[1], &hit.enemy_hit));
+    swmp_lobby_poll(host, 20);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 20);
+    CHECK(enemy_hit_counts[0] == 1 && enemy_hits[0][0].attacker == 1 && enemy_hits[0][0].damage == 5);
+    CHECK(enemy_hit_counts[2] == 1 && enemy_hits[2][0].attacker == 1 && enemy_hits[2][0].id == 1);
+    CHECK(enemy_hit_counts[1] == 0);  // the attacker already played its own hit
+    // A client cannot report another peer's hit.
+    SwmpControl forged = hit;
+    forged.enemy_hit.attacker = 1;
+    CHECK(raw_control(&lobbies[2].transport, lobbies[2].links[0].connection, SWMP_MSG_DAMAGE_REQUEST, 2,
+                      host->session.session_id, 100, &forged));
+    swmp_lobby_poll(host, 21);
+    CHECK(enemy_hit_counts[0] == 1);
+    // The host's own hit reaches every client.
+    CHECK(swmp_lobby_send_enemy_hit(host, &hit.enemy_hit));
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 22);
+    CHECK(enemy_hit_counts[1] == 1 && enemy_hits[1][0].attacker == 0);
+    CHECK(enemy_hit_counts[2] == 2 && enemy_hits[2][1].attacker == 0);
+    swmp_mock_destroy(mock);
+}
+
 int main(void) {
     packet_test();
     snapshot_test();
@@ -1044,6 +1172,7 @@ int main(void) {
     lobby_test();
     lobby_edge_test();
     lobby_backpressure_test();
+    enemy_test();
     mock_test();
     if (failures) {
         fprintf(stderr, "multiplayer core: %d failure(s)\n", failures);

@@ -157,6 +157,9 @@ Acceptance criteria:
 Status **in progress**. Native lock-on and owner-driven ragdoll playback are verified on Windows.
 Native hit confirmation and reactions to peer attacks are the next checkpoint.
 [Checkpoint](HANDOFF.md#m3-remote-player-actors)
+Enemy sync, first stage (Linux): host-authoritative enemy health and deaths, replayed hit reactions,
+and the host's drops as shared items. Enemies do not yet react to other players or sync positions.
+[Checkpoint](HANDOFF.md#enemy-sync-first-stage-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.

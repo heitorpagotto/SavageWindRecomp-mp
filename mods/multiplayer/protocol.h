@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 24u
+#define SWMP_PROTOCOL_VERSION 25u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -303,4 +303,39 @@ typedef struct {
 
 bool swmp_environment_encode(uint8_t out[SWMP_ENVIRONMENT_SIZE], const SwmpEnvironment *environment);
 bool swmp_environment_decode(SwmpEnvironment *environment, const uint8_t data[SWMP_ENVIRONMENT_SIZE]);
+
+// The host's synced enemies, sent on the state channel as SWMP_MSG_ACTOR_HEALTH. Each peer keeps its own
+// native enemies; a client matches its copies to these entries and takes the host's health.
+#define SWMP_ENEMY_SLOTS 32u
+#define SWMP_ENEMY_STATE_SIZE 23u
+#define SWMP_ENEMY_TABLE_MAX_SIZE (5u + SWMP_ENEMY_SLOTS * SWMP_ENEMY_STATE_SIZE)
+
+enum { SWMP_ENEMY_DEAD = 1u << 0, SWMP_ENEMY_FLAGS_KNOWN = SWMP_ENEMY_DEAD };
+
+typedef struct {
+    uint16_t id;            // host-assigned, nonzero and unique in a table
+    uint32_t family;        // identity of the actor family name, such as Enemy_Bokoblin
+    int32_t position_mm[3];
+    int16_t yaw;            // signed turn fraction
+    uint16_t health;
+    uint8_t flags;
+} SwmpEnemyState;
+
+typedef struct {
+    uint32_t area_id;
+    uint8_t count;
+    SwmpEnemyState enemies[SWMP_ENEMY_SLOTS];
+} SwmpEnemyTable;
+
+// Return the encoded size, or zero for an invalid table.
+size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTable *table);
+bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t size);
+
+// The native reaction a hit caused, replayed on the other peers' copies.
+typedef enum {
+    SWMP_ENEMY_REACTION_NONE,
+    SWMP_ENEMY_REACTION_SMALL,   // SmallDamage
+    SWMP_ENEMY_REACTION_BLOWN,   // BlownOff
+    SWMP_ENEMY_REACTION_COUNT,
+} SwmpEnemyReaction;
 

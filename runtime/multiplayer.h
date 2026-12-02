@@ -37,6 +37,7 @@ typedef struct {
     SwmpPosition positions[SWMP_MAX_PEERS];
     SwmpEquipment equipment[SWMP_MAX_PEERS];
     SwmpHostEnvironment environment;
+    SwmpHostEnemies enemies;  // client: the host's latest enemy table
     uint8_t local_peer;
     bool host;
 } SwmpM1Roster;
@@ -78,16 +79,24 @@ void swmp_m1_publish_name_anchors(uint64_t generation, const SwmpNameAnchor anch
 #define SWMP_PICKUP_QUEUE 32u
 bool swmp_m1_send_pickup(uint64_t generation, const SwmpPickup *pickup);
 unsigned swmp_m1_take_pickups(uint64_t generation, SwmpPickup pickups[SWMP_PICKUP_QUEUE]);
+// Host: the enemy table to send (NULL stops it). Any peer: hits to send, and hits received.
+#define SWMP_ENEMY_HIT_QUEUE 32u
+void swmp_m1_publish_enemies(uint64_t generation, const SwmpEnemyTable *table);
+bool swmp_m1_send_enemy_hit(uint64_t generation, const SwmpEnemyHit *hit);
+unsigned swmp_m1_take_enemy_hits(uint64_t generation, SwmpEnemyHit hits[SWMP_ENEMY_HIT_QUEUE]);
 SwmpIndicatorOverlay swmp_m1_indicator_overlay(const OutScale *output, const float world_to_clip[16]);
 bool swmp_m1_weather(SwmpEnvironment *state);
 // A null output checks whether the overlay needs to render.
 size_t swmp_m1_notices(SwmpNotice notices[SWMP_MAX_PEERS]);
 bool swmp_m1_can(const SwmpM1View *view, SwmpM1Action action);
-// Settings (savagewind.ini: multiplayer, multiplayer_sync_environment, multiplayer_show_names)
+// Settings (savagewind.ini: multiplayer, multiplayer_sync_environment, multiplayer_sync_enemies,
+// multiplayer_show_names)
 bool settings_multiplayer_enabled(void);
 void settings_multiplayer_set(bool enabled);
 bool settings_multiplayer_sync_environment(void);
 void settings_multiplayer_set_sync_environment(bool enabled);
+bool settings_multiplayer_sync_enemies(void);
+void settings_multiplayer_set_sync_enemies(bool enabled);
 bool settings_multiplayer_show_names(void);
 void settings_multiplayer_set_show_names(bool enabled);
 char *settings_multiplayer_name(void);  // (the lobby name: SWMP_PLAYER_NAME_SIZE bytes, window thread)

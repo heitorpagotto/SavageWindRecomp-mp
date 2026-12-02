@@ -58,9 +58,10 @@ static bool type_valid(uint8_t type) {
 
 static bool type_channel_valid(uint8_t type, uint8_t channel) {
     if ((type >= SWMP_MSG_HELLO && type <= SWMP_MSG_PONG) ||
-        type == SWMP_MSG_EQUIPMENT || type == SWMP_MSG_ITEM_PICKUP)
+        type == SWMP_MSG_EQUIPMENT || type == SWMP_MSG_ITEM_PICKUP ||
+        type == SWMP_MSG_DAMAGE_REQUEST || type == SWMP_MSG_DAMAGE_APPLIED)
         return channel == SWMP_CHANNEL_CONTROL;
-    if (type == SWMP_MSG_PLAYER_SNAPSHOT) return channel == SWMP_CHANNEL_STATE;
+    if (type == SWMP_MSG_PLAYER_SNAPSHOT || type == SWMP_MSG_ACTOR_HEALTH) return channel == SWMP_CHANNEL_STATE;
     return channel == SWMP_CHANNEL_EVENT;
 }
 
@@ -453,6 +454,61 @@ static bool client_id_valid(uint8_t id) {
     return id > SWMP_HOST_PEER && id < SWMP_MAX_PEERS;
 }
 
+static bool valid_enemy_hit(const SwmpEnemyHit *h) {
+    return h->id && h->family && h->damage && h->reaction < SWMP_ENEMY_REACTION_COUNT && h->attacker < SWMP_MAX_PEERS;
+}
+
+static bool enemy_state_valid(const SwmpEnemyState *e) {
+    return e->id && e->family && !(e->flags & ~SWMP_ENEMY_FLAGS_KNOWN);
+}
+
+static bool enemy_ids_unique(const SwmpEnemyTable *t) {
+    for (unsigned i = 0; i < t->count; i++)
+        for (unsigned j = 0; j < i; j++)
+            if (t->enemies[i].id == t->enemies[j].id) return false;
+    return true;
+}
+
+size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTable *t) {
+    if (!out || !t || !t->area_id || t->count > SWMP_ENEMY_SLOTS || !enemy_ids_unique(t)) return 0;
+    size_t size = 5u + t->count * SWMP_ENEMY_STATE_SIZE;
+    if (capacity < size) return 0;
+    put32(out, t->area_id);
+    out[4] = t->count;
+    for (unsigned i = 0; i < t->count; i++) {
+        const SwmpEnemyState *e = &t->enemies[i];
+        if (!enemy_state_valid(e)) return 0;
+        uint8_t *p = out + 5 + i * SWMP_ENEMY_STATE_SIZE;
+        put16(p, e->id);
+        put32(p + 2, e->family);
+        for (unsigned axis = 0; axis < 3; axis++) put32(p + 6 + axis * 4, (uint32_t)e->position_mm[axis]);
+        put16(p + 18, (uint16_t)e->yaw);
+        put16(p + 20, e->health);
+        p[22] = e->flags;
+    }
+    return size;
+}
+
+bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t size) {
+    if (!table || !data || size < 5) return false;
+    SwmpEnemyTable t = {.area_id = get32(data), .count = data[4]};
+    if (!t.area_id || t.count > SWMP_ENEMY_SLOTS || size != 5u + t.count * SWMP_ENEMY_STATE_SIZE) return false;
+    for (unsigned i = 0; i < t.count; i++) {
+        const uint8_t *p = data + 5 + i * SWMP_ENEMY_STATE_SIZE;
+        SwmpEnemyState *e = &t.enemies[i];
+        e->id = get16(p);
+        e->family = get32(p + 2);
+        for (unsigned axis = 0; axis < 3; axis++) e->position_mm[axis] = (int32_t)get32(p + 6 + axis * 4);
+        e->yaw = (int16_t)get16(p + 18);
+        e->health = get16(p + 20);
+        e->flags = p[22];
+        if (!enemy_state_valid(e)) return false;
+    }
+    if (!enemy_ids_unique(&t)) return false;
+    *table = t;
+    return true;
+}
+
 static bool valid_pickup(const SwmpPickup *p) {
     bool gear_grant = p->result == SWMP_PICKUP_GRANTED && p->model <= UINT16_MAX &&
         swmp_gear_family((uint16_t)p->model) != SWMP_GEAR_FAMILY_NONE;
@@ -540,6 +596,16 @@ bool swmp_control_encode(uint8_t *out, size_t capacity, size_t *size, SwmpMessag
         put32(out + 26, m->pickup.modifier_value);
         pos = SWMP_PICKUP_SIZE;
         break;
+    case SWMP_MSG_DAMAGE_REQUEST:
+    case SWMP_MSG_DAMAGE_APPLIED:
+        if (capacity < SWMP_ENEMY_HIT_SIZE || !valid_enemy_hit(&m->enemy_hit)) return false;
+        put32(out, m->enemy_hit.family);
+        put16(out + 4, m->enemy_hit.id);
+        put16(out + 6, m->enemy_hit.damage);
+        out[8] = m->enemy_hit.reaction;
+        out[9] = m->enemy_hit.attacker;
+        pos = SWMP_ENEMY_HIT_SIZE;
+        break;
     case SWMP_MSG_PING:
     case SWMP_MSG_PONG:
         if (capacity < 8) return false;
@@ -622,6 +688,14 @@ bool swmp_control_decode(SwmpControl *msg, SwmpMessageType type, const uint8_t *
                                .durability = get32(data + 18), .modifier_flags = get32(data + 22),
                                .modifier_value = get32(data + 26)};
         if (!valid_pickup(&m.pickup)) return false;
+        pos = size;
+        break;
+    case SWMP_MSG_DAMAGE_REQUEST:
+    case SWMP_MSG_DAMAGE_APPLIED:
+        if (size != SWMP_ENEMY_HIT_SIZE) return false;
+        m.enemy_hit = (SwmpEnemyHit){.family = get32(data), .id = get16(data + 4), .damage = get16(data + 6),
+                                     .reaction = data[8], .attacker = data[9]};
+        if (!valid_enemy_hit(&m.enemy_hit)) return false;
         pos = size;
         break;
     case SWMP_MSG_PING:

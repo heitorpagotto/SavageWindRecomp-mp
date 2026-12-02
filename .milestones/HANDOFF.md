@@ -1,7 +1,45 @@
 # Current multiplayer handoff
 
 
-## Cryonis pillars and chest openings (uncommitted, Linux)
+## Enemy sync, first stage (uncommitted, Linux)
+
+- **Protocol is now 25** (enemy table and hit messages). Rebuild both peers. No site change, so the
+  gamelib ID is unchanged (`a1809497cc783673`).
+- **What syncs.** Each peer keeps its own native enemies, which every world loads from the same
+  placements. The host publishes the health of the enemies it has loaded, and clients match their
+  copies by family and position. A hit on any peer is reported as the health it took. The host
+  subtracts it, and the other peers replay the native reaction (`SmallDamage`, `BlownOff`). A death on
+  the host is a death everywhere. The host's drops, including the enemy's weapon, become its shared
+  items: one horn for everyone, and the first player to take it keeps it. Clients delete their own
+  copy's drops.
+- **Option:** "Sync enemies" on the multiplayer page (`multiplayer_sync_enemies`, on by default,
+  translated). The host's setting decides.
+- **Checked on Linux** (two local peers, 30 FPS cap, god mode): host hits replayed on the client with
+  health following; client hits applied on the host down to the kill; a real armed camp of four Red
+  Bokoblins matched and killed, with swords, shield, bows, horns and a fang shared and the client's own
+  removed; the client picked up the host's horn and sword and the host's copies went away; the
+  option off on the host. All multiplayer tests (new enemy codec and routing tests), sites, layout,
+  i18n and `git diff --check` pass. No crash.
+- **Not done:** enemies only fight the player in their own world. The host's enemy does not attack a
+  client, and positions are not synced, so peers see the same group fight differently. No Windows
+  check, no three-peer check. Bosses and Taluses are excluded. Enemies the host has not loaded stay
+  unsynced.
+- **Also changed:** a remote Link waits at most 5 s for a local event to end before it is created. The
+  Slate tutorial can wait for input indefinitely, and the remote Links never appeared in `en5`.
+- **Next:** Windows and three peers. Then make enemies react to every player and converge positions
+  (see [next work](NEXT.md#enemy-sync-follow-up)).
+  [Implementation](handoff/enemies.md#enemy-sync-first-stage)
+  [Verification](testing/enemies.md#enemy-sync-first-stage)
+- **Harness additions** (ignored, local, `build/m28-bombs/`): `probe_enemy.py` (one peer, a spawned
+  enemy, `dump:`, `watch:<offset>` for a gdb write watchpoint, `gdb` for the message logger
+  `gdbmsg.py`), `gdbwatch.py`. Fixture: `fx edump <tag>`, `fx ehp <n>`, `fx eplay <state>`,
+  `fx units`, `fx elist`, `fx ekill <id>` (health 0 on that peer), and logs of the spawned enemy's
+  states and health. `peers.py` takes `GOD=1` (god mode) and `INI_<PEER>` (extra ini lines,
+  `;`-separated). Clear the Slate tutorial with `s:12 h:press,minus,4 s:2.5 h:press,b,4 s:2.5
+  h:press,b,4 s:3`, twice after the first teleport. The armed camp nearest the Plateau spawn is at
+  (-1436, 194, 1600); `h:hold,zl` locks on before swinging.
+
+## Cryonis pillars and chest openings (committed `13505ac`, Linux)
 
 - **Protocol is now 24.** Ten new chest actions, and a pillar break claim in the item flags. Three
   new sites in their own optional group, so **regenerate** (`make gen`) and rebuild both peers. The

@@ -12,10 +12,12 @@ void swmp_lobby_leave(SwmpLobby *l) {
     SwmpTransport transport = l->transport;
     void (*peer_changed)(const char *, bool, uint64_t) = l->peer_changed;
     void (*pickup_received)(const SwmpPickup *) = l->pickup_received;
+    void (*enemy_hit_received)(const SwmpEnemyHit *) = l->enemy_hit_received;
     if (transport.stop) transport.stop(transport.context);
     swmp_lobby_init(l, transport);
     l->peer_changed = peer_changed;
     l->pickup_received = pickup_received;
+    l->enemy_hit_received = enemy_hit_received;
 }
 
 static void fail(SwmpLobby *l, SwmpRejectCode code, const char *reason) {
@@ -385,6 +387,54 @@ void swmp_lobby_send_state(SwmpLobby *l, const SwmpPlayerSnapshot *local,
     }
 }
 
+void swmp_lobby_send_enemies(SwmpLobby *l, const SwmpEnemyTable *table, uint64_t now) {
+    SwmpSession *s = &l->session;
+    if (s->role != SWMP_ROLE_HOST || !s->session_id || now < l->next_enemies_at || swmp_session_peer_count(s) < 2)
+        return;
+    l->next_enemies_at = now + SWMP_ENEMY_INTERVAL_MS;
+    uint8_t data[SWMP_PACKET_HEADER_SIZE + SWMP_ENEMY_TABLE_MAX_SIZE];
+    size_t size = swmp_enemy_table_encode(data + SWMP_PACKET_HEADER_SIZE, SWMP_ENEMY_TABLE_MAX_SIZE, table);
+    if (!size) return;
+    SwmpPacketHeader h = {
+        .version = SWMP_PROTOCOL_VERSION, .type = SWMP_MSG_ACTOR_HEALTH, .payload_size = (uint32_t)size,
+        .session_id = s->session_id, .sender_peer = s->local_peer, .channel = SWMP_CHANNEL_STATE,
+        .tick = l->roster_epoch,
+    };
+    swmp_session_next_sequence(s, SWMP_CHANNEL_STATE, &h.sequence);
+    size += SWMP_PACKET_HEADER_SIZE;
+    if (swmp_packet_encode(data, size, &h) != SWMP_PACKET_OK) return;
+    for (size_t i = 0; i < SWMP_LOBBY_LINKS; i++) {
+        const SwmpLobbyLink *link = &l->links[i];
+        if (link->connection && !link->closing && link->peer != SWMP_UNASSIGNED_PEER)
+            l->transport.send(l->transport.context, link->connection, SWMP_CHANNEL_STATE, data, size);
+    }
+}
+
+static void enemies_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8_t *data, uint64_t now) {
+    SwmpEnemyTable table;
+    if (l->session.role == SWMP_ROLE_HOST || h->sender_peer != SWMP_HOST_PEER || h->tick != l->roster_epoch ||
+        !swmp_enemy_table_decode(&table, data, h->payload_size) ||
+        swmp_session_receive(&l->session, h) != SWMP_RECEIVE_ACCEPT) return;
+    l->enemies = (SwmpHostEnemies){.table = table, .received_at = now};
+}
+
+bool swmp_lobby_send_enemy_hit(SwmpLobby *l, const SwmpEnemyHit *hit) {
+    SwmpSession *s = &l->session;
+    SwmpControl msg = {.enemy_hit = *hit};
+    msg.enemy_hit.attacker = s->local_peer;
+    if (s->role == SWMP_ROLE_HOST) {
+        broadcast(l, SWMP_MSG_DAMAGE_APPLIED, &msg, SWMP_UNASSIGNED_PEER);
+        return true;
+    }
+    if (s->role != SWMP_ROLE_CLIENT) return false;
+    for (size_t i = 0; i < SWMP_LOBBY_LINKS; i++) {
+        SwmpLobbyLink *link = &l->links[i];
+        if (link->connection && !link->closing && link->peer == SWMP_HOST_PEER)
+            return send_control(l, link, SWMP_MSG_DAMAGE_REQUEST, &msg);
+    }
+    return false;
+}
+
 static void position_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8_t *data, uint64_t now) {
     bool host = l->session.role == SWMP_ROLE_HOST;
     size_t size = h->payload_size;
@@ -435,6 +485,10 @@ static void packet(SwmpLobby *l, const SwmpTransportEvent *event, SwmpLobbyLink 
         if (!l->joining && h.sender_peer == link->peer) position_packet(l, &h, data, now);
         return;
     }
+    if (h.type == SWMP_MSG_ACTOR_HEALTH) {
+        if (!l->joining && h.sender_peer == link->peer) enemies_packet(l, &h, data, now);
+        return;
+    }
     if (h.channel != SWMP_CHANNEL_CONTROL ||
         !swmp_control_decode(&m, (SwmpMessageType)h.type, data, h.payload_size)) return;
     if (l->joining) {
@@ -451,7 +505,7 @@ static void packet(SwmpLobby *l, const SwmpTransportEvent *event, SwmpLobbyLink 
     }
     if (h.sender_peer != link->peer) return;
     if (host && h.type != SWMP_MSG_PING && h.type != SWMP_MSG_PONG &&
-        h.type != SWMP_MSG_EQUIPMENT && h.type != SWMP_MSG_ITEM_PICKUP) return;
+        h.type != SWMP_MSG_EQUIPMENT && h.type != SWMP_MSG_ITEM_PICKUP && h.type != SWMP_MSG_DAMAGE_REQUEST) return;
     SwmpSession *s = &l->session;
     if (swmp_session_accept(s, &h) != SWMP_RECEIVE_ACCEPT) return;
     switch (h.type) {
@@ -459,6 +513,17 @@ static void packet(SwmpLobby *l, const SwmpTransportEvent *event, SwmpLobbyLink 
         if (host) route_pickup(l, m.pickup, h.sender_peer, now);
         else if (s->local_peer == (m.pickup.result == SWMP_PICKUP_REQUEST ? m.pickup.owner : m.pickup.collector) &&
                  l->pickup_received) l->pickup_received(&m.pickup);
+        break;
+    case SWMP_MSG_DAMAGE_REQUEST:
+        // Only the attacker can report its own hit. The host applies it and tells the other clients.
+        if (!host || m.enemy_hit.attacker != h.sender_peer) return;
+        if (l->enemy_hit_received) l->enemy_hit_received(&m.enemy_hit);
+        broadcast(l, SWMP_MSG_DAMAGE_APPLIED, &m, h.sender_peer);
+        break;
+    case SWMP_MSG_DAMAGE_APPLIED:
+        if (host || h.sender_peer != SWMP_HOST_PEER || m.enemy_hit.attacker == s->local_peer ||
+            !swmp_session_peer(s, m.enemy_hit.attacker)) return;
+        if (l->enemy_hit_received) l->enemy_hit_received(&m.enemy_hit);
         break;
     case SWMP_MSG_EQUIPMENT: {
         uint8_t peer = m.equipment.peer;

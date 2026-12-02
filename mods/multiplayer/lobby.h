@@ -8,6 +8,7 @@
 #define SWMP_LOBBY_LINKS (2u * SWMP_MAX_PEERS)
 #define SWMP_POSITION_INTERVAL_MS UINT64_C(50)
 #define SWMP_POSITION_TIMEOUT_MS UINT64_C(1000)
+#define SWMP_ENEMY_INTERVAL_MS UINT64_C(100)
 
 typedef struct {
     SwmpPlayerSnapshot snapshot;
@@ -19,6 +20,11 @@ typedef struct {
     uint32_t area_id;  // zero when unavailable
     uint64_t received_at;
 } SwmpHostEnvironment;
+
+typedef struct {
+    SwmpEnemyTable table;
+    uint64_t received_at;  // zero until the host sends one
+} SwmpHostEnemies;
 
 typedef struct {
     SwmpConnection connection;
@@ -39,8 +45,12 @@ typedef struct {
     SwmpPosition positions[SWMP_MAX_PEERS];
     SwmpEquipment equipment[SWMP_MAX_PEERS];
     SwmpHostEnvironment environment;
+    SwmpHostEnemies enemies;  // client: the host's latest enemy table
+    uint64_t next_enemies_at;
     void (*peer_changed)(const char *name, bool joined, uint64_t now_ms);
     void (*pickup_received)(const SwmpPickup *pickup);
+    // Host: a client's hit request. Client: a hit the host applied.
+    void (*enemy_hit_received)(const SwmpEnemyHit *hit);
     uint32_t features;  // client: negotiated features; host: supported features
     bool joining;       // session ID is unknown until WELCOME
     bool waiting_welcome;
@@ -62,6 +72,10 @@ void swmp_lobby_send_state(SwmpLobby *lobby, const SwmpPlayerSnapshot *local,
 void swmp_lobby_send_position(SwmpLobby *lobby, const SwmpPlayerSnapshot *local, uint64_t now_ms);
 bool swmp_position_fresh(const SwmpPosition *position, uint64_t now_ms);
 bool swmp_lobby_send_pickup(SwmpLobby *lobby, const SwmpPickup *pickup, uint64_t now_ms);
+// Host only: the enemy table, at most every SWMP_ENEMY_INTERVAL_MS.
+void swmp_lobby_send_enemies(SwmpLobby *lobby, const SwmpEnemyTable *table, uint64_t now_ms);
+// A client requests the hit from the host. The host applied it and tells every client but the attacker.
+bool swmp_lobby_send_enemy_hit(SwmpLobby *lobby, const SwmpEnemyHit *hit);
 // Consumes control, position and lifecycle events.
 void swmp_lobby_poll(SwmpLobby *lobby, uint64_t now_ms);
 bool swmp_lobby_start(SwmpLobby *lobby);

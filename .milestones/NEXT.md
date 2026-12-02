@@ -28,6 +28,15 @@ Appearance. The owner will validate Linux manually and report issues.
 - Add the remaining large-sword attacks (`Lsword_Attack_Dash`, jump, `_Advance`, `Ninja`).
   [Checkpoint](handoff/playback.md#held-weapon-on-the-hand-slope-slides-and-armor-cloth-coverage)
 
+## Enemy sync follow-up
+
+- Check the first stage (protocol 25) on Windows and with three peers.
+- Make enemies react to every player: each peer's copy only fights its own Link, and positions are not
+  synced. Either let the host's enemies target remote Links, or give each enemy an owner (the player it
+  fights) that streams its pose and state while the other peers drive their copy.
+- Share weapons knocked out of an enemy's hand before it dies, and decide what to do with bosses.
+  [Checkpoint](handoff/enemies.md#enemy-sync-first-stage)
+
 ## Cryonis and chest follow-up
 
 - Build and check both on Windows (two peers), including the follow-up fixes (proxy creation

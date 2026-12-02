@@ -68,6 +68,12 @@ extern "C" void multiplayer_page_draw(bool in_game) {
         settings_multiplayer_set_sync_environment(sync_environment);
         settings_save();
     }
+    bool sync_enemies = settings_multiplayer_sync_enemies();
+    if (!view.enabled || !view.supported) opt_disable_next();
+    if (opt_toggle("Sync enemies", &sync_enemies, true, "")) {
+        settings_multiplayer_set_sync_enemies(sync_enemies);
+        settings_save();
+    }
     bool show_names = settings_multiplayer_show_names();
     if (!view.enabled || !view.supported) opt_disable_next();
     if (opt_toggle("Show overhead player names", &show_names, true, "")) {

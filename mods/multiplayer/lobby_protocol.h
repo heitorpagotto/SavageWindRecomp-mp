@@ -7,6 +7,7 @@
 #define SWMP_BINDING_SIZE 16u
 #define SWMP_CONTROL_MAX_SIZE (6u + SWMP_MAX_PEERS * (1u + SWMP_PLAYER_NAME_SIZE))
 #define SWMP_PICKUP_SIZE 30u
+#define SWMP_ENEMY_HIT_SIZE 10u
 
 typedef struct {
     uint16_t protocol;
@@ -39,6 +40,14 @@ typedef struct {
     uint8_t owner, collector, slot, result;
 } SwmpPickup;
 
+// A client's hit on its copy of a host enemy (SWMP_MSG_DAMAGE_REQUEST to the host), or a hit the host applied
+// (SWMP_MSG_DAMAGE_APPLIED from the host), with the health it took and the reaction it played.
+typedef struct {
+    uint32_t family;
+    uint16_t id, damage;
+    uint8_t reaction, attacker;
+} SwmpEnemyHit;
+
 typedef union {
     struct {
         SwmpCompatibility compatibility;
@@ -64,6 +73,7 @@ typedef union {
         SwmpEquipment state;
     } equipment;
     SwmpPickup pickup;
+    SwmpEnemyHit enemy_hit;
     uint64_t ping_token;
 } SwmpControl;
 
