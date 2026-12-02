@@ -1,7 +1,61 @@
 # Current multiplayer handoff
 
 
-## PvP and arrow sync, first stage (uncommitted, Linux)
+## PvP, second stage: splash, elemental blades, armor, hit feedback, rod ownership (uncommitted, Linux)
+
+- **Protocol is now 30.** The hit message gains a source, `splash`. It has an element and no damage. There's no
+  site change, so the gamelib ID stays `c2b91839676cfd89` and no `make gen` is needed. Rebuild both peers.
+- **Splash.** When a Fire, Ice, Shock or Bomb Arrow bursts, or a rod's bullet bursts, the attacker sends a splash to
+  every other player within 3 m (4 m for a blast). The player it hit directly is left out. That player's game plays
+  the native burst (`ExpandFireField`, `ExpandIceField`, `ExpandElectricField`, `Explode`) at the burst point, and the
+  burst's own reach and damage decide what happens. Other peers don't show an element on the target for a splash.
+- **Elemental blades.** Variants 033, 034 and 035 of the sword, two-handed and spear families are the Flame, Frost
+  and Thunder weapons (from ActorInfo: price 150, attacks 24/20/22, 34/30/32, 24/20/22). A swing with one carries
+  fire, ice or shock, the same way as an elemental arrow: the burst first, and the weapon's damage 1.5 s later.
+- **Armor.** The armor catalog now keeps each piece's `armorDefenceAddLevel` (its defense at that star level). The
+  target takes the total off the weapon's damage, down to a minimum of 1 quarter heart. Food buffs and set bonuses
+  aren't counted. Element bursts use the game's own damage.
+- **Attacker feedback.** On a direct hit the attacker sees `Chemical_Spark` at the hit point, played on the remote
+  Link (`Player_GameRom` has no hit key, and `GuardJustHit` whites out the screen). A swing also triggers a hit stop:
+  `framepace_hit_stop` scales the game's step by 0.05 for 80 ms, with no catch-up afterwards. It only works while
+  frame pacing is on.
+- **Rod ownership.** A rod bullet counts as Link's only if it appears within 2.5 m of his `Weapon_R` bone and its
+  first horizontal step moves away from him. A bullet that moves toward him is logged ("came at Link") and not taken
+  again.
+- **Checked on Linux** (30 FPS, two peers, client at 3 hearts):
+  - Flameblade (`pvp21_flame`): fire, then 24 damage, and the client died. Frostblade on a client in the Hylian set
+    (`pvp37_frost`): ice, then 11 damage (20 − 9).
+  - Armor (`pvp25_armor`): Traveler's Sword on the Hylian set did 1 damage (5 − 9); 12 → 11.
+  - Hit stop (`pvp25_armor`, framepace log): three frames at ratio 0.050 after the hit, nothing owed, interval
+    unchanged. Spark (`pvp24_spark`, screenshots): orange sparks fly from the hit, but the flare draws as a dark
+    star of rays (the same with `GuardJustHit`).
+  - Splash: a Bomb Arrow on the ground 3 m from the client (`pvp30_bomb`) played `Explode` there on the client's
+    game (12 → 1). At 5.6 m (`pvp31_far`), nothing was sent and the client kept 12. A Fire Arrow next to the client
+    (`pvp27_fire`) played `ExpandFireField` there. In `pvp26` to `pvp29` a Bomb Arrow burst on the client's head,
+    above the hit capsule. The direct test missed it, and the splash caught it.
+  - Fire Rod direct hit with the new ownership test (`pvp32_firerod`, `pvp35_wizz`): the bullet was claimed and hit.
+  - `test-multiplayer` (`pvp_test`: a splash round trip; a splash with damage or without an element is rejected),
+    `-animations` (blade elements), `-direct` and `-webrtc`. `i18n_check.py` is unchanged and `git diff --check`
+    passes.
+- **Not done or not checked:**
+  - Wizzrobe rejection: a spawned Fire Wizzrobe (`pvp36_wizz`, `fx spawn`) never fired a rod bullet within 20 m in
+    40 s, so the rejection path hasn't run in game.
+  - A rod bullet's splash (bullets fly flat, so the harness can't easily land one beside the client), and the Ice
+    and Shock Arrow splashes.
+  - Fire spreading through grass is still the attacker's alone. The target only gets the burst at the landing point.
+  - A splash's native `Explode` on the target's game also hurts that game's enemies; direct Bomb Arrow hits already
+    did this.
+  - The spark's dark flare (likely a renderer blend issue). `Player_GameRom` also has a `Frozen` key, which may
+    fix the open "native frozen block on the remote Link" item.
+  - Three peers, Windows, 60 FPS and packet loss.
+  [Implementation](handoff/pvp.md#pvp-second-stage)
+  [Verification](testing/pvp.md#pvp-second-stage)
+- **Harness** (ignored, local, `build/m28-bombs/`): `pvp_duo.py` gains `shootoff:<m>` (the host aims at the client's
+  feet with `AIMPITCH`, default -12; the client steps `m` metres aside; then the host releases), `SPARK=1`
+  (attacker screenshots through each swing) and `FPLOG=1` (the host's framepace log). New saves:
+  `save_pvp_flame`, `_frost`, `_thunder`, `_armor` (Hylian set) and `_splash`.
+
+## PvP and arrow sync, first stage (committed `c5cae26`, Linux)
 
 - **Protocol is now 29.** It adds the PvP hit message and the host's PvP flag in its position batches. There's no
   site change, so the gamelib ID stays `c2b91839676cfd89` and no `make gen` is needed. Rebuild both peers.

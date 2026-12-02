@@ -40,3 +40,48 @@
     `fx pdmg <mode> <x1..x7> <stack0> <stack1> <0x8c bits> [frames]` calls Link's damage add (mode 0) or
     `0x7000b8a64c` (mode 1).
   - The Plateau's Old Man cutscene starts near (-1052, 1828). Stay near the spawn.
+
+
+## PvP second stage
+
+- Setup (2026-12-02): the same machine and harness as the first stage (Linux, Fedora 45, BOTW 1.9.0 + DLC,
+  RTX 4050 Laptop). 30 FPS cap, two local peers. Gamelib `c2b91839676cfd89`, protocol 30. The client had 3 hearts
+  (12 quarters).
+- Saves (`build/m28-bombs/tools/mksave_gear.py`):
+  - `save_pvp_flame`, `_frost` and `_thunder`: Weapon_Sword_033, 034 or 035 equipped.
+  - `save_pvp_armor`: Armor_001 head, upper and lower, 9 defense.
+  - `save_pvp_splash`: Bomb and Fire Arrows and a Fire Rod.
+- Research (no game run):
+  - ActorInfo shows the elemental weapon variants and `armorDefenceAddLevel`.
+  - The ELink keys come from `ELink2/ELink2DB.sbelnk` in `Bootup.pack`. The user hash table starts at 0x60 (crc32 of
+    the user name), and the u64 offsets follow it. The name table starts at header +0x58. A user's keys are the
+    name-table strings whose crc32 appears in its block.
+- Checked:
+  - Flameblade (`pvp21_flame`): `ExpandFireField` on the client, then "swing hit Link for 24 fire", 12 → 0.
+  - Frostblade on the armored client (`pvp37_frost`): `ExpandIceField`, then "for 11 (20, defense 9) ice", 12 → 0.
+  - Armor (`pvp25_armor`): "for 1 (5, defense 9)", 12 → 11. The second swing inside the invincibility logged
+    "(not taken)".
+  - Hit stop (`pvp25_armor`, `FPLOG=1`): ratio 0.050 for three 33 ms frames after the hit, owed 0.00 ms, interval 2
+    throughout. Normal steps came back on the next frame.
+  - Spark (`pvp22`–`pvp24`, `SPARK=1`):
+    - `GuardJustHit` whited out the attacker's screen, so it was dropped.
+    - `Chemical_Spark` throws orange sparks from the hit point, but its flare draws as a dark star of rays.
+  - Splash (`shootoff`):
+    - `pvp30_bomb`: the client was 3.0 m from a Bomb Arrow's ground burst. Its game logged `Explode` at the burst
+      point, 12 → 1.
+    - `pvp31_far`: at 5.6 m no splash was sent, and the client kept 12.
+    - `pvp27_fire`: a Fire Arrow played `ExpandFireField` at the client.
+    - `pvp26`, `pvp28` and `pvp29`: through a harness bug, `shootoff` ran as a plain `shoot`. In each, a Bomb Arrow
+      burst 2.1 m above the client's feet without a direct hit and was caught as a splash.
+  - Rods (`pvp32_firerod`, `pvp35_wizz`): Link's Fire Rod bullets were claimed within 0.8 m of the hand and hit the
+    client.
+  - `pvp36_wizz`: a Fire Wizzrobe was spawned 5.7 m away (`fx spawn Enemy_Wizzrobe_Fire`) and watched for 40 s. With
+    a temporary log of every rod bullet within 20 m, only Link's own appeared, so the rejection path didn't run.
+  - `test-multiplayer` (splash codec and validation), `-animations` (`swmp_blade_element`), `-direct` and `-webrtc`,
+    `i18n_check.py` (unchanged) and `git diff --check`.
+- Not checked:
+  - The Thunderblade.
+  - Ice and Shock Arrow splashes, and rod-bullet splashes.
+  - A Wizzrobe's bullet.
+  - Three peers, Windows, 60 FPS (the hit stop is real time, so its length doesn't depend on the frame rate) and
+    packet loss.

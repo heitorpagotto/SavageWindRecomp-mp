@@ -479,7 +479,8 @@ static bool valid_enemy_hit(const SwmpEnemyHit *h) {
 static bool valid_player_hit(const SwmpPlayerHit *h) {
     return h->attacker < SWMP_MAX_PEERS && h->target < SWMP_MAX_PEERS && h->attacker != h->target &&
         h->element < SWMP_PVP_ELEMENT_COUNT && h->source < SWMP_PVP_SOURCE_COUNT && h->damage <= SWMP_PVP_DAMAGE_MAX &&
-        (h->damage || h->element != SWMP_PVP_ELEMENT_NONE);
+        (h->damage || h->element != SWMP_PVP_ELEMENT_NONE) &&
+        (h->source != SWMP_PVP_SOURCE_SPLASH || (!h->damage && h->element != SWMP_PVP_ELEMENT_NONE));
 }
 
 static bool enemy_state_valid(const SwmpEnemyState *e) {

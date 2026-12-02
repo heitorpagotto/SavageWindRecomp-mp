@@ -283,6 +283,16 @@ int main(void) {
         fprintf(stderr, "multiplayer animation: bomb shapes\n");
         failures++;
     }
+    // PvP: the elemental blades of each melee family carry their element, a plain sword or a rod none.
+    if (swmp_blade_element(SWMP_GEAR_ID(SWORD, 33)) != SWMP_PVP_ELEMENT_FIRE ||
+        swmp_blade_element(SWMP_GEAR_ID(LSWORD, 34)) != SWMP_PVP_ELEMENT_ICE ||
+        swmp_blade_element(SWMP_GEAR_ID(SPEAR, 35)) != SWMP_PVP_ELEMENT_SHOCK ||
+        swmp_blade_element(SWMP_GEAR_ID(SWORD, 32)) != SWMP_PVP_ELEMENT_NONE ||
+        swmp_blade_element(SWMP_GEAR_ID(SWORD, 60)) != SWMP_PVP_ELEMENT_NONE ||
+        swmp_blade_element(SWMP_GEAR_ID(BOW, 33)) != SWMP_PVP_ELEMENT_NONE) {
+        fprintf(stderr, "multiplayer animation: blade elements\n");
+        failures++;
+    }
     expect_action(swmp_proxy_bomb_action("Wait", "ItemBombReady", SWMP_BOMB_NONE), SWMP_PROXY_BOMB_READY);
     expect_action(swmp_proxy_bomb_action("Wait", "GrabWait", SWMP_BOMB_ROUND), SWMP_PROXY_BOMB_HOLD);
     expect_action(swmp_proxy_bomb_action("Move", "GrabWait", SWMP_BOMB_ROUND), SWMP_PROXY_BOMB_WALK);

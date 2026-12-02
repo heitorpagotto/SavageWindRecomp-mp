@@ -67,3 +67,47 @@
   - A Wizzrobe's rod bullet that appears within 6 m of Link while he holds a rod counts as his.
   - Players can't pick up another player's landed arrow.
   [Verification](../testing/pvp.md#pvp-and-arrow-sync-first-stage)
+
+
+## PvP second stage
+
+Splash, elemental blades, armor, attacker feedback and rod ownership (protocol 30, no site change).
+
+- **Splash** (`SWMP_PVP_SOURCE_SPLASH`). Validation requires an element and no damage. `send_pvp_splash` tests
+  each shown remote Link outside `skip` against the burst point. It uses the body capsule with the reach added: 4 m
+  for a blast, 3 m otherwise.
+  - Arrows: `splash_arrow` runs just before `mark_exploded` for a bursting arrow. That's when it vanishes (two
+    paths) or when it bursts at rest. It uses `item->hit_from` as the point, which is the last tested end, extrapolated
+    one step for a vanished arrow. It skips `item->hit_peers`.
+  - Rods: a bullet that goes before `pvp_rod_life_ns` splashes at its extrapolated end. One that only expires
+    doesn't.
+  - Target: `apply_pvp_element` places the burst at the hit position, 0.3 m up for fire, ice and shock, and nothing
+    follows it. Other peers and the attacker don't show the element on the proxy.
+- **Elemental blades.** `swmp_blade_element` (`runtime/multiplayer_assets.c`) maps variants 033, 034 and 035 of the
+  Sword, Lsword and Spear families to fire, ice and shock. `test_swing_hits` sends that element.
+- **Armor.** `swmp_armor_catalog` stores ActorInfo `armorDefenceAddLevel` with each native name. `armorNextRankName`
+  chains the star levels as separate actors, for example Hylian Hood 3, 5, 8, 12, 20. `swmp_armor_defense` looks a
+  name up, and `sample_armor` keeps `local_armor.defense[part]`.
+  - `apply_pvp_damage` takes `max(damage - defense, 1)`. That's the defense rule the wikis describe; the native one
+    wasn't traced, since `0x700108c990` is a listener dispatch, not a defense step.
+  - Food defense and set bonuses are missing.
+- **Feedback** (`send_pvp_hit`, not for a splash):
+  - `show_pvp_spark` places `Chemical_Spark` at the hit point on the target's proxy (`place_effect`, model shown).
+  - A swing calls `framepace_hit_stop(80 ms)` (`runtime/hle/framepace.c`). `rt_vfr_update` then multiplies the
+    ratio by 0.05 while it runs, counts that time as given (`real = given`, nothing owed) and leaves the interval
+    smoothing alone. A longer stop already running is kept, and it does nothing with `SAVAGEWIND_FRAMEPACE=0`.
+  - Keys: `Player_GameRom`'s ELink keys include `Chemical_Spark`, `GuardJustHit`, `Frozen`, `ElectricShock`,
+    `Chemical_Fire` and `Chemical_IceMagic`, but no `Hit` or `Damage`. The weapon users (`WeaponSmallSword`,
+    `Weapon_Sword_033`, ...) only have chemical, blur and `ReactionEffect` keys.
+- **Rod ownership.** `scan_rod_bullet` takes a `FireRodLv*`, `IceRodLv*` or `ThunderRodLv*` actor within 2.5 m of the
+  `Weapon_R` bone and records Link's position. `test_rod_hits` confirms it on its first horizontal move away from
+  that position. A bullet that hasn't moved yet waits. One that moves toward Link goes into `pvp.rejected` (8, a
+  ring) and isn't taken again. One that disappears before moving is dropped.
+- **Not done:**
+  - Fire spreading through grass isn't shared.
+  - A splash's `Explode` also hurts the target game's enemies.
+  - The Wizzrobe rejection hasn't been seen in game.
+  - The spark's flare draws dark.
+  - Splash reach is a fixed radius around the attacker's view of the target. The native burst on the target's game
+    decides the rest.
+  [Verification](../testing/pvp.md#pvp-second-stage)

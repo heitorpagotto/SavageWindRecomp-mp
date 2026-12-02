@@ -177,7 +177,10 @@ hunts, and notices slow down while an enemy stands. Three peers and 60 FPS were 
 [Checkpoint](HANDOFF.md#enemy-sync-sixth-stage-molduga-replayed-attacks-quieter-notices-uncommitted-linux)
 PvP and arrow sync, first stage (Linux): a host option lets players hurt each other with swings, arrows and magic
 rods, with native damage, death and elements on the target. Fired arrows fly and land for every peer.
-[Checkpoint](HANDOFF.md#pvp-and-arrow-sync-first-stage-uncommitted-linux)
+[Checkpoint](HANDOFF.md#pvp-and-arrow-sync-first-stage-committed-c5cae26-linux)
+PvP, second stage (Linux): bursts splash nearby players, the elemental blades carry their element, armor defense
+reduces PvP damage, the attacker gets a spark and a swing hit stop, and rod bullets must leave Link's rod.
+[Checkpoint](HANDOFF.md#pvp-second-stage-splash-elemental-blades-armor-hit-feedback-rod-ownership-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.

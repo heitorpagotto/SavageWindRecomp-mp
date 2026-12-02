@@ -1242,6 +1242,17 @@ static void pvp_test(void) {
     blast.player_hit.damage = 4;
     blast.player_hit.target = SWMP_MAX_PEERS;
     CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &blast));
+    // A splash is a burst near the target: an element, and no damage of its own.
+    SwmpControl splash = hit;
+    splash.player_hit.source = SWMP_PVP_SOURCE_SPLASH;
+    splash.player_hit.damage = 0;
+    CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &splash));
+    CHECK(swmp_control_decode(&back, SWMP_MSG_PLAYER_HIT, control, size));
+    CHECK(back.player_hit.source == SWMP_PVP_SOURCE_SPLASH && back.player_hit.element == SWMP_PVP_ELEMENT_FIRE);
+    control[4] = 3;  // with damage
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_PLAYER_HIT, control, size));
+    splash.player_hit.element = SWMP_PVP_ELEMENT_NONE;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_PLAYER_HIT, &splash));
 
     uint8_t packet[SWMP_PACKET_HEADER_SIZE];
     SwmpPacketHeader h = {.version = SWMP_PROTOCOL_VERSION, .type = SWMP_MSG_PLAYER_HIT, .session_id = 1,

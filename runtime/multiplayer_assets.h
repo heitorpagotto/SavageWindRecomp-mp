@@ -72,7 +72,8 @@ typedef struct {
 
 typedef struct {
     SwmpArmorAsset models[SWMP_MAX_ARMOR_MODELS];
-    struct { uint32_t native_id, model_id; SwmpArmorSlot slot; } names[SWMP_MAX_ARMOR_NAMES];
+    // defense: ActorInfo armorDefenceAddLevel, the piece's defense at its star level (Hylian Hood: 3, 5, 8, 12, 20)
+    struct { uint32_t native_id, model_id; SwmpArmorSlot slot; uint16_t defense; } names[SWMP_MAX_ARMOR_NAMES];
     uint32_t defaults[SWMP_ARMOR_SLOTS];
     unsigned model_count, name_count;
 } SwmpArmorCatalog;
@@ -453,6 +454,9 @@ SwmpArrow swmp_arrow_kind(const char *actor);
 SwmpPvpElement swmp_rod_bullet_element(const char *actor);
 // Whether a gear ID is one of the six magic rods, whose swings fire elemental bullets.
 bool swmp_magic_rod(uint16_t gear);
+// The element of the Flameblade, Frostblade and Thunderblade and their two-handed and spear forms, or
+// SWMP_PVP_ELEMENT_NONE.
+SwmpPvpElement swmp_blade_element(uint16_t gear);
 bool swmp_bomb_hold_action(SwmpProxyAction action);
 const char *swmp_horse_gait_name(SwmpHorseGait gait);
 SwmpHorseGait swmp_horse_gait(const char *state);
@@ -472,6 +476,8 @@ uint8_t *swmp_gear_model_pack(SwmpGearModel *asset, const uint8_t *src, size_t s
                               const uint8_t *gear, size_t gear_size, size_t *out_size);
 bool swmp_armor_catalog(const uint8_t *src, size_t size, SwmpArmorCatalog *out);
 uint32_t swmp_armor_identity(const SwmpArmorCatalog *catalog, SwmpArmorSlot slot, const char *native_name);
+// A native armor piece's defense, 0 for an unknown one.
+unsigned swmp_armor_defense(const SwmpArmorCatalog *catalog, SwmpArmorSlot slot, const char *native_name);
 // native is the stock armor actor pack, or NULL. The alias keeps its cloth and support-bone physics.
 uint8_t *swmp_armor_pack(SwmpArmorAsset *asset, const uint8_t *src, size_t size,
                          const uint8_t *native, size_t native_size,

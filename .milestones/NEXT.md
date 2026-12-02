@@ -46,14 +46,16 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## PvP and arrow follow-up
 
-- PvP (protocol 29) works for swings, arrows, Bomb Arrows and the three rods with native damage and elements. Still
-  open:
-  - Splash: hurt a player near a Bomb Arrow's blast, a fire spread or a rod burst, not only the one hit directly.
-  - Elemental blades: map Flameblade, Frostblade and Thunderblade (and their large and spear forms) to their element.
-  - Armor defense on PvP damage, and hit feedback (spark, hit stop) for the attacker.
-  - A remote Link's own native frozen block for the other peers (only the ice burst shows now).
+- PvP (protocol 30) covers swings, arrows, Bomb Arrows and the three rods, with the game's own damage and elements.
+  The second stage added splash, elemental blades, armor defense, the spark and hit stop, and stricter rod
+  ownership. Still open:
+  - Check a Wizzrobe's rod bullet near a player holding a rod (it should log "came at Link"). Also check the Ice and
+    Shock Arrow splashes, a rod-bullet splash and the Thunderblade.
+  - The spark's flare draws as a dark star. Find the blend issue, or pick a key without a flare.
+  - Food defense and set bonuses on PvP damage. Fire spreading through grass on the target's game.
+  - Show a remote Link's frozen block for the other peers (`Player_GameRom` has a `Frozen` key).
 - Check PvP and arrow sync with three peers, on Windows, at 60 FPS and under packet loss.
-  [Checkpoint](handoff/pvp.md#pvp-and-arrow-sync-first-stage)
+  [Checkpoint](handoff/pvp.md#pvp-second-stage)
 
 ## Cryonis and chest follow-up
 

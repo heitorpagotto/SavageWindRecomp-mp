@@ -313,6 +313,9 @@ bool swmp_armor_catalog(const uint8_t *src, size_t size, SwmpArmorCatalog *out) 
         out->names[binding].native_id = crc(name);
         out->names[binding].model_id = id;
         out->names[binding].slot = slot;
+        const uint8_t *defense = field(&b, t.keys, actor, "armorDefenceAddLevel", INT);
+        int32_t level = defense ? (int32_t)read32(defense) : 0;
+        out->names[binding].defense = level > 0 && level <= UINT16_MAX ? (uint16_t)level : 0;
     }
     free(raw);
     return true;
@@ -325,6 +328,13 @@ uint32_t swmp_armor_identity(const SwmpArmorCatalog *catalog, SwmpArmorSlot slot
         uint32_t model = catalog->names[i].model_id;
         return model == catalog->defaults[slot] ? 0 : model;
     }
+    return 0;
+}
+
+unsigned swmp_armor_defense(const SwmpArmorCatalog *catalog, SwmpArmorSlot slot, const char *native_name) {
+    uint32_t id = crc(native_name);
+    for (unsigned i = 0; catalog && i < catalog->name_count; i++)
+        if (catalog->names[i].native_id == id && catalog->names[i].slot == slot) return catalog->names[i].defense;
     return 0;
 }
 
@@ -1191,6 +1201,16 @@ bool swmp_magic_rod(uint16_t gear) {
     for (unsigned i = 0; i < sizeof rods / sizeof *rods; i++)
         if (gear == SWMP_GEAR_ID(SWORD, rods[i])) return true;
     return false;
+}
+
+SwmpPvpElement swmp_blade_element(uint16_t gear) {
+    // Variants 033, 034 and 035 of each family: the Flame-, Frost- and Thunderblade, Great ...blade and ...spear.
+    static const SwmpPvpElement elements[] = {SWMP_PVP_ELEMENT_FIRE, SWMP_PVP_ELEMENT_ICE, SWMP_PVP_ELEMENT_SHOCK};
+    SwmpGearFamily family = swmp_gear_family(gear);
+    if (family != SWMP_GEAR_FAMILY_SWORD && family != SWMP_GEAR_FAMILY_LSWORD && family != SWMP_GEAR_FAMILY_SPEAR)
+        return SWMP_PVP_ELEMENT_NONE;
+    unsigned variant = gear % SWMP_GEAR_VARIANTS;
+    return variant >= 33 && variant <= 35 ? elements[variant - 33] : SWMP_PVP_ELEMENT_NONE;
 }
 
 bool swmp_bomb_hold_action(SwmpProxyAction action) {

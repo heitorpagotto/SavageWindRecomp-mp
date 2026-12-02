@@ -684,6 +684,16 @@ int rt_actor_link_valid(uint64_t actor) {
 static uint64_t shown_frames;
 uint64_t framepace_shown_frame(void) { return __atomic_load_n(&shown_frames, __ATOMIC_RELAXED); }
 
+// framepace_hit_stop: until then (plat_now_ns) the game's step is this fraction of the frame's.
+static uint64_t hit_stop_until;
+static const float HIT_STOP_SCALE = 0.05f;
+
+void framepace_hit_stop(uint64_t ns) {
+    uint64_t until = plat_now_ns() + ns, old = __atomic_load_n(&hit_stop_until, __ATOMIC_RELAXED);
+    while (old < until &&
+           !__atomic_compare_exchange_n(&hit_stop_until, &old, until, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+
 void rt_vfr_update(uint64_t vfr) {
     __atomic_fetch_add(&game_frames, 1, __ATOMIC_RELAXED);
     gamelib_sync();
@@ -764,13 +774,17 @@ void rt_vfr_update(uint64_t vfr) {
     if (freecam_active()) ratio = 0.001f;  // (the free camera: the world nearly stops)
     bool speed_active = !paused && !held && !freecam_active() && !in_menu() && !in_event() && g_settings.game_speed != 100;
     if (speed_active) ratio = assists_speed_scale(ratio, true);
+    // A hit stop (multiplayer PvP): the world holds for a few frames. It is not a change of the frame rate.
+    bool hit_stop = !paused && !held && !freecam_active() && now < __atomic_load_n(&hit_stop_until, __ATOMIC_RELAXED);
+    if (hit_stop) ratio *= HIT_STOP_SCALE;
     if (!paused) {
         given += ratio / 30.0;
-        if (held || speed_active || fabs(real - given) > 0.25) real = given;  // (nothing owed for a deliberate slow down)
+        // (nothing owed for a deliberate slow down)
+        if (held || speed_active || hit_stop || fabs(real - given) > 0.25) real = given;
     }
     // The interval switches some of the game's code between its 60 fps and 30 fps ways: only on a lasting change of
     // the frame rate (above ~43 fps: 1; below ~35: 2; below ~23: 3), never back and forth from one frame to the next.
-    slow += (ratio - slow) * 0.05;
+    if (!hit_stop) slow += (ratio - slow) * 0.05;
     static uint32_t iv = 2;
     if (iv == 1 && slow > 0.85) iv = 2;
     else if (iv == 2 && slow < 0.7) iv = 1;

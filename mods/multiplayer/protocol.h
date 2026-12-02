@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 29u
+#define SWMP_PROTOCOL_VERSION 30u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -256,6 +256,9 @@ typedef enum {
     SWMP_PVP_SOURCE_MELEE,
     SWMP_PVP_SOURCE_ARROW,
     SWMP_PVP_SOURCE_ROD,
+    // A burst near the target, not on it (a Bomb, Fire, Ice or Shock Arrow, a rod's bullet): the target's game plays
+    // the element's native burst at the position, and only that burst hurts Link. It carries no damage.
+    SWMP_PVP_SOURCE_SPLASH,
     SWMP_PVP_SOURCE_COUNT,
 } SwmpPvpSource;
 
