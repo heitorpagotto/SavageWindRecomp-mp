@@ -1107,6 +1107,22 @@ static void enemy_test(void) {
         CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
         hit.enemy_hit.damage = 0;
     }
+    // An action names the attack state, and only an action does.
+    hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_ACTION;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    snprintf(hit.enemy_hit.action, sizeof hit.enemy_hit.action, "AttackSwordNear1");
+    CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
+    CHECK(back.enemy_hit.reaction == SWMP_ENEMY_REACTION_ACTION && !strcmp(back.enemy_hit.action, "AttackSwordNear1"));
+    control[22 + SWMP_ENEMY_ACTION_SIZE - 1] = 'x';  // not terminated
+    for (unsigned i = 22 + 16; i < 22 + SWMP_ENEMY_ACTION_SIZE; i++) control[i] = 'x';
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
+    control[22] = ' ';
+    control[22 + SWMP_ENEMY_ACTION_SIZE - 1] = 0;
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));  // not printable
+    hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_NOTICE;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    memset(hit.enemy_hit.action, 0, sizeof hit.enemy_hit.action);
     hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_BLOWN;
     hit.enemy_hit.damage = 5;
 

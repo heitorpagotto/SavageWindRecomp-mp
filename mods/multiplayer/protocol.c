@@ -454,10 +454,24 @@ static bool client_id_valid(uint8_t id) {
     return id > SWMP_HOST_PEER && id < SWMP_MAX_PEERS;
 }
 
+// An action names an animation state: printable ASCII, NUL-terminated. Other reactions leave it empty.
+static size_t enemy_action_length(const char action[SWMP_ENEMY_ACTION_SIZE]) {
+    const char *end = memchr(action, 0, SWMP_ENEMY_ACTION_SIZE);
+    return end ? (size_t)(end - action) : SWMP_ENEMY_ACTION_SIZE;
+}
+
+static bool valid_enemy_action(const SwmpEnemyHit *h) {
+    size_t n = enemy_action_length(h->action);
+    if (n == SWMP_ENEMY_ACTION_SIZE || (h->reaction == SWMP_ENEMY_REACTION_ACTION) != (n != 0)) return false;
+    for (size_t i = 0; i < n; i++)
+        if (h->action[i] < 0x21 || h->action[i] > 0x7e) return false;
+    return true;
+}
+
 static bool valid_enemy_hit(const SwmpEnemyHit *h) {
     bool no_damage = h->reaction == SWMP_ENEMY_REACTION_STASIS || h->reaction == SWMP_ENEMY_REACTION_RELEASE ||
-        h->reaction == SWMP_ENEMY_REACTION_NOTICE;
-    return h->id && h->family && (no_damage ? !h->damage : h->damage != 0) && h->reaction < SWMP_ENEMY_REACTION_COUNT &&
+        h->reaction == SWMP_ENEMY_REACTION_NOTICE || h->reaction == SWMP_ENEMY_REACTION_ACTION;
+    return valid_enemy_action(h) && h->id && h->family && (no_damage ? !h->damage : h->damage != 0) && h->reaction < SWMP_ENEMY_REACTION_COUNT &&
         h->attacker < SWMP_MAX_PEERS;
 }
 
@@ -612,6 +626,8 @@ bool swmp_control_encode(uint8_t *out, size_t capacity, size_t *size, SwmpMessag
         out[8] = m->enemy_hit.reaction;
         out[9] = m->enemy_hit.attacker;
         for (unsigned axis = 0; axis < 3; axis++) put32(out + 10 + axis * 4, (uint32_t)m->enemy_hit.position_mm[axis]);
+        memset(out + 22, 0, SWMP_ENEMY_ACTION_SIZE);
+        memcpy(out + 22, m->enemy_hit.action, enemy_action_length(m->enemy_hit.action));
         pos = SWMP_ENEMY_HIT_SIZE;
         break;
     case SWMP_MSG_PING:
@@ -704,6 +720,7 @@ bool swmp_control_decode(SwmpControl *msg, SwmpMessageType type, const uint8_t *
         m.enemy_hit = (SwmpEnemyHit){.family = get32(data), .id = get16(data + 4), .damage = get16(data + 6),
                                      .reaction = data[8], .attacker = data[9]};
         for (unsigned axis = 0; axis < 3; axis++) m.enemy_hit.position_mm[axis] = (int32_t)get32(data + 10 + axis * 4);
+        memcpy(m.enemy_hit.action, data + 22, SWMP_ENEMY_ACTION_SIZE);
         if (!valid_enemy_hit(&m.enemy_hit)) return false;
         pos = size;
         break;

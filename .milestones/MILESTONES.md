@@ -172,6 +172,9 @@ that peer, and copies only switch to a remote player whose own copy is fighting 
 Enemy sync, fifth stage (Linux): copies that fight a remote player follow the copy that fights that player in its own
 game, so copies stay together. Tested with placed archers, a Lynel, and a Molduga that isn't covered yet.
 [Checkpoint](HANDOFF.md#enemy-sync-fifth-stage-copies-converge-on-the-fighting-copy-uncommitted-linux)
+Enemy sync, sixth stage (Linux): followers replay the leader's attacks, Molduga follows the lowest peer whose copy
+hunts, and notices slow down while an enemy stands. Three peers and 60 FPS were checked.
+[Checkpoint](HANDOFF.md#enemy-sync-sixth-stage-molduga-replayed-attacks-quieter-notices-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.

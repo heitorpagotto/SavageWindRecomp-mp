@@ -1,6 +1,32 @@
 # Enemies
 
 
+## Enemy sync, sixth stage
+
+- Setup (2026-12-02): as the fifth stage (Linux, 1.9.0 + DLC, RTX 4050 Laptop, gamelib `c2b91839676cfd89`, two local
+  peers at 50% render scale, `save_full`, `GOD=1`), with the 46-byte enemy message (protocol 28). Runs
+  `build/m28-bombs/mold5`…`mold12`, `lyn4`, `et33` (`FPS=60`), `trio_e1` (`N=3`).
+- Checked:
+  - `mold5`, `mold6` (research): the Molduga's `+0x550` → `+0x268` table had one entry for Link (level 2) only while
+    it closed in. Link's position was in actor `+0x1128` → `+0x1c8` and `+0x1130` → `+0x260` during and after the hunt.
+  - `mold12` (final build): the host at (-4555, 3216) and the client at (-4555, 3190), both on sand. The client logged
+    `noticed this player` and then followed the host's copy from 0.0 m. It logged `plays peer 0's JumpAttack` and went
+    `JumpAttack` at (-4555.0, 3216.0), where the host's copy jumped. Then its own AI lunged at the client
+    (`JumpAttack` at z 3190), the known gap. Its second replay landed at (-4554.0, 3215.6), against the host's
+    (-4554.3, 3215.1). `mold11`: both later replays matched the host's position (to 0.1 m).
+  - `mold7`…`mold10` (earlier versions): two leaders and snaps every tick (`mold7`, `mold8`), the sense dropping
+    during the lunge (`mold10`, `mold11`), and both copies yielding at once (`mold10`).
+  - `lyn4`: the host's copy logged `plays peer 1's FrontLargeAttack` and `HornAttackLoop`, and the fixture state log
+    shows both on that copy.
+  - `et33` (60 FPS, Lizalfos): two `plays peer 1's AttackTail` and two `AttackTongue`. Follow gaps were 1.5 to 5.4 m.
+    The copies moved to the host together and stayed together.
+  - `trio_e1`: the client matched all four camp enemies, and so did the third peer (at 0.0 to 0.1 m). On the host and
+    the third peer, every copy logged `now targets peer 1` and `set on peer 1`, with 16 and 14 follow starts and 5 and
+    4 replayed attacks (`JumpAttack`, `DoubleAttack`, `Attack`).
+  - `test-multiplayer`, `-animations`, `-direct`, `-webrtc`, `git diff --check`. No crash or fatal line.
+- Not checked: Windows, packet loss (no tool), the screen.
+
+
 ## Enemy sync, fifth stage
 
 - Setup (2026-12-02): Linux (Fedora 45), BOTW 1.9.0 + DLC, RTX 4050 Laptop, gamelib `c2b91839676cfd89` (347 sites,

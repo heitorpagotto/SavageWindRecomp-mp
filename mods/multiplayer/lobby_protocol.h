@@ -7,7 +7,8 @@
 #define SWMP_BINDING_SIZE 16u
 #define SWMP_CONTROL_MAX_SIZE (6u + SWMP_MAX_PEERS * (1u + SWMP_PLAYER_NAME_SIZE))
 #define SWMP_PICKUP_SIZE 30u
-#define SWMP_ENEMY_HIT_SIZE 22u
+#define SWMP_ENEMY_ACTION_SIZE 24u
+#define SWMP_ENEMY_HIT_SIZE 46u
 
 typedef struct {
     uint16_t protocol;
@@ -42,12 +43,14 @@ typedef struct {
 
 // A client's hit on its copy of a host enemy (SWMP_MSG_DAMAGE_REQUEST to the host), or a hit the host applied
 // (SWMP_MSG_DAMAGE_APPLIED from the host), with the health it took and the reaction it played. A notice also carries
-// where the attacker's own copy is, so the other peers' copies that fight the attacker follow it.
+// where the attacker's own copy is, so the other peers' copies that fight the attacker follow it. An action names the
+// attack state the attacker's own copy started, and those copies play it too.
 typedef struct {
     uint32_t family;
     uint16_t id, damage;
     uint8_t reaction, attacker;
     int32_t position_mm[3];
+    char action[SWMP_ENEMY_ACTION_SIZE];  // NUL-terminated, only on an action
 } SwmpEnemyHit;
 
 typedef union {

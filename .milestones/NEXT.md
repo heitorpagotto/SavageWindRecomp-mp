@@ -30,16 +30,19 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Enemy sync follow-up
 
-- Enemies go after the nearest player that their own copy fights, and copies follow the copy that fights its own player
-  (third to fifth stages, protocol 28). Still open:
-  - Molduga never uses the target block (`mold4`). Find how it picks its prey before syncing its target or position.
+- Enemies go after the nearest player that their own copy fights, follow the copy that fights its own player, and
+  replay its attacks. Molduga follows the lowest peer whose copy hunts (third to sixth stages, protocol 28). Still
+  open:
+  - Molduga: a follower can lunge at its own player once the leader's hunt ends (`mold12`). The host's 80 m scan
+    radius drops a Molduga that knocked the host far away, and it comes back with a new ID.
   - Stone Taluses stay asleep for a remote player (`et23`). Find their wake-up path, and check Hinox.
-  - Look at the follow slide by eye. Each copy still picks its own attacks (`lyn3`: horn charge against a bow draw).
+  - Look at the follow slide and the replayed attacks by eye. Attacks more than 6 m from the leader aren't replayed
+    (`lyn4`).
   - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
-- Check all five stages (protocol 28) on Windows, with three peers and under packet loss (4 Hz notices per enemy).
+- Check all six stages (protocol 28) on Windows and under real packet loss.
 - Share weapons knocked out of an enemy's hand before it dies.
-  [Checkpoint](handoff/enemies.md#enemy-sync-fifth-stage)
+  [Checkpoint](handoff/enemies.md#enemy-sync-sixth-stage)
 
 ## Cryonis and chest follow-up
 

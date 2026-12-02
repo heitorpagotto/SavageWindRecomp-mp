@@ -1,6 +1,32 @@
 # Enemies
 
 
+## Enemy sync, sixth stage
+
+- **Awareness (1.9.0).** An enemy's awareness (actor `+0x550`) keeps one table per sense at `+0x260` (sight),
+  `+0x268` (Molduga's sand sense) and `+0x278`. A table holds its entry count at `+8` and an array of entry pointers
+  at `+0x10` (`0x70010d907c` indexes it). An entry keeps a vtable, the sensed actor's unit at `+8`, its ID at `+0x10`,
+  its position at `+0x88` and its level at `+0xa0` (2 = found). `enemy_senses` walks all three. Molduga's sense entry
+  for Link lasts only while it closes in. During `SwimFast` it is gone, and two AI objects (actor `+0x1128` → `+0x1c8`,
+  `+0x1130` → `+0x260`) hold the prey position instead (`fx esearch`, `mold5`).
+- **Molduga leadership.** `senses_only` (names starting `Enemy_Sandworm`):
+  - It reports while it sensed its player within 1.5 s, or within 6 s while its state is `SwimFast` or contains
+    `Attack`.
+  - It leads when no report from a lower peer is under 1.5 s old.
+  - Receivers keep the lowest reporting peer as the owner: a higher peer's report doesn't replace a recent one.
+  - A follower is moved level to the predicted leader position every frame (no slack, no snap). It skips the target
+    choice, the alert hooks and the target setter.
+- **Replayed attacks.** `SWMP_ENEMY_REACTION_ACTION` with `SwmpEnemyHit.action` (24 bytes, printable and
+  NUL-terminated, only on an action). The leader sends a new layer 0 state that contains `Attack` once. A receiver
+  plays it with `play_animation` when the sender is its owner, it hasn't noticed its own Link, it isn't stopped, it is
+  within 6 m of the owner's last position, and it isn't already in that state.
+- **Notices and follow.** Each copy keeps `notice_pos`: a notice goes out after 250 ms if the copy moved 25 cm, and
+  after 1 s otherwise. Receivers keep `owner_velocity` from consecutive notices of the same peer (dropped above
+  30 m/s, or when the notices are under 50 ms or over 1.5 s apart). The target is `owner_pos + owner_velocity * min(age, 0.5 s)`.
+  The pull ignores height, and snaps are 2 s apart.
+  [Verification](../testing/enemies.md#enemy-sync-sixth-stage)
+
+
 ## Enemy sync, fifth stage
 
 - **Problem.** Every copy runs its own AI. Copies that fight the same player drift apart (dodges, backsteps,

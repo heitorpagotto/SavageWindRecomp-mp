@@ -3738,9 +3738,15 @@ typedef struct {
     // Where the last notice's peer has its own copy (that peer plus one), and when it said so. A copy here that fights
     // that peer's player is pulled toward it.
     uint8_t owner_peer;
-    float owner_pos[3];
-    uint64_t owner_at, followed_at;
+    float owner_pos[3], owner_velocity[3];  // the leader's last position and its speed between its last two notices
+    uint64_t owner_at, followed_at, snapped_at;
     bool following;
+    float notice_pos[3];  // where this copy was in its last notice
+    char action[SWMP_ENEMY_ACTION_SIZE];  // this copy's last layer 0 state while it fights this game's Link
+    // Molduga never sets the target block: it hunts what its sand sense finds. It leads while it senses this game's
+    // Link and follows otherwise, and is never set on a target.
+    bool senses_only;
+    uint64_t sensed_at;   // Molduga: when it last sensed this game's Link
 } TrackedEnemy;
 
 typedef struct {
@@ -3771,18 +3777,26 @@ static bool blood_moon_playing, blood_moons_known;
 // (unit, ID, acquired) and copies of the target's matrix and position; the AI resolves the link.
 enum { ENEMY_TARGET_BLOCK = 0xc48, PROC_LINK_SIZE = 0x10 };
 static const float enemy_target_radius = 30.0f, enemy_target_margin = 2.0f;
-// A copy that keeps its player reports it, with its position, every 250 ms. The other peers keep setting their unaware
-// copy on that player for 3 s after each report: native perception sees only this game's Link and lets a copy given a
-// remote target calm down.
-static const uint64_t enemy_notice_ns = UINT64_C(250000000), enemy_notice_hold_ns = UINT64_C(3000000000),
-    enemy_notice_retry_ns = UINT64_C(500000000);
+// A copy that keeps its player reports it with its position: every 250 ms while it moves (25 cm since the last
+// report), and every second while it stands. The other peers keep setting their unaware copy on that player for 3 s
+// after each report: native perception sees only this game's Link and lets a copy given a remote target calm down.
+static const uint64_t enemy_notice_ns = UINT64_C(250000000), enemy_notice_idle_ns = UINT64_C(1000000000),
+    enemy_notice_hold_ns = UINT64_C(3000000000), enemy_notice_retry_ns = UINT64_C(500000000);
+static const float enemy_notice_move = 0.25f;
 // The copy that fights its own player leads. Another peer's copy that fights that player is pulled toward the leader's
 // position when it is more than 1.5 m away, on top of its own movement: at 4 m/s, or faster for a wider gap (a Lynel's
 // charge), and moved there at once from 20 m. Without this, copies drift apart (each AI dodges and backsteps on its own), and a copy that drifts near its own
 // player notices that player natively and splits from the fight.
 static const float enemy_follow_slack = 1.5f, enemy_follow_rest = 1.0f, enemy_follow_speed = 4.0f,
     enemy_follow_snap = 20.0f;
-static const uint64_t enemy_follow_stale_ns = UINT64_C(1000000000);
+static const uint64_t enemy_follow_stale_ns = UINT64_C(1500000000), enemy_follow_snap_ns = UINT64_C(2000000000);
+// The leader is placed ahead along its last speed (up to 0.5 s and 30 m/s): a Molduga swims several metres between two
+// notices.
+static const float enemy_follow_ahead = 0.5f, enemy_follow_top_speed = 30.0f;
+static const uint64_t enemy_hunt_ns = UINT64_C(6000000000);
+// The leader's attacks: each attack state it starts is played on the copies that follow it within 6 m, so every peer
+// sees the same attack, not only the same position. The AI carries on from there, as after a replayed hit reaction.
+static const float enemy_action_radius = 6.0f;
 typedef struct {
     _Atomic uint64_t enemy;  // the enemy actor, or zero
     _Atomic uint8_t peer;    // its target's peer
@@ -3941,7 +3955,8 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
         uint32_t family = enemy_family(name);
         if (!free_slot || health <= 0 || !family || !animation_controller(actor, scan->heap_size)) return;
         e = free_slot;
-        *e = (TrackedEnemy){.ref = ref, .family = family, .health = health};
+        *e = (TrackedEnemy){.ref = ref, .family = family, .health = health,
+                            .senses_only = !strncmp(name, "Enemy_Sandworm", 14)};
         if (scan->host) {
             if (!++next_enemy_id) ++next_enemy_id;
             e->id = next_enemy_id;
@@ -4068,15 +4083,38 @@ static void set_enemy_target(Cpu *cpu, uint64_t actor, uint64_t link, uint64_t t
 
 static bool enemy_stopped(uint64_t actor);
 
+// (1.9.0) Whether an enemy has found this unit. Its awareness (+0x550) keeps a table per sense: +0x260 sight, +0x268
+// (Molduga's sand sense) and +0x278. A table holds its entry count at +8 and the entry pointers at +0x10; an entry keeps
+// the sensed actor's unit at +8 and its level at +0xa0 (2 = found).
+static bool enemy_senses(uint64_t actor, uint64_t unit, uint64_t heap_size) {
+    uint64_t aware = heap_object(actor, heap_size, 0x558) ? LD64(actor + 0x550) : 0;
+    if (!heap_object(aware, heap_size, 0x280)) return false;
+    for (uint64_t off = 0x260; off <= 0x278; off += 8) {
+        uint64_t table = LD64(aware + off);
+        if (!heap_object(table, heap_size, 0x18)) continue;
+        uint32_t count = LD32(table + 8);
+        uint64_t entries = LD64(table + 0x10);
+        for (uint32_t i = 0; i < count && i < 32 && heap_object(entries, heap_size, 8 * (i + 1)); i++) {
+            uint64_t entry = LD64(entries + 8 * i);
+            if (heap_object(entry, heap_size, 0xa4) && LD64(entry + 8) == unit && LD32(entry + 0xa0) >= 2) return true;
+        }
+    }
+    return false;
+}
+
 // Pull a copy that fights a remote player toward that player's own copy. The native matrix setter moves the physics
 // body with the actor, and the motion is kept so the AI's own movement carries on.
 static void follow_enemy(Cpu *source, TrackedEnemy *e, uint64_t actor, uint64_t now) {
-    float delta[3];
-    for (unsigned axis = 0; axis < 3; axis++) delta[axis] = e->owner_pos[axis] - e->pos[axis];
-    float distance = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
+    // The pull is level, so a leader in the air (a jump, Molduga's leap) does not lift this copy; a snap is not.
+    float ahead = (now - e->owner_at) / 1e9f, delta[3];
+    if (ahead > enemy_follow_ahead) ahead = enemy_follow_ahead;
+    for (unsigned axis = 0; axis < 3; axis++)
+        delta[axis] = e->owner_pos[axis] + e->owner_velocity[axis] * ahead - e->pos[axis];
+    float level = sqrtf(delta[0] * delta[0] + delta[2] * delta[2]);
+    float distance = sqrtf(level * level + delta[1] * delta[1]);
     float dt = e->followed_at ? (now - e->followed_at) / 1e9f : 0;
     e->followed_at = now;
-    bool following = distance > (e->following ? enemy_follow_rest : enemy_follow_slack);
+    bool following = e->senses_only || distance > (e->following ? enemy_follow_rest : enemy_follow_slack);
     if (following != e->following)
         LOG("[multiplayer] enemy %u %s peer %u's copy (%.1f m)\n", e->id, following ? "follows" : "caught up with",
             e->owner_peer - 1, distance);
@@ -4084,10 +4122,24 @@ static void follow_enemy(Cpu *source, TrackedEnemy *e, uint64_t actor, uint64_t 
     if (!following) return;
     // The gap closes at its own size per second, so a wide one closes about as fast as a narrow one.
     float speed = distance > enemy_follow_speed ? distance : enemy_follow_speed;
-    float step = distance - enemy_follow_rest, limit = speed * (dt > 0.1f ? 0.1f : dt);
-    if (distance >= enemy_follow_snap) LOG("[multiplayer] enemy %u moved to peer %u's copy (%.1f m)\n", e->id,
-                                          e->owner_peer - 1, distance);
-    else if (step > limit) step = limit;
+    float rest = e->senses_only ? 0 : enemy_follow_rest;
+    float step = distance - rest, limit = speed * (dt > 0.1f ? 0.1f : dt);
+    // A snap at most every 2 s: a copy whose own AI keeps swimming away is pulled instead of moved again and again.
+    bool snap = distance >= enemy_follow_snap && (!e->snapped_at || now - e->snapped_at >= enemy_follow_snap_ns);
+    if (e->senses_only) {
+        // Molduga swims under the sand and its own AI hunts this game's Link, so it is kept on the leader's path.
+        snap = false;
+        limit = level;
+    }
+    if (snap) e->snapped_at = now;
+    if (snap) LOG("[multiplayer] enemy %u moved to peer %u's copy (%.1f m)\n", e->id, e->owner_peer - 1, distance);
+    else {
+        if (step > limit) step = limit;
+        delta[1] = 0;
+        if (level <= rest + 0.01f) return;  // only height apart
+        if (step > level - rest) step = level - rest;
+        distance = level;
+    }
     if (step <= 0) return;
     Cpu cpu = *source;
     cpu.sp -= 0x40;
@@ -4141,7 +4193,7 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         TrackedEnemy *e = &tracked_enemies[i];
         uint8_t target = 0;
-        if (e->ref.unit && enemy_actors[i] && e->health > 0) {
+        if (e->ref.unit && enemy_actors[i] && e->health > 0 && !e->senses_only) {
             // The current target keeps the enemy unless another player is nearer by the margin, so it does not
             // flicker between two.
             float best = sqrtf(distance_sq3(e->pos, origin)) - (e->target_peer ? 0 : enemy_target_margin);
@@ -4176,32 +4228,70 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         // Perception is native and sees only this game's Link. When this copy notices this player, the other peers
         // set their copy on this player's proxy, and when a peer's copy noticed its player, an unaware copy here goes
         // after that player.
-        bool noticed = target_valid && current == player_unit;
+        // Molduga hunts one player at a time. Its sense of this game's Link comes and goes during a hunt, so it counts
+        // for 1.5 s. Every copy that senses its own player reports it; the lowest such peer leads and the others
+        // follow it (the leader's reports are the only ones kept while they are recent).
+        bool noticed = target_valid && current == player_unit, reports = noticed;
+        if (e->senses_only) {
+            if (enemy_senses(actor, player_unit, kernel_heap_size())) e->sensed_at = now;
+            // The sense drops once it lunges (its AI keeps the prey's position), so the hunt states keep the claim.
+            uint64_t controller = animation_controller(actor, kernel_heap_size());
+            const char *state = controller ? animation_state(cpu, controller, 0, 0) : NULL;
+            bool hunting = state && (!strcmp(state, "SwimFast") || strstr(state, "Attack"));
+            uint64_t since = e->sensed_at ? now - e->sensed_at : UINT64_MAX;
+            reports = since < enemy_follow_stale_ns || (hunting && since < enemy_hunt_ns);
+            bool lower = e->owner_peer && e->owner_peer - 1 < roster->local_peer &&
+                now - e->owner_at < enemy_follow_stale_ns;
+            noticed = reports && !lower;
+        }
         if (noticed && !e->noticed_here) LOG("[multiplayer] enemy %u noticed this player\n", e->id);
-        if (noticed && e->id && now - e->notice_sent_at >= enemy_notice_ns) {
-            SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = SWMP_ENEMY_REACTION_NOTICE};
-            for (unsigned axis = 0; axis < 3; axis++) hit.position_mm[axis] = (int32_t)lroundf(e->pos[axis] * 1000);
-            if (swmp_m1_send_enemy_hit(roster->lobby_generation, &hit)) e->notice_sent_at = now;
+        if (!noticed) e->action[0] = 0;
+        if (reports && e->id) {
+            bool moved = distance_sq3(e->pos, e->notice_pos) >= enemy_notice_move * enemy_notice_move;
+            uint64_t since = now - e->notice_sent_at;
+            if (since >= enemy_notice_idle_ns || (moved && since >= enemy_notice_ns)) {
+                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = SWMP_ENEMY_REACTION_NOTICE};
+                for (unsigned axis = 0; axis < 3; axis++) hit.position_mm[axis] = (int32_t)lroundf(e->pos[axis] * 1000);
+                if (swmp_m1_send_enemy_hit(roster->lobby_generation, &hit)) {
+                    e->notice_sent_at = now;
+                    memcpy(e->notice_pos, e->pos, sizeof e->notice_pos);
+                }
+            }
+            // Each attack state it starts goes to the copies that follow it.
+            uint64_t controller = noticed ? animation_controller(actor, kernel_heap_size()) : 0;
+            const char *state = controller ? animation_state(cpu, controller, 0, 0) : NULL;
+            if (state && strcmp(state, e->action) && strlen(state) < SWMP_ENEMY_ACTION_SIZE) {
+                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = SWMP_ENEMY_REACTION_ACTION};
+                snprintf(hit.action, sizeof hit.action, "%s", state);
+                bool attack = strstr(state, "Attack") != NULL;
+                if (!attack || swmp_m1_send_enemy_hit(roster->lobby_generation, &hit))
+                    snprintf(e->action, sizeof e->action, "%s", state);
+            }
         }
         e->noticed_here = noticed;
-        // A copy that fights a remote player follows that player's own copy.
+        // A copy that fights a remote player follows that player's own copy. Molduga follows the leader whenever it is
+        // not hunting this game's Link itself.
         uint8_t owner = e->owner_peer;
-        bool follow = !noticed && target_valid && owner && now - e->owner_at < enemy_follow_stale_ns &&
-            proxies[owner - 1] && current == LD64(proxies[owner - 1] + 0x68) && !e->stasis_remote &&
+        uint64_t owner_proxy = owner ? proxies[owner - 1] : 0;
+        bool on_owner = owner_proxy && (e->senses_only || (target_valid && current == LD64(owner_proxy + 0x68)));
+        bool follow = !noticed && on_owner && now - e->owner_at < enemy_follow_stale_ns && !e->stasis_remote &&
             !enemy_stopped(actor);
         if (follow) follow_enemy(cpu, e, actor, now);
         else if (e->following) {
-            LOG("[multiplayer] enemy %u stopped following peer %u's copy\n", e->id, owner - 1);
+            LOG("[multiplayer] enemy %u stopped following peer %u's copy (%s)\n", e->id, owner - 1,
+                noticed ? "noticed this player" : !on_owner ? "other target" :
+                now - e->owner_at >= enemy_follow_stale_ns ? "no recent notice" : "stopped");
             e->following = false;
         }
         if (!follow) e->followed_at = 0;
         uint8_t by = e->noticed_by;
-        bool alerted = by && now < e->noticed_until && !noticed && proxies[by - 1];
+        bool alerted = !e->senses_only && by && now < e->noticed_until && !noticed && proxies[by - 1];
         if (alerted != e->alerted)
             LOG("[multiplayer] enemy %u %s for peer %u\n", e->id, alerted ? "alerted" : "no longer alerted", by - 1);
         e->alerted = alerted;
         if (alerted) atomic_store(&enemy_alerted_peer[i], (uint8_t)(by - 1));
         atomic_store(&enemy_alerted[i], alerted ? actor : 0);
+        if (e->senses_only) continue;
         if (by && now < e->noticed_until && !target_valid && proxies[by - 1] &&
             now - e->notice_set_at >= enemy_notice_retry_ns) {
             if (!e->notice_set_at)
@@ -4432,12 +4522,40 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         if (!e || e->health <= 0) continue;
         uint8_t reaction = hits[k].reaction;
         if (reaction == SWMP_ENEMY_REACTION_NOTICE) {
-            if (hits[k].attacker < SWMP_MAX_PEERS) {
-                e->noticed_by = e->owner_peer = (uint8_t)(hits[k].attacker + 1);
-                e->noticed_until = e->engaged_until[hits[k].attacker] = now + enemy_notice_hold_ns;
-                for (unsigned axis = 0; axis < 3; axis++) e->owner_pos[axis] = hits[k].position_mm[axis] / 1000.0f;
-                e->owner_at = now;
+            // A Molduga follows the lowest peer whose copy hunts its own player: another peer's report replaces
+            // the leader's only once the leader's are old.
+            if (hits[k].attacker < SWMP_MAX_PEERS && e->senses_only && e->owner_peer &&
+                hits[k].attacker + 1 > e->owner_peer && now - e->owner_at < enemy_follow_stale_ns) {
+                e->engaged_until[hits[k].attacker] = now + enemy_notice_hold_ns;
+                continue;
             }
+            if (hits[k].attacker < SWMP_MAX_PEERS) {
+                e->noticed_until = e->engaged_until[hits[k].attacker] = now + enemy_notice_hold_ns;
+                // The leader's speed between its last two notices.
+                float dt = e->owner_peer == hits[k].attacker + 1 && e->owner_at ? (now - e->owner_at) / 1e9f : 0;
+                float speed = 0;
+                for (unsigned axis = 0; axis < 3; axis++) {
+                    float pos = hits[k].position_mm[axis] / 1000.0f;
+                    e->owner_velocity[axis] = dt > 0.05f && dt < 1.5f ? (pos - e->owner_pos[axis]) / dt : 0;
+                    speed += e->owner_velocity[axis] * e->owner_velocity[axis];
+                    e->owner_pos[axis] = pos;
+                }
+                if (speed > enemy_follow_top_speed * enemy_follow_top_speed)
+                    memset(e->owner_velocity, 0, sizeof e->owner_velocity);
+                e->owner_at = now;
+                e->noticed_by = e->owner_peer = (uint8_t)(hits[k].attacker + 1);
+            }
+            continue;
+        }
+        if (reaction == SWMP_ENEMY_REACTION_ACTION) {
+            // The leader's attack, on a copy that follows it and is close enough for the attack to land in the same
+            // place.
+            if (hits[k].attacker + 1 != e->owner_peer || e->noticed_here || e->stasis_remote || enemy_stopped(actor) ||
+                distance_sq3(e->pos, e->owner_pos) > enemy_action_radius * enemy_action_radius) continue;
+            uint64_t controller = animation_controller(actor, heap_size);
+            const char *state = controller ? animation_state(cpu, controller, 0, 0) : NULL;
+            if (state && strcmp(state, hits[k].action) && play_animation(cpu, actor, hits[k].action, -1, -1))
+                LOG("[multiplayer] enemy %u plays peer %u's %s\n", e->id, hits[k].attacker, hits[k].action);
             continue;
         }
         if (reaction == SWMP_ENEMY_REACTION_STASIS || reaction == SWMP_ENEMY_REACTION_RELEASE) {

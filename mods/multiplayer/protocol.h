@@ -348,6 +348,7 @@ typedef enum {
     SWMP_ENEMY_REACTION_STASIS,
     SWMP_ENEMY_REACTION_RELEASE,
     SWMP_ENEMY_REACTION_NOTICE,  // the attacker's own copy noticed the attacker
+    SWMP_ENEMY_REACTION_ACTION,  // the attacker's own copy started an attack (SwmpEnemyHit.action)
     SWMP_ENEMY_REACTION_COUNT,
 } SwmpEnemyReaction;
 

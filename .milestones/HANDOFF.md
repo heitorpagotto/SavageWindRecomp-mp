@@ -1,6 +1,59 @@
 # Current multiplayer handoff
 
 
+## Enemy sync, sixth stage: Molduga, replayed attacks, quieter notices (uncommitted, Linux)
+
+- **Protocol stays 28**, but its enemy message changed again: it is 46 bytes now and carries an attack name. Both
+  peers need this build. There's no site change, so the gamelib ID stays `c2b91839676cfd89` and no `make gen` is
+  needed.
+- **Molduga.** It never uses the target block. It hunts what its awareness finds in a third sense table
+  (`+0x550` → `+0x268`). A Molduga copy now:
+  - reports its own player while it senses that player, and for up to 6 s more while in `SwimFast` or an attack
+    state (the sense entry drops during the lunge);
+  - leads only when no lower peer's copy is reporting; otherwise it follows that lower peer's copy.
+
+  A follower is placed level with the leader's predicted position every frame, which is out of sight under the sand.
+  It replays the leader's attacks. It skips the nearest-player choice and the target hooks.
+- **Replayed attacks.** The leading copy sends each layer 0 state whose name contains `Attack`
+  (`SWMP_ENEMY_REACTION_ACTION`). A copy that follows that peer within 6 m plays the same state, and its AI carries
+  on from there, as after a replayed hit.
+- **Quieter notices.** A notice goes out every 250 ms only while the copy has moved 25 cm since the last one, and
+  every 1 s otherwise. Followers predict the leader from the speed between its last two notices (up to 0.5 s ahead,
+  30 m/s), and a notice counts for 1.5 s. The pull is now level. A snap happens at most every 2 s, and it's still
+  full 3D. "Stopped following" logs give the reason.
+- **Checked on Linux** (30 FPS unless noted, god mode):
+  - Molduga (`mold12`, host and client 26 m apart on the sand at (-4555, 3216)/(-4555, 3190)): both copies sensed
+    their players together. The client's copy followed the host's from the start and played the host's `JumpAttack`
+    at (-4555.0, 3216.0), the host copy's spot. In `mold11` it replayed both of the host's later attacks at the same
+    spots (to 0.1 m). `mold7`…`mold10` were the steps there: two leaders, flicker, a livelock and dropped hunts.
+  - Lynel (`lyn4`): the host's copy replayed the client's `FrontLargeAttack` and `HornAttackLoop`, and its own state
+    log shows them playing. The client's sword combos came while the copies were more than 6 m apart, so they weren't
+    replayed.
+  - Lizalfos at 60 FPS (`et33`): replayed `AttackTail` and `AttackTongue` twice each. Gaps were 1.5 to 5.4 m. Later
+    the host's copy turned to the host, and the client's copy switched to the host and followed, so they stayed
+    together.
+  - Three peers (`trio_e1`, the bow camp; host 68 m away, client 25 m, third 45 m): on the host and the third peer,
+    all four copies targeted the client, followed (16 and 14 follow starts) and replayed attacks (5 and 4). The host
+    passed the client's notices on to the third peer.
+  - `test-multiplayer` (action round trip, an action without a name, an unterminated or unprintable name, a notice
+    with a name), `-animations`, `-direct` and `-webrtc`, plus `git diff --check`. No crash or fatal line.
+- **Not done or not checked:**
+  - Once a leading Molduga's hunt ends, a follower whose own AI had already locked onto its own player can lunge at
+    that player locally (`mold12`). The other peer doesn't see that lunge.
+  - The 80 m scan radius on the host loses a Molduga that knocked the host far away. It comes back with a new ID,
+    and the client's copy loses its match (`e9`/`e10` in `mold5` and `mold12`).
+  - Packet loss: there's no loss knob in the transport, so it isn't tested. Notices travel on the reliable control
+    channel, so a lost one arrives late, not out of order. Expect at most 4 per second for each moving engaged enemy,
+    1 per second when it stands, plus one per attack state.
+  - Windows can't be tested on this machine. The slide and the replayed attacks haven't been looked at on screen.
+- **Harness** (ignored, local): `enemy_duo.py` takes `N=3` (third peer, `t:` steps, `PIN_THIRD`). New fixture
+  commands:
+  - `fx aware <name>` logs the awareness tables of the first actor whose name contains the text.
+  - `fx esearch <name>` searches that actor two pointer levels deep for Link's actor, unit and position. It writes
+    `esearch_N.txt` in the peer folder.
+  [Implementation](handoff/enemies.md#enemy-sync-sixth-stage)
+  [Verification](testing/enemies.md#enemy-sync-sixth-stage)
+
 ## Enemy sync, fifth stage: copies converge on the fighting copy (uncommitted, Linux)
 
 - **Protocol is now 28** (the notice carries a position). There's no site change, so the gamelib ID stays
