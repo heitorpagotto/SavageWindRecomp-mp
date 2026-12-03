@@ -4854,7 +4854,7 @@ static const uint64_t pvp_rod_life_ns = UINT64_C(6000000000);
 // the native burst at the same spot, and its own reach decides whether Link is caught.
 static const float pvp_splash_blast_m = 4.0f, pvp_splash_m = 3.0f;
 // A landed swing holds the attacker's world this long (framepace_hit_stop).
-static const uint64_t pvp_hit_stop_ns = UINT64_C(80000000);
+static const uint64_t pvp_hit_stop_ns = UINT64_C(100000000);
 
 enum { PVP_BULLETS = 8, PVP_PENDING = 8, PVP_BURSTS = SWMP_MAX_PEERS };
 
@@ -5277,13 +5277,13 @@ static void show_pvp_element(Cpu *cpu, uint8_t peer, uint8_t element, uint64_t n
 }
 
 // The spark the attacker sees where a hit landed on a remote Link. His ELink user (Player_GameRom) has no hit
-// effect of its own; Chemical_Spark is the flint's burst of sparks. (GuardJustHit, the perfect guard's, flashes the
-// whole screen.)
+// effect of its own; Chemical_Flint is the flint's burst of sparks at the spot. (Chemical_Spark's sparks fly high
+// above it, and GuardJustHit, the perfect guard's, flashes the whole screen.)
 static void show_pvp_spark(Cpu *cpu, uint8_t peer, const float at[3]) {
     Placeholder *slot = &slots[peer];
     if (!storage || !slot->generation || !slot->visible || !slot->proxy || !valid_position(at)) return;
     uint64_t addr = storage + peer * SLOT_SIZE, actor = resolve(cpu, addr);
-    if (actor) place_effect(cpu, actor, "Chemical_Spark", at, false);
+    if (actor) place_effect(cpu, actor, "Chemical_Flint", at, false);
     call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
 }
 

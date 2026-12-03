@@ -46,17 +46,13 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## PvP and arrow follow-up
 
-- PvP (protocol 30) covers swings, arrows, Bomb Arrows and the three rods, with the game's own damage and elements.
-  The second stage added splash, elemental blades, armor defense, the spark and hit stop, and stricter rod
-  ownership. Still open:
-  - Check a map-placed Wizzrobe's rod bullet near a player holding a rod (it should log "came at Link"); one from
-    `fx spawn` never casts. Check a rod-bullet splash.
-  - The spark's flare draws as a dark star. Find the blend issue, or pick a key without a flare.
-  - Food defense and set bonuses on PvP damage. Fire spreading through grass on the target's game.
-  - A remote Link frozen by ice shows `Frozen`'s glints, not the white frozen body (a material change). Find the
-    material path if it matters.
-- Check PvP and arrow sync with three peers, on Windows, at 60 FPS and under packet loss.
-  [Checkpoint](handoff/pvp.md#pvp-second-stage)
+- PvP (protocol 30) is checked with two and three peers at 30 and 60 FPS. That covers swings, elemental blades,
+  arrows, rods, splash, armor, the spark and hit stop, and Wizzrobe bullet rejection. Still open:
+  - Food defense on PvP damage (find where the defense buff is kept), and grass fire spreading on the target's game.
+  - A rod burst beside a player, staged against a wall.
+  - A frozen remote Link shows glints, not the white body (a material change).
+- Check PvP and arrow sync on Windows and under packet loss.
+  [Checkpoint](handoff/pvp.md#pvp-follow-up-2)
 
 ## Cryonis and chest follow-up
 

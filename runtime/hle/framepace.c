@@ -684,9 +684,10 @@ int rt_actor_link_valid(uint64_t actor) {
 static uint64_t shown_frames;
 uint64_t framepace_shown_frame(void) { return __atomic_load_n(&shown_frames, __ATOMIC_RELAXED); }
 
-// framepace_hit_stop: until then (plat_now_ns) the game's step is this fraction of the frame's.
+// framepace_hit_stop: until then (plat_now_ns) the game's step is this fraction of the frame's. Not much less: at 0.05
+// Death Mountain's smoke plume drew as a dark star of rays (multiplayer PvP, pvp51); 0.15 and 0.3 were clean.
 static uint64_t hit_stop_until;
-static const float HIT_STOP_SCALE = 0.05f;
+static const float HIT_STOP_SCALE = 0.2f;
 
 void framepace_hit_stop(uint64_t ns) {
     uint64_t until = plat_now_ns() + ns, old = __atomic_load_n(&hit_stop_until, __ATOMIC_RELAXED);

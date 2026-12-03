@@ -1,7 +1,45 @@
 # Current multiplayer handoff
 
 
-## PvP follow-up: head-height arrow hits, frozen glints, more checks (uncommitted, Linux)
+## PvP follow-up 2: Wizzrobe check, the dark star, three peers, 60 FPS (uncommitted, Linux)
+
+- Builds on `5ecc7fe`. Protocol 30 and gamelib `c2b91839676cfd89` are unchanged.
+- **The dark star was the hit stop, not the spark.** At a 0.05 step, Death Mountain's smoke plume drew as a dark
+  star of rays. That happened with the spark turned off too (`pvp51`). At 0.15 (`pvp53`) and 0.3 (`pvp52`) it was
+  clean. `HIT_STOP_SCALE` is now 0.2 and the stop lasts 100 ms: about three frames at ratio 0.24 at 30 FPS, and four
+  at 0.10 at 60 FPS.
+- **Spark is now `Chemical_Flint`.** It throws a dense burst of orange sparks at the hit point. `Chemical_Spark`'s
+  sparks flew high above the hit (seen with the new fixture command `fx place`, `spark1`). `pvp54` shows the Flint
+  sparks on the remote Link, with no star.
+- **Wizzrobe rejection works** (`pvp47`, at the placed Fire Wizzrobe in D-6, (-1696, 231, 1388), host holding a Fire
+  Rod).
+  - The Wizzrobe casts `FireRodLv1Fire`, the same bullet as Link's rod. Placed Wizzrobes get their rod from the
+    map's `EquipItem1`, which is why the `fx spawn` one never cast.
+  - Two of its bullets came within 2.5 m of the host's hand. Both logged "came at Link" and weren't taken.
+  - Three more appeared 2.8 to 5.6 m away, which the old 6 m rule would have counted as Link's.
+  - Only Link's own bullet (0.8 m from the hand) counted, and it hit the client.
+- **Rod splash.** A rod bullet flies flat for about 60 m and bursts where it lands (`pvp50`: gone at (-993.9, 213.8,
+  1760.3), not expired). That burst point goes to the same `send_pvp_splash` the arrows use. A rod burst beside the
+  client would need a wall behind it, so it hasn't been staged in game.
+- **Three peers** (`pvp55`, `N=3`, client with a Flameblade): one swing hit both the host and the third peer.
+  - The host applied its own hit and passed the third peer's on.
+  - Both burned and took 24 damage, and each showed the other's fire on its remote Link.
+- **60 FPS** (`pvp56`, `pvp57`): armor still turned a 5 into 1 (5 − 9), the hit stop ran at ratio 0.10 with the
+  interval kept at 1, and a Fire Arrow was a direct hit (fire, then 5 damage).
+- Four multiplayer test targets pass.
+- **Still open (Windows ignored):**
+  - Food defense: needs the buff's storage traced.
+  - Grass fire spreading on the target's game.
+  - A rod burst beside a player.
+  - Packet loss: hits use the reliable control channel, but the transport has no loss setting to test it with.
+  - A frozen remote Link shows glints, not the white body.
+  [Verification](testing/pvp.md#pvp-follow-up-2)
+- **Harness** (`build/m28-bombs/`):
+  - `pvp_duo.py` gains `N=3` (`THIRD_SAVE`, `t:` steps, `hp` prints `health2`) and `rodoff:<m>`.
+  - `spark_solo.py <keys...>` places effect keys in front of a single Link, using `DX`/`DZ`.
+  - The fixture's `fx place <key> [dx dy dz]` plays a key on Link at an offset with `place_effect`.
+
+## PvP follow-up: head-height arrow hits, frozen glints, more checks (committed `5ecc7fe`, Linux)
 
 - Builds on the second stage (committed `d5304ec`). Protocol 30 and gamelib `c2b91839676cfd89` are unchanged.
 - **Head-height arrow hits.** The remote Link's own collider stops an arrow above our body capsule, about 2 m over

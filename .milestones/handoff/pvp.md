@@ -121,3 +121,13 @@ Splash, elemental blades, armor, attacker feedback and rod ownership (protocol 3
 - `show_pvp_element` for ice: the placed `Chemical_IceMagic` burst, then `Frozen` held in `pvp.shown` for
   `pvp_effect_ns`, the same way as fire and shock. Each shown element logs one line.
   [Verification](../testing/pvp.md#pvp-follow-up)
+
+
+## PvP follow-up 2
+
+- `HIT_STOP_SCALE` is 0.2 (`runtime/hle/framepace.c`) and `pvp_hit_stop_ns` is 100 ms. A near-zero step (0.05) drew
+  Death Mountain's plume as a dark star. The comment there records the values tried.
+- `show_pvp_spark` plays `Chemical_Flint`. `Player_GameRom` has it as one of the chemical keys.
+- Rod ownership is unchanged and checked against a placed Wizzrobe. Its `FireRodLv1Fire` bullets come from its
+  `EquipItem1` rod.
+  [Verification](../testing/pvp.md#pvp-follow-up-2)

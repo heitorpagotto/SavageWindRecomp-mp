@@ -46,7 +46,7 @@ uint64_t framepace_game_frame(void);
 // Seconds of simulation in the current game update.
 float framepace_game_step_seconds(void);
 uint64_t framepace_shown_frame(void);  // (the game's frames that were presented: one per present, paused too)
-// A hit stop: the game's clock nearly stops for this long (real time), as a landed melee hit's, and the time is not
+// A hit stop: the game's clock slows to a fifth for this long (real time), as a landed melee hit's, and the time is not
 // paid back. Any thread; a longer one already running is kept.
 void framepace_hit_stop(uint64_t ns);
 

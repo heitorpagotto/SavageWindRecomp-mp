@@ -100,3 +100,28 @@
 - `pvp46`: Fire Rod drawn for 60 s (`rod scan 1, in hand 1` every 5 s, from a temporary log) and a Fire Wizzrobe
   spawned 11 m away. The only rod bullets in range were Link's own, so the Wizzrobe never cast.
 - The four multiplayer test targets pass.
+
+
+## PvP follow-up 2
+
+- Same setup (Linux, protocol 30, client at 3 hearts). 30 FPS unless noted.
+- `spark1` (one peer, `fx place`, 3 m in front of Link): `Chemical_Spark`'s sparks rise high above the point.
+  `Chemical_Flint` bursts at the point. Neither drew a dark star.
+- Dark star:
+  - `pvp51`: the spark was off (a temporary switch) and the scale was 0.05. The star appeared on the plume in the
+    frame after the hit.
+  - `pvp52` (0.3) and `pvp53` (0.15): clean.
+  - `pvp54` (0.2, 100 ms, Flint): clean, sparks on the remote Link. Ratio 0.241–0.246 for three frames, owed 0.
+- `pvp47`: both peers were moved to (-1684, 233, 1388) by the placed Fire Wizzrobe in D-6 (`EquipItem1`
+  `Weapon_Sword_060`). The host was in god mode with a Fire Rod drawn, and a temporary log recorded every rod
+  bullet.
+  - Wizzrobe bullets appeared 14.9, 5.6, 4.0 and 2.8 m from the host's hand.
+  - Two "came at Link" rejections.
+  - One own bullet at 0.8 m hit the client.
+- `pvp48`–`pvp50` (rod beside the client): the bullets flew past and burst about 60 m away, not expired, so the
+  splash went to the real burst point. No player was near it.
+- `pvp55` (`N=3`): the client's Flameblade (`cswing:2`) hit peers 0 and 2, both went 12 → 0, and the host and the
+  third peer each showed `Chemical_Fire` on the other's remote Link.
+- `pvp56` (60 FPS, armored client): "for 1 (5, defense 9)". Hit stop ratio 0.100–0.102 for four frames, interval 1.
+  `pvp57` (60 FPS): Fire Arrow "arrow hit peer 1 for 5 fire", and the client went 12 → 0.
+- The four multiplayer test targets pass.

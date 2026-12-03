@@ -183,7 +183,10 @@ reduces PvP damage, the attacker gets a spark and a swing hit stop, and rod bull
 [Checkpoint](HANDOFF.md#pvp-second-stage-splash-elemental-blades-armor-hit-feedback-rod-ownership-committed-d5304ec-linux)
 PvP follow-up (Linux): head-height arrow hits count as direct again, the remote Link shows ice glints when frozen,
 and the Thunderblade and the Ice and Shock Arrow splashes were checked.
-[Checkpoint](HANDOFF.md#pvp-follow-up-head-height-arrow-hits-frozen-glints-more-checks-uncommitted-linux)
+[Checkpoint](HANDOFF.md#pvp-follow-up-head-height-arrow-hits-frozen-glints-more-checks-committed-5ecc7fe-linux)
+PvP follow-up 2 (Linux): a placed Wizzrobe's bullets are rejected, the hit stop no longer breaks Death Mountain's
+plume, the spark is the flint's, and three peers and 60 FPS were checked.
+[Checkpoint](HANDOFF.md#pvp-follow-up-2-wizzrobe-check-the-dark-star-three-peers-60-fps-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.
