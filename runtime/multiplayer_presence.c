@@ -3888,18 +3888,30 @@ static const uint64_t enemy_lost_ns = UINT64_C(1000000000), enemy_dead_ns = UINT
     enemy_stasis_grace_ns = UINT64_C(1000000000),
     enemy_stasis_limit_ns = UINT64_C(30000000000);
 
+// Each enemy has one owner, the lowest peer that has it loaded: the host owns every enemy it scans, and a client owns
+// one that no lower peer lists. The owner numbers it, publishes its health and applies every peer's hits. The other
+// peers match their own copies to the owner's entry and take its health, so two clients far from the host still share
+// their enemies. A client that finds a lower peer listing an enemy it owns hands it over.
+static const uint64_t enemy_claim_ns = UINT64_C(1500000000);
+
 typedef struct {
     ItemRef ref;
     uint32_t family;
-    uint16_t id;          // host: its number; client: the matched host enemy, zero while unmatched
+    uint16_t id;          // the owner's number for it, zero while unmatched
+    uint8_t authority;    // its owner, while id is set
+    uint64_t unmatched_since;  // when a client's copy lost its match or was first seen without one
+    bool copy;            // spawned here for a peer's spawned enemy: it follows that peer and is never owned here
+    // Its actor, when this world spawned it (a Yiga ambush). While it is owned here, the other peers spawn a copy.
+    char spawn_name[SWMP_ENEMY_ACTION_SIZE];
+    uint64_t spawn_sent_at;
     int32_t health;       // the last health seen here or written
     float pos[3];
     int16_t yaw;
     uint64_t seen_at, died_at, hit_at;
     uint32_t hit_damage;  // health a local hit took, sent once its reaction is known
     uint8_t hit_reaction; // the reaction that hit played, once seen
-    // Host: health a peer's blast took from its copy here. The bomb's owner reports its own count, and the host
-    // applies only what goes beyond this.
+    // The enemy's owner: health a peer's blast took from its copy here. The bomb's owner reports its own count, and
+    // the enemy's owner applies only what goes beyond this.
     uint32_t blast_damage;
     uint64_t blast_at;
     uint8_t death;        // its EnemyDeath slot plus one, while that slot follows the body
@@ -3924,6 +3936,9 @@ typedef struct {
     // Link and follows otherwise, and is never set on a target.
     bool senses_only;
     uint64_t sensed_at;   // Molduga: when it last sensed this game's Link
+    // A Yiga given a remote player as its battle target escapes (Disappear) and is removed, so it fights only this
+    // game's Link: no redirect, alert or notice. Its health, hits and death still sync.
+    bool own_player_only;
 } TrackedEnemy;
 
 typedef struct {
@@ -3934,14 +3949,64 @@ typedef struct {
     ItemRef before[ENEMY_DEATH_ITEMS];
     unsigned before_count;
     bool captured;
-    bool share;           // host: publish them; client: remove them
+    bool share;           // the drops are watched: the enemy was synced
+    bool own;             // its owner died here: publish them; otherwise remove them
 } EnemyDeath;
 
 static TrackedEnemy tracked_enemies[ENEMY_TRACKED];
 static uint64_t enemy_actors[ENEMY_TRACKED];  // this update's actor for each tracked enemy, or zero
 static EnemyDeath enemy_deaths[ENEMY_DEATHS];
 static uint16_t next_enemy_id;
+static uint8_t enemy_local_peer;
 static bool enemies_published;
+
+static bool enemy_owned(const TrackedEnemy *e) {
+    return e->id && e->authority == enemy_local_peer;
+}
+
+// Enemies a peer's world spawns rather than loads from the map: the Yiga's ambushes. The other peers have no copy of
+// their own, so they spawn one where the owner's is and it follows the owner's. The hideout's and the quest's Yiga are
+// placed.
+static bool enemy_spawnable(const char *name) {
+    static const char *const names[] = {
+        "Enemy_Assassin_Junior", "Enemy_Assassin_Junior_Npc_001", "Enemy_Assassin_Junior_Npc_002",
+        "Enemy_Assassin_Middle", "Enemy_Assassin_Senior", "Enemy_Assassin_Shooter_Junior",
+    };
+    for (unsigned i = 0; i < sizeof names / sizeof *names; i++)
+        if (!strcmp(name, names[i])) return true;
+    return false;
+}
+
+// A copy is spawned once the owner's spawn notice has been seen for 1 s without a copy here matching its entry,
+// within 50 m. The notice repeats every 2 s and counts for 5 s. A copy whose owner stops listing it for 2 s is
+// removed.
+enum { ENEMY_SPAWN_NAMES = 8, ENEMY_SPAWNS = 4, ENEMY_SPAWN_TRIES = 3 };
+static const uint64_t enemy_spawn_notice_ns = UINT64_C(2000000000), enemy_spawn_name_ns = UINT64_C(5000000000),
+    enemy_spawn_wait_ns = UINT64_C(1000000000), enemy_spawn_retry_ns = UINT64_C(5000000000),
+    enemy_spawn_gone_ns = UINT64_C(2000000000);
+static const float enemy_spawn_radius = 50.0f, enemy_spawn_pending_radius = 5.0f;
+typedef enum { ENEMY_SPAWN_FREE, ENEMY_SPAWN_REQUESTED, ENEMY_SPAWN_LIVE } EnemySpawnState;
+typedef struct {
+    uint8_t owner;
+    uint16_t id;
+    uint32_t family;
+    char name[SWMP_ENEMY_ACTION_SIZE];
+    uint64_t first_at, at, tried_at;  // first and last notice, last spawn
+    uint8_t tries;
+} EnemySpawnName;
+typedef struct {
+    EnemySpawnState state;
+    uint8_t owner;
+    uint16_t id;
+    uint32_t family;
+    float pos[3];
+    uint64_t deadline, missing_since;
+} EnemySpawn;
+static struct {
+    uint64_t storage;  // one actor slot per spawn
+    EnemySpawnName names[ENEMY_SPAWN_NAMES];
+    EnemySpawn spawns[ENEMY_SPAWNS];
+} enemy_spawns;
 // Host: its Blood Moons this session, and whether its Blood Moon cutscene (Demo011_0) is playing.
 // Client: the host's count last seen, once known.
 static uint8_t blood_moons;
@@ -4009,7 +4074,9 @@ RT_ON_RESET(multiplayer_enemies_reset) {
     memset(tracked_enemies, 0, sizeof tracked_enemies);
     memset(enemy_actors, 0, sizeof enemy_actors);
     memset(enemy_deaths, 0, sizeof enemy_deaths);
+    memset(&enemy_spawns, 0, sizeof enemy_spawns);
     next_enemy_id = 0;
+    enemy_local_peer = 0;
     enemies_published = false;
     blood_moons = 0;
     blood_moon_playing = blood_moons_known = false;
@@ -4061,7 +4128,7 @@ typedef struct {
     unsigned remote_count;
     ItemRef keep[SWMP_GEAR_SLOTS + 1];  // Link's equipment and the actor in his hands
     float origin[3];
-    bool host, drops;
+    bool drops;
 } EnemyScan;
 
 static float distance_sq3(const float a[3], const float b[3]) {
@@ -4076,7 +4143,7 @@ static void actor_position(uint64_t actor, float pos[3]) {
     pos[2] = *(const float *)(uintptr_t)(actor + 0x398 + 44);
 }
 
-// A drop from an enemy that died nearby: the host shares it, a client removes its own copy.
+// A drop from an enemy that died nearby: its owner shares it, the other peers remove their own copy.
 static void scan_drop(EnemyScan *scan, uint64_t actor, const char *name) {
     bool weapon = !strncmp(name, "Weapon_", 7);
     if ((strncmp(name, "Item_", 5) && !weapon) || !swmp_romfs_gear_model(swmp_item_identity(name))) return;
@@ -4100,7 +4167,7 @@ static void scan_drop(EnemyScan *scan, uint64_t actor, const char *name) {
         }
         // The enemy's own weapon was already there.
         if (before && !(weapon && d <= enemy_weapon_radius * enemy_weapon_radius)) continue;
-        if (scan->host) {
+        if (death->own) {
             LocalItem *item = observe_item(ref, scan->now, false, false);
             if (item && !item->pose.model) LOG("[multiplayer] sharing enemy drop %s\n", name);
         } else {
@@ -4136,11 +4203,9 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
         if (!free_slot || health <= 0 || !family || !animation_controller(actor, scan->heap_size)) return;
         e = free_slot;
         *e = (TrackedEnemy){.ref = ref, .family = family, .health = health,
-                            .senses_only = !strncmp(name, "Enemy_Sandworm", 14)};
-        if (scan->host) {
-            if (!++next_enemy_id) ++next_enemy_id;
-            e->id = next_enemy_id;
-        }
+                            .senses_only = !strncmp(name, "Enemy_Sandworm", 14),
+                            .own_player_only = !strncmp(name, "Enemy_Assassin_", 15)};
+        if (enemy_spawnable(name)) snprintf(e->spawn_name, sizeof e->spawn_name, "%s", name);
     }
     float matrix[12];
     memcpy(matrix, (const void *)(uintptr_t)(actor + 0x398), sizeof matrix);
@@ -4152,10 +4217,10 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
     enemy_actors[index] = actor;
 }
 
-static TrackedEnemy *enemy_by_id(uint16_t id, uint32_t family, uint64_t *actor) {
+static TrackedEnemy *enemy_by_id(uint8_t owner, uint16_t id, uint32_t family, uint64_t *actor) {
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         TrackedEnemy *e = &tracked_enemies[i];
-        if (e->ref.unit && e->id == id && e->family == family && enemy_actors[i]) {
+        if (e->ref.unit && e->id == id && e->authority == owner && e->family == family && enemy_actors[i]) {
             *actor = enemy_actors[i];
             return e;
         }
@@ -4373,7 +4438,7 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         TrackedEnemy *e = &tracked_enemies[i];
         uint8_t target = 0;
-        if (e->ref.unit && enemy_actors[i] && e->health > 0 && !e->senses_only) {
+        if (e->ref.unit && enemy_actors[i] && e->health > 0 && !e->senses_only && !e->own_player_only) {
             // The current target keeps the enemy unless another player is nearer by the margin, so it does not
             // flicker between two.
             float best = sqrtf(distance_sq3(e->pos, origin)) - (e->target_peer ? 0 : enemy_target_margin);
@@ -4426,11 +4491,12 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         }
         if (noticed && !e->noticed_here) LOG("[multiplayer] enemy %u noticed this player\n", e->id);
         if (!noticed) e->action[0] = 0;
-        if (reports && e->id) {
+        if (reports && e->id && !e->own_player_only) {
             bool moved = distance_sq3(e->pos, e->notice_pos) >= enemy_notice_move * enemy_notice_move;
             uint64_t since = now - e->notice_sent_at;
             if (since >= enemy_notice_idle_ns || (moved && since >= enemy_notice_ns)) {
-                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = SWMP_ENEMY_REACTION_NOTICE};
+                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .owner = e->authority,
+                                    .reaction = SWMP_ENEMY_REACTION_NOTICE};
                 for (unsigned axis = 0; axis < 3; axis++) hit.position_mm[axis] = (int32_t)lroundf(e->pos[axis] * 1000);
                 if (swmp_m1_send_enemy_hit(roster->lobby_generation, &hit)) {
                     e->notice_sent_at = now;
@@ -4441,7 +4507,8 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
             uint64_t controller = noticed ? animation_controller(actor, kernel_heap_size()) : 0;
             const char *state = controller ? animation_state(cpu, controller, 0, 0) : NULL;
             if (state && strcmp(state, e->action) && strlen(state) < SWMP_ENEMY_ACTION_SIZE) {
-                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = SWMP_ENEMY_REACTION_ACTION};
+                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .owner = e->authority,
+                                    .reaction = SWMP_ENEMY_REACTION_ACTION};
                 snprintf(hit.action, sizeof hit.action, "%s", state);
                 bool attack = strstr(state, "Attack") != NULL;
                 if (!attack || swmp_m1_send_enemy_hit(roster->lobby_generation, &hit))
@@ -4465,14 +4532,15 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         }
         if (!follow) e->followed_at = 0;
         uint8_t by = e->noticed_by;
-        bool alerted = !e->senses_only && by && now < e->noticed_until && !noticed && proxies[by - 1];
+        bool alerted = !e->senses_only && !e->own_player_only && by && now < e->noticed_until && !noticed &&
+            proxies[by - 1];
         if (alerted != e->alerted)
             LOG("[multiplayer] enemy %u %s for peer %u\n", e->id, alerted ? "alerted" : "no longer alerted", by - 1);
         e->alerted = alerted;
         if (alerted) atomic_store(&enemy_alerted_peer[i], (uint8_t)(by - 1));
         atomic_store(&enemy_alerted[i], alerted ? actor : 0);
         if (e->senses_only) continue;
-        if (by && now < e->noticed_until && !target_valid && proxies[by - 1] &&
+        if (by && now < e->noticed_until && !target_valid && proxies[by - 1] && !e->own_player_only &&
             now - e->notice_set_at >= enemy_notice_retry_ns) {
             if (!e->notice_set_at)
                 LOG("[multiplayer] enemy %u set on peer %u, whose own copy noticed that player\n", e->id, by - 1);
@@ -4534,14 +4602,14 @@ static void set_enemy_health(TrackedEnemy *e, uint64_t actor, int32_t health) {
     e->health = health;
 }
 
-static void note_enemy_death(TrackedEnemy *e, bool share, uint64_t now) {
+static void note_enemy_death(TrackedEnemy *e, bool share, bool own, uint64_t now) {
     unsigned index = 0;
     for (unsigned i = 1; i < ENEMY_DEATHS; i++)
         if (enemy_deaths[i].until < enemy_deaths[index].until) index = i;
     for (unsigned i = 0; i < ENEMY_TRACKED; i++)
         if (tracked_enemies[i].death == index + 1) tracked_enemies[i].death = 0;
     EnemyDeath *slot = &enemy_deaths[index];
-    *slot = (EnemyDeath){.until = now + enemy_drop_ns, .share = share};
+    *slot = (EnemyDeath){.until = now + enemy_drop_ns, .share = share, .own = own};
     memcpy(slot->pos, e->pos, sizeof slot->pos);
     e->death = (uint8_t)(index + 1);
 }
@@ -4634,6 +4702,192 @@ void rt_mp_level_points(void) {
 #endif
 }
 
+// The enemies other peers own that this game can match: the host's table on a client, the clients' own tables on
+// the host. Only an owner in this game's area counts. Lower owners come first, so a copy goes to the lowest.
+static unsigned peer_enemy_entries(const SwmpM1Roster *roster, const SwmpPlayerSnapshot *local, uint64_t now_ms,
+                                   SwmpEnemyState out[SWMP_MAX_PEERS * SWMP_ENEMY_SLOTS]) {
+    unsigned count = 0;
+    for (uint8_t owner = 0; owner < SWMP_MAX_PEERS; owner++) {
+        const SwmpPosition *position = &roster->positions[owner];
+        if (owner == roster->local_peer || !swmp_position_fresh(position, now_ms) ||
+            position->snapshot.area_id != local->area_id) continue;
+        const SwmpHostEnemies *t = roster->host ? &roster->client_enemies[owner] : &roster->enemies;
+        if (!t->received_at || now_ms - t->received_at >= SWMP_POSITION_TIMEOUT_MS) continue;
+        for (unsigned i = 0; i < t->table.count && count < SWMP_MAX_PEERS * SWMP_ENEMY_SLOTS; i++)
+            if (t->table.enemies[i].owner == owner) out[count++] = t->table.enemies[i];
+    }
+    return count;
+}
+
+static const SwmpEnemyState *find_enemy_entry(const SwmpEnemyState *entries, unsigned count, uint8_t owner,
+                                              uint16_t id, uint32_t family) {
+    for (unsigned i = 0; i < count; i++)
+        if (entries[i].owner == owner && entries[i].id == id && entries[i].family == family) return &entries[i];
+    return NULL;
+}
+
+static void entry_position(const SwmpEnemyState *state, float pos[3]) {
+    for (unsigned axis = 0; axis < 3; axis++) pos[axis] = state->position_mm[axis] / 1000.0f;
+}
+
+// A peer's spawn notice: the actor of an enemy its world spawned.
+static void note_enemy_spawn(const SwmpEnemyHit *hit, uint64_t now) {
+    if (hit->owner == enemy_local_peer || !enemy_spawnable(hit->action)) return;
+    unsigned slot = ENEMY_SPAWN_NAMES;
+    for (unsigned i = 0; i < ENEMY_SPAWN_NAMES && slot == ENEMY_SPAWN_NAMES; i++)
+        if (enemy_spawns.names[i].at && enemy_spawns.names[i].owner == hit->owner &&
+            enemy_spawns.names[i].id == hit->id && enemy_spawns.names[i].family == hit->family) slot = i;
+    if (slot == ENEMY_SPAWN_NAMES) {
+        slot = 0;
+        for (unsigned i = 1; i < ENEMY_SPAWN_NAMES; i++)
+            if (enemy_spawns.names[i].at < enemy_spawns.names[slot].at) slot = i;
+        enemy_spawns.names[slot] = (EnemySpawnName){
+            .owner = hit->owner, .id = hit->id, .family = hit->family, .first_at = now};
+        snprintf(enemy_spawns.names[slot].name, sizeof enemy_spawns.names[slot].name, "%s", hit->action);
+        LOG("[multiplayer] peer %u's world spawned enemy %u (%s)\n", hit->owner, hit->id, hit->action);
+    }
+    enemy_spawns.names[slot].at = now;
+}
+
+static void remove_enemy_spawn(Cpu *cpu, unsigned i, bool delete_copy) {
+    uint64_t addr = enemy_spawns.storage + i * SLOT_SIZE;
+    if (enemy_spawns.spawns[i].state == ENEMY_SPAWN_REQUESTED) {
+        release_actor(cpu, addr, false);
+    } else if (enemy_spawns.spawns[i].state == ENEMY_SPAWN_LIVE) {
+        uint64_t actor = resolve(cpu, addr);
+        // A dying copy finishes its death.
+        if (actor && delete_copy && enemy_health(actor, kernel_heap_size()) > 0)
+            call(cpu, g_site.mp_presence_delete, actor, 2, 0);
+        call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+        call(cpu, g_site.actor_index_release, addr + INDEX_OFFSET, 0, 0);
+    }
+    memset(&enemy_spawns.spawns[i], 0, sizeof enemy_spawns.spawns[i]);
+}
+
+static void remove_enemy_spawns(Cpu *cpu) {
+    for (unsigned i = 0; enemy_spawns.storage && i < ENEMY_SPAWNS; i++)
+        if (enemy_spawns.spawns[i].state != ENEMY_SPAWN_FREE) remove_enemy_spawn(cpu, i, true);
+    memset(enemy_spawns.names, 0, sizeof enemy_spawns.names);
+}
+
+// Take each spawned copy once it is created, and mark it among the tracked enemies: it follows the owner's enemy and
+// is never owned here.
+static void poll_enemy_spawns(Cpu *cpu, uint64_t now) {
+    for (unsigned i = 0; enemy_spawns.storage && i < ENEMY_SPAWNS; i++) {
+        EnemySpawn *spawn = &enemy_spawns.spawns[i];
+        uint64_t addr = enemy_spawns.storage + i * SLOT_SIZE;
+        if (spawn->state == ENEMY_SPAWN_FREE) continue;
+        if (spawn->state == ENEMY_SPAWN_REQUESTED) {
+            if (call(cpu, g_site.mp_presence_ready, addr, 0, 0) & 1) {
+                bool kept = retain_actor(cpu, addr);
+                call(cpu, g_site.mp_presence_release, addr, 0, 0);
+                if (!kept) {
+                    LOG("[multiplayer] copy of peer %u's enemy %u was not kept\n", spawn->owner, spawn->id);
+                    memset(spawn, 0, sizeof *spawn);
+                    continue;
+                }
+                spawn->state = ENEMY_SPAWN_LIVE;
+                LOG("[multiplayer] copy of peer %u's enemy %u spawned here\n", spawn->owner, spawn->id);
+            } else if (now >= spawn->deadline || (call(cpu, g_site.mp_presence_failed, addr, 0, 0) & 1)) {
+                LOG("[multiplayer] copy of peer %u's enemy %u failed\n", spawn->owner, spawn->id);
+                remove_enemy_spawn(cpu, i, false);
+                continue;
+            } else {
+                continue;
+            }
+        }
+        uint64_t actor = resolve(cpu, addr);
+        call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+        if (!actor) {
+            call(cpu, g_site.actor_index_release, addr + INDEX_OFFSET, 0, 0);
+            memset(spawn, 0, sizeof *spawn);
+            continue;
+        }
+        for (unsigned t = 0; t < ENEMY_TRACKED; t++) {
+            TrackedEnemy *e = &tracked_enemies[t];
+            if (!e->ref.unit || enemy_actors[t] != actor) continue;
+            e->copy = true;
+            e->id = spawn->id;
+            e->authority = spawn->owner;
+            e->unmatched_since = 0;
+        }
+    }
+}
+
+// Whether a copy may be one requested here that is not taken yet: it is not claimed meanwhile.
+static bool near_pending_spawn(const TrackedEnemy *e) {
+    for (unsigned i = 0; enemy_spawns.storage && i < ENEMY_SPAWNS; i++) {
+        const EnemySpawn *spawn = &enemy_spawns.spawns[i];
+        if (spawn->state == ENEMY_SPAWN_REQUESTED && spawn->family == e->family &&
+            distance_sq3(spawn->pos, e->pos) <= enemy_spawn_pending_radius * enemy_spawn_pending_radius) return true;
+    }
+    return false;
+}
+
+// Spawn a copy of each peer's spawned enemy that has none here, and remove copies whose owner no longer lists them.
+static void update_enemy_spawns(Cpu *cpu, const SwmpEnemyState *entries, unsigned count, const float origin[3],
+                                uint64_t now) {
+    for (unsigned i = 0; enemy_spawns.storage && i < ENEMY_SPAWNS; i++) {
+        EnemySpawn *spawn = &enemy_spawns.spawns[i];
+        if (spawn->state != ENEMY_SPAWN_LIVE) continue;
+        if (find_enemy_entry(entries, count, spawn->owner, spawn->id, spawn->family)) {
+            spawn->missing_since = 0;
+        } else if (!spawn->missing_since) {
+            spawn->missing_since = now;
+        } else if (now - spawn->missing_since >= enemy_spawn_gone_ns) {
+            LOG("[multiplayer] copy of peer %u's enemy %u removed: its owner no longer lists it\n", spawn->owner,
+                spawn->id);
+            remove_enemy_spawn(cpu, i, true);
+        }
+    }
+    uint64_t context = spawn_context();
+    if (!context || framepace_in_event()) return;
+    for (unsigned n = 0; n < ENEMY_SPAWN_NAMES; n++) {
+        EnemySpawnName *name = &enemy_spawns.names[n];
+        if (!name->at) continue;
+        if (now - name->at >= enemy_spawn_name_ns) {
+            memset(name, 0, sizeof *name);
+            continue;
+        }
+        if (now - name->first_at < enemy_spawn_wait_ns || name->tries >= ENEMY_SPAWN_TRIES ||
+            (name->tried_at && now - name->tried_at < enemy_spawn_retry_ns)) continue;
+        const SwmpEnemyState *entry = find_enemy_entry(entries, count, name->owner, name->id, name->family);
+        if (!entry || (entry->flags & SWMP_ENEMY_DEAD)) continue;
+        float pos[3];
+        entry_position(entry, pos);
+        if (distance_sq3(pos, origin) > enemy_spawn_radius * enemy_spawn_radius) continue;
+        bool present = false;
+        for (unsigned t = 0; t < ENEMY_TRACKED && !present; t++)
+            present = tracked_enemies[t].ref.unit && tracked_enemies[t].id == entry->id &&
+                tracked_enemies[t].authority == entry->owner;
+        unsigned free_slot = ENEMY_SPAWNS;
+        for (unsigned i = 0; i < ENEMY_SPAWNS && !present; i++) {
+            const EnemySpawn *spawn = &enemy_spawns.spawns[i];
+            if (spawn->state == ENEMY_SPAWN_FREE) {
+                if (free_slot == ENEMY_SPAWNS) free_slot = i;
+            } else if (spawn->owner == entry->owner && spawn->id == entry->id) {
+                present = true;
+            }
+        }
+        if (present || free_slot == ENEMY_SPAWNS) continue;
+        if (!enemy_spawns.storage) enemy_spawns.storage = actor_slots_alloc();
+        if (!enemy_spawns.storage) return;
+        Pose pose = {.yaw = entry->yaw * (pi / 32768.0f)};
+        memcpy(pose.position, pos, sizeof pose.position);
+        uint64_t addr = enemy_spawns.storage + free_slot * SLOT_SIZE;
+        bool requested = request_actor(cpu, addr, context, &pose, name->name, 0);
+        name->tried_at = now;
+        name->tries++;
+        LOG("[multiplayer] spawning a copy of peer %u's enemy %u (%s) at %.1f, %.1f, %.1f%s\n", entry->owner,
+            entry->id, name->name, pos[0], pos[1], pos[2], requested ? "" : " rejected");
+        if (!requested) continue;
+        EnemySpawn *spawn = &enemy_spawns.spawns[free_slot];
+        *spawn = (EnemySpawn){.state = ENEMY_SPAWN_REQUESTED, .owner = entry->owner, .id = entry->id,
+                                      .family = entry->family, .deadline = now + request_ns};
+        memcpy(spawn->pos, pos, sizeof spawn->pos);
+    }
+}
+
 static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_GEAR_SLOTS],
                            const SwmpM1Roster *roster, const SwmpPlayerSnapshot *local, uint64_t now, bool reset) {
     bool host = roster->host;
@@ -4641,7 +4895,9 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         !strcmp(g_game_version, "1.9.0");
     SwmpEnemyHit hits[SWMP_ENEMY_HIT_QUEUE];
     unsigned hit_count = swmp_m1_take_enemy_hits(roster->lobby_generation, hits);
+    enemy_local_peer = roster->local_peer;
     if (reset || !enabled) {
+        remove_enemy_spawns(cpu);
         clear_enemy_redirects();
         memset(tracked_enemies, 0, sizeof tracked_enemies);
         memset(enemy_deaths, 0, sizeof enemy_deaths);
@@ -4655,7 +4911,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     if (framepace_paused()) return;
     uint64_t heap_size = kernel_heap_size(), now_ms = now / UINT64_C(1000000);
 
-    EnemyScan scan = {.cpu = cpu, .now = now, .heap_size = heap_size, .host = host};
+    EnemyScan scan = {.cpu = cpu, .now = now, .heap_size = heap_size};
     memcpy(scan.keep, equipped, SWMP_GEAR_SLOTS * sizeof *equipped);
     scan.keep[SWMP_GEAR_SLOTS] = item_ref(LD64(player + 0x88), heap_size);
     for (unsigned axis = 0; axis < 3; axis++) scan.origin[axis] = local->position_mm[axis] / 1000.0f;
@@ -4674,10 +4930,10 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     memset(enemy_actors, 0, sizeof enemy_actors);
     each_actor(player, heap_size, scan_enemy, &scan);
     for (unsigned i = 0; i < ENEMY_DEATHS; i++) enemy_deaths[i].captured = true;
+    poll_enemy_spawns(cpu, now);
 
     const SwmpHostEnemies *table = &roster->enemies;
     bool table_recent = !host && table->received_at && now_ms - table->received_at < SWMP_POSITION_TIMEOUT_MS;
-    bool table_fresh = table_recent && table->table.area_id == local->area_id;
     if (host) {
         // The native midnight Blood Moon and the one the game starts itself when its memory runs low both play
         // Demo011_0.
@@ -4717,12 +4973,12 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             uint32_t damage = (uint32_t)(e->health - health);
             e->health = health;
             if (near_remote_blast(e->pos, now)) {
-                if (host) {
+                if (enemy_owned(e)) {
                     if (now - e->blast_at >= enemy_blast_ns) e->blast_damage = 0;
                     e->blast_damage += damage;
                     e->blast_at = now;
                 }
-            } else if (host || e->id) {
+            } else if (e->id) {
                 e->hit_damage += damage;
                 if (!e->hit_at) e->hit_at = now;
             }
@@ -4743,18 +4999,18 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
                 e->stasis_remote_at = now;
                 LOG("[multiplayer] enemy %u released after a peer's Stasis timed out\n", e->id);
             }
-        } else if (stopped != e->stasis_here && (host || e->id) && !framepace_in_event() &&
+        } else if (stopped != e->stasis_here && e->id && !framepace_in_event() &&
                    (!e->stasis_remote_at || now - e->stasis_remote_at >= enemy_stasis_grace_ns)) {
             // This player's Stasis stopped or released the copy here.
             e->stasis_here = stopped;
-            SwmpEnemyHit hit = {.family = e->family, .id = e->id,
+            SwmpEnemyHit hit = {.family = e->family, .id = e->id, .owner = e->authority,
                                 .reaction = stopped ? SWMP_ENEMY_REACTION_STASIS : SWMP_ENEMY_REACTION_RELEASE};
             if (e->id && swmp_m1_send_enemy_hit(roster->lobby_generation, &hit))
                 LOG("[multiplayer] enemy %u %s by Stasis here\n", e->id, stopped ? "stopped" : "released");
         }
         if (e->hit_at) {
             // Send the hit once the reaction it played is known. Damage from this player's own blast waits a moment
-            // longer: the host's copy of the blast arrives with the bomb's pose, and the host counts its damage
+            // longer: the owner's copy of the blast arrives with the bomb's pose, and the owner counts its damage
             // there against this report.
             uint64_t controller = animation_controller(actor, heap_size);
             const char *state = controller ? animation_state(cpu, controller, 0, 0) : "";
@@ -4766,7 +5022,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             if ((reaction || now - e->hit_at >= enemy_reaction_ns) &&
                 (!own_blast || now - e->hit_at >= enemy_own_blast_ns)) {
                 if (!reaction && e->health > 0) reaction = SWMP_ENEMY_REACTION_SMALL;
-                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .reaction = reaction,
+                SwmpEnemyHit hit = {.family = e->family, .id = e->id, .owner = e->authority, .reaction = reaction,
                                     .damage = (uint16_t)(e->hit_damage > UINT16_MAX ? UINT16_MAX : e->hit_damage)};
                 if (e->id && hit.damage && swmp_m1_send_enemy_hit(roster->lobby_generation, &hit))
                     LOG("[multiplayer] enemy %u hit here for %u (reaction %u, health %d)\n", e->id, hit.damage,
@@ -4778,17 +5034,21 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         }
         if (e->health <= 0 && !e->died_at) {
             e->died_at = now;
-            note_enemy_death(e, host || e->id, now);
+            note_enemy_death(e, e->id != 0, enemy_owned(e), now);
             LOG("[multiplayer] enemy %u died here\n", e->id);
         }
     }
 
-    // A client's hit on the host, or a hit the host applied.
+    // Another peer's hit, notice, Stasis or spawn.
     for (unsigned k = 0; k < hit_count; k++) {
-        uint64_t actor;
-        TrackedEnemy *e = enemy_by_id(hits[k].id, hits[k].family, &actor);
-        if (!e || e->health <= 0) continue;
         uint8_t reaction = hits[k].reaction;
+        if (reaction == SWMP_ENEMY_REACTION_SPAWN) {
+            note_enemy_spawn(&hits[k], now);
+            continue;
+        }
+        uint64_t actor;
+        TrackedEnemy *e = enemy_by_id(hits[k].owner, hits[k].id, hits[k].family, &actor);
+        if (!e || e->health <= 0) continue;
         if (reaction == SWMP_ENEMY_REACTION_NOTICE) {
             // A Molduga follows the lowest peer whose copy hunts its own player: another peer's report replaces
             // the leader's only once the leader's are old.
@@ -4839,96 +5099,155 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             continue;
         }
         uint32_t damage = hits[k].damage;
-        if (host && e->blast_damage && now - e->blast_at < enemy_blast_ns) {
+        bool owned = enemy_owned(e);
+        if (owned && e->blast_damage && now - e->blast_at < enemy_blast_ns) {
             // A peer's blast took health from the copy here too. Count it once.
             uint32_t absorbed = damage < e->blast_damage ? damage : e->blast_damage;
             e->blast_damage -= absorbed;
             damage -= absorbed;
         }
-        if (host) set_enemy_health(e, actor, e->health - (int32_t)damage);
+        if (owned) set_enemy_health(e, actor, e->health - (int32_t)damage);
         if (e->health > 0 && !enemy_stopped(actor)) play_enemy_reaction(cpu, actor, reaction);
         LOG("[multiplayer] enemy %u hit by peer %u for %u (health %d)\n", e->id, hits[k].attacker, hits[k].damage,
             e->health);
     }
     update_enemy_targets(cpu, player, scan.origin, roster, now);
 
-    if (host) {
-        // The table holds the nearest enemies, and a dead one for a few seconds so every copy dies.
-        SwmpEnemyTable out = {.area_id = local->area_id, .blood_moon_milli = SWMP_BLOOD_MOON_UNKNOWN,
-                              .blood_moons = blood_moons};
-        float blood_moon;
-        if (world_blood_moon_read(&blood_moon)) out.blood_moon_milli = (uint32_t)lroundf(blood_moon * 1000);
-        float distance[SWMP_ENEMY_SLOTS];
-        for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
-            const TrackedEnemy *e = &tracked_enemies[i];
-            if (!e->ref.unit || !enemy_actors[i] || (e->died_at && now - e->died_at >= enemy_dead_ns)) continue;
-            float d = distance_sq3(e->pos, scan.origin);
-            unsigned at = out.count < SWMP_ENEMY_SLOTS ? out.count++ : SWMP_ENEMY_SLOTS;
-            if (at == SWMP_ENEMY_SLOTS) {
-                unsigned far = 0;
-                for (unsigned j = 1; j < SWMP_ENEMY_SLOTS; j++) if (distance[j] > distance[far]) far = j;
-                if (distance[far] <= d) continue;
-                at = far;
-            }
-            distance[at] = d;
-            SwmpEnemyState *state = &out.enemies[at];
-            *state = (SwmpEnemyState){.id = e->id, .family = e->family, .yaw = e->yaw,
-                                      .health = (uint16_t)(e->health > 0 ? e->health : 0),
-                                      .flags = e->health <= 0 ? SWMP_ENEMY_DEAD : 0};
-            for (unsigned axis = 0; axis < 3; axis++) state->position_mm[axis] = (int32_t)lroundf(e->pos[axis] * 1000);
-        }
-        swmp_m1_publish_enemies(roster->lobby_generation, &out);
-        enemies_published = true;
-        return;
-    }
-
-    // Client: drop matches the host no longer lists, match new copies, then take the host's health.
+    // Copies of the enemies other peers own. A match the owner no longer lists is dropped, so the copy can be matched
+    // again or owned here.
+    SwmpEnemyState entries[SWMP_MAX_PEERS * SWMP_ENEMY_SLOTS];
+    unsigned entry_count = peer_enemy_entries(roster, local, now_ms, entries);
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         TrackedEnemy *e = &tracked_enemies[i];
-        if (!e->ref.unit || !e->id) continue;
-        bool listed = false;
-        for (unsigned j = 0; table_fresh && j < table->table.count && !listed; j++)
-            listed = table->table.enemies[j].id == e->id && table->table.enemies[j].family == e->family;
-        if (!listed) e->id = 0;
+        if (!e->ref.unit || !e->id || enemy_owned(e) ||
+            find_enemy_entry(entries, entry_count, e->authority, e->id, e->family)) continue;
+        e->id = 0;
+        e->unmatched_since = now;
     }
-    for (unsigned j = 0; table_fresh && j < table->table.count; j++) {
-        const SwmpEnemyState *state = &table->table.enemies[j];
+    for (unsigned j = 0; j < entry_count; j++) {
+        const SwmpEnemyState *state = &entries[j];
         TrackedEnemy *match = NULL;
         unsigned match_index = 0;
         float best = enemy_match_radius * enemy_match_radius;
         bool taken = false;
         float pos[3];
-        for (unsigned axis = 0; axis < 3; axis++) pos[axis] = state->position_mm[axis] / 1000.0f;
+        entry_position(state, pos);
         for (unsigned i = 0; i < ENEMY_TRACKED && !taken; i++) {
             TrackedEnemy *e = &tracked_enemies[i];
             if (!e->ref.unit || !enemy_actors[i]) continue;
-            if (e->id == state->id) {
+            if (e->id == state->id && e->authority == state->owner) {
                 taken = true;
                 match = e;
                 match_index = i;
                 break;
             }
-            if (e->id || e->family != state->family || e->health <= 0 || (state->flags & SWMP_ENEMY_DEAD)) continue;
+            // Only a lower peer's enemy is followed: a higher peer hands its own over to this one's. A copy spawned
+            // for a peer's spawned enemy follows that peer whoever it is, and is already matched.
+            bool free_copy = state->owner < roster->local_peer && (!e->id || enemy_owned(e));
+            if (!free_copy || e->family != state->family || e->health <= 0 || (state->flags & SWMP_ENEMY_DEAD))
+                continue;
             float d = distance_sq3(e->pos, pos);
             if (d <= best) best = d, match = e, match_index = i;
         }
         if (!match) continue;
         if (!taken) {
+            if (enemy_owned(match)) {
+                // The lower peer runs it now. The health it lost here goes with it.
+                LOG("[multiplayer] enemy %u handed over to peer %u's enemy %u (%.1f m apart)\n", match->id,
+                    state->owner, state->id, sqrtf(best));
+                if (match->health > 0 && match->health < state->health) {
+                    SwmpEnemyHit hit = {.family = state->family, .id = state->id, .owner = state->owner,
+                                        .damage = (uint16_t)(state->health - match->health),
+                                        .reaction = SWMP_ENEMY_REACTION_NONE};
+                    swmp_m1_send_enemy_hit(roster->lobby_generation, &hit);
+                }
+            } else {
+                LOG("[multiplayer] enemy %u of peer %u matched (%.1f m apart)\n", state->id, state->owner,
+                    sqrtf(best));
+            }
             match->id = state->id;
-            LOG("[multiplayer] enemy %u matched (%.1f m apart)\n", state->id, sqrtf(best));
+            match->authority = state->owner;
+            match->unmatched_since = 0;
         }
         uint64_t actor = enemy_actors[match_index];
         int32_t health = state->flags & SWMP_ENEMY_DEAD ? 0 : state->health;
-        // A hit here may not have reached the host yet. Never raise the health.
+        // A hit here may not have reached the owner yet. Never raise the health.
         if (health < match->health && match->health > 0) {
             set_enemy_health(match, actor, health);
             if (health <= 0) {
                 match->died_at = now;
-                note_enemy_death(match, true, now);
-                LOG("[multiplayer] enemy %u died on the host\n", match->id);
+                note_enemy_death(match, true, false, now);
+                LOG("[multiplayer] enemy %u died on peer %u\n", match->id, state->owner);
             }
         }
     }
+    // A copy no lower peer lists is owned here: at once on the host, and after a moment on a client, whose table
+    // from the host may not list it yet. A higher peer that owns it too hands it over once it sees this one's.
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
+        TrackedEnemy *e = &tracked_enemies[i];
+        if (!e->ref.unit || !enemy_actors[i] || e->id || e->copy || e->health <= 0) continue;
+        if (!e->unmatched_since) e->unmatched_since = now;
+        if ((!host && now - e->unmatched_since < enemy_claim_ns) || near_pending_spawn(e)) continue;
+        if (!++next_enemy_id) ++next_enemy_id;
+        e->id = next_enemy_id;
+        e->authority = roster->local_peer;
+        e->unmatched_since = 0;
+        if (!host) LOG("[multiplayer] enemy %u owned here\n", e->id);
+    }
+    update_enemy_spawns(cpu, entries, entry_count, scan.origin, now);
+
+    // The enemies owned here, nearest first, with a dead one for a few seconds so every copy dies. The host's table
+    // also carries its Blood Moons.
+    SwmpEnemyTable out = {.area_id = local->area_id, .blood_moon_milli = SWMP_BLOOD_MOON_UNKNOWN};
+    if (host) {
+        out.blood_moons = blood_moons;
+        float blood_moon;
+        if (world_blood_moon_read(&blood_moon)) out.blood_moon_milli = (uint32_t)lroundf(blood_moon * 1000);
+    }
+    float distance[SWMP_ENEMY_SLOTS];
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
+        TrackedEnemy *e = &tracked_enemies[i];
+        if (!e->ref.unit || !enemy_actors[i] || !enemy_owned(e) || (e->died_at && now - e->died_at >= enemy_dead_ns))
+            continue;
+        // A spawned enemy's actor goes to the other peers, which spawn a copy of it.
+        if (e->spawn_name[0] && e->health > 0 && (!e->spawn_sent_at || now - e->spawn_sent_at >= enemy_spawn_notice_ns)) {
+            SwmpEnemyHit hit = {.family = e->family, .id = e->id, .owner = e->authority,
+                                .reaction = SWMP_ENEMY_REACTION_SPAWN};
+            for (unsigned axis = 0; axis < 3; axis++) hit.position_mm[axis] = (int32_t)lroundf(e->pos[axis] * 1000);
+            snprintf(hit.action, sizeof hit.action, "%s", e->spawn_name);
+            if (swmp_m1_send_enemy_hit(roster->lobby_generation, &hit)) {
+                if (!e->spawn_sent_at) LOG("[multiplayer] enemy %u was spawned here (%s)\n", e->id, e->spawn_name);
+                e->spawn_sent_at = now;
+            }
+        }
+        float d = distance_sq3(e->pos, scan.origin);
+        unsigned at = out.count;
+        if (out.count == SWMP_ENEMY_SLOTS) {
+            at = 0;
+            for (unsigned j = 1; j < SWMP_ENEMY_SLOTS; j++) if (distance[j] > distance[at]) at = j;
+            if (distance[at] <= d) continue;
+        } else {
+            out.count++;
+        }
+        distance[at] = d;
+        SwmpEnemyState *state = &out.enemies[at];
+        *state = (SwmpEnemyState){.id = e->id, .owner = e->authority, .family = e->family, .yaw = e->yaw,
+                                  .health = (uint16_t)(e->health > 0 ? e->health : 0),
+                                  .flags = e->health <= 0 ? SWMP_ENEMY_DEAD : 0};
+        for (unsigned axis = 0; axis < 3; axis++) state->position_mm[axis] = (int32_t)lroundf(e->pos[axis] * 1000);
+    }
+    // Nearest first: the host keeps its nearest when it makes room for its clients' enemies.
+    for (unsigned i = 1; i < out.count; i++)
+        for (unsigned j = i; j > 0 && distance[j] < distance[j - 1]; j--) {
+            SwmpEnemyState state = out.enemies[j];
+            out.enemies[j] = out.enemies[j - 1];
+            out.enemies[j - 1] = state;
+            float d = distance[j];
+            distance[j] = distance[j - 1];
+            distance[j - 1] = d;
+        }
+    swmp_m1_publish_enemies(roster->lobby_generation, &out);
+    enemies_published = true;
 }
 
 

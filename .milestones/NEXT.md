@@ -30,6 +30,13 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Enemy sync follow-up
 
+- Every enemy has an owner, and peers spawn a copy of a peer's ambush Yiga (protocol 32). Still open:
+  - Check a real Yiga ambush and three peers in a real session.
+  - An enemy killed while the host was away stays alive in the host's world, out of the clients' sight. Matching
+    and handover by placement instead of family and position would fix that and the wrong camp pairings.
+  - Yiga don't follow position (they fight their own player only).
+  [Checkpoint](handoff/enemies.md#enemy-owners-and-spawned-yiga)
+
 - Enemy ranks follow the host (protocol 31, `mp_level_points`). Check them with three peers, and check enemy weapon
   modifiers.
 
@@ -37,7 +44,7 @@ Appearance. The owner will validate Linux manually and report issues.
   replay its attacks. Molduga follows the lowest peer whose copy hunts (third to sixth stages, protocol 28). Still
   open:
   - Molduga: a follower can lunge at its own player once the leader's hunt ends (`mold12`). The host's 80 m scan
-    radius drops a Molduga that knocked the host far away, and it comes back with a new ID.
+    radius drops a Molduga that knocked the host far away (a client may own it now; not rechecked).
   - Stone Taluses stay asleep for a remote player (`et23`). Find their wake-up path, and check Hinox.
   - Look at the follow slide and the replayed attacks by eye. Attacks more than 6 m from the leader aren't replayed
     (`lyn4`).

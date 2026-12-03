@@ -1070,8 +1070,15 @@ static void enemy_test(void) {
     data[second + 1] = 1;  // a repeated ID
     data[second] = 0;
     CHECK(!swmp_enemy_table_decode(&out, data, size));
+    data[second + 23] = 2;  // the same ID from another owner
+    CHECK(swmp_enemy_table_decode(&out, data, size) && out.enemies[1].owner == 2 && out.enemies[1].id == 1);
+    data[second + 23] = SWMP_MAX_PEERS;  // no such peer
+    CHECK(!swmp_enemy_table_decode(&out, data, size));
     in.enemies[1].id = 1;
     CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
+    in.enemies[1].owner = 3;
+    CHECK(swmp_enemy_table_encode(data, sizeof data, &in));
+    in.enemies[1].owner = 0;
     in.enemies[1].id = 0;
     CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
     in.enemies[1].id = 9;
@@ -1081,7 +1088,7 @@ static void enemy_test(void) {
     CHECK(!swmp_enemy_table_encode(data, size - 1, &in));
 
     SwmpControl hit = {.enemy_hit = {.family = 0x80001234u, .id = 1, .damage = 5,
-                                     .reaction = SWMP_ENEMY_REACTION_BLOWN, .attacker = 2,
+                                     .reaction = SWMP_ENEMY_REACTION_BLOWN, .attacker = 2, .owner = 1,
                                      .position_mm = {-1030500, 120250, 1814000}}};
     uint8_t control[SWMP_CONTROL_MAX_SIZE];
     SwmpControl back;
@@ -1089,9 +1096,13 @@ static void enemy_test(void) {
     CHECK(size == SWMP_ENEMY_HIT_SIZE);
     CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
     CHECK(back.enemy_hit.family == 0x80001234u && back.enemy_hit.id == 1 && back.enemy_hit.damage == 5);
-    CHECK(back.enemy_hit.reaction == SWMP_ENEMY_REACTION_BLOWN && back.enemy_hit.attacker == 2);
+    CHECK(back.enemy_hit.reaction == SWMP_ENEMY_REACTION_BLOWN && back.enemy_hit.attacker == 2 &&
+          back.enemy_hit.owner == 1);
     CHECK(back.enemy_hit.position_mm[0] == -1030500 && back.enemy_hit.position_mm[1] == 120250 &&
           back.enemy_hit.position_mm[2] == 1814000);
+    control[10] = SWMP_MAX_PEERS;  // no such owner
+    CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size));
+    control[10] = 1;
     control[8] = SWMP_ENEMY_REACTION_COUNT;
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size));
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_REQUEST, control, size - 1));
@@ -1114,15 +1125,26 @@ static void enemy_test(void) {
     CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
     CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
     CHECK(back.enemy_hit.reaction == SWMP_ENEMY_REACTION_ACTION && !strcmp(back.enemy_hit.action, "AttackSwordNear1"));
-    control[22 + SWMP_ENEMY_ACTION_SIZE - 1] = 'x';  // not terminated
-    for (unsigned i = 22 + 16; i < 22 + SWMP_ENEMY_ACTION_SIZE; i++) control[i] = 'x';
+    control[23 + SWMP_ENEMY_ACTION_SIZE - 1] = 'x';  // not terminated
+    for (unsigned i = 23 + 16; i < 23 + SWMP_ENEMY_ACTION_SIZE; i++) control[i] = 'x';
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
-    control[22] = ' ';
-    control[22 + SWMP_ENEMY_ACTION_SIZE - 1] = 0;
+    control[23] = ' ';
+    control[23 + SWMP_ENEMY_ACTION_SIZE - 1] = 0;
     CHECK(!swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));  // not printable
     hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_NOTICE;
     CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    // A spawn names the actor, without damage, and only its owner sends it.
+    hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_SPAWN;
+    snprintf(hit.enemy_hit.action, sizeof hit.enemy_hit.action, "Enemy_Assassin_Shooter_Junior");
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    hit.enemy_hit.attacker = 1;
+    CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
+    CHECK(back.enemy_hit.reaction == SWMP_ENEMY_REACTION_SPAWN && back.enemy_hit.owner == 1 &&
+          !strcmp(back.enemy_hit.action, "Enemy_Assassin_Shooter_Junior"));
     memset(hit.enemy_hit.action, 0, sizeof hit.enemy_hit.action);
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    hit.enemy_hit.attacker = 2;
     hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_BLOWN;
     hit.enemy_hit.damage = 5;
 
@@ -1162,15 +1184,47 @@ static void enemy_test(void) {
     for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 0);
     CHECK(swmp_session_peer_count(&lobbies[2].session) == 3);
     in.count = 2;
-    swmp_lobby_send_enemies(&lobbies[1], &in, 10);  // only the host publishes a table
+    swmp_lobby_send_enemies(&lobbies[1], &in, 10);  // a client sends only the enemies it owns
+    swmp_lobby_poll(host, 10);
+    CHECK(!host->client_enemies[1].received_at);
     swmp_lobby_send_enemies(host, &in, 10);
     for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 11);
     CHECK(lobbies[1].enemies.received_at == 11 && lobbies[2].enemies.table.count == 2);
     CHECK(lobbies[2].enemies.table.enemies[0].health == 72);
     CHECK(!host->enemies.received_at);
+    // A client's own enemies reach the host, which sends them on to every client with its own.
+    SwmpEnemyTable own = {.area_id = 9, .blood_moon_milli = SWMP_BLOOD_MOON_UNKNOWN, .count = 1};
+    own.enemies[0] = (SwmpEnemyState){.id = 1, .owner = 2, .family = 0x80001234u, .position_mm = {5000, 0, 5000},
+                                      .health = 13};
+    swmp_lobby_send_enemies(&lobbies[2], &own, 11);
+    swmp_lobby_poll(host, 12);
+    CHECK(host->client_enemies[2].received_at == 12 && host->client_enemies[2].table.count == 1);
+    CHECK(host->client_enemies[2].table.enemies[0].owner == 2 && host->client_enemies[2].table.enemies[0].health == 13);
+    CHECK(!lobbies[1].client_enemies[2].received_at);  // a client's table goes only to the host
+    swmp_lobby_send_enemies(host, &in, 111);
+    swmp_lobby_poll(&lobbies[1], 112);
+    CHECK(lobbies[1].enemies.table.count == 3 && lobbies[1].enemies.table.area_id == 7);
+    CHECK(lobbies[1].enemies.table.enemies[2].owner == 2 && lobbies[1].enemies.table.enemies[2].id == 1 &&
+          lobbies[1].enemies.table.enemies[2].health == 13);
+    // A full table from the host leaves room for its clients' enemies.
+    SwmpEnemyTable full = in;
+    full.count = SWMP_ENEMY_SLOTS;
+    for (unsigned i = 0; i < SWMP_ENEMY_SLOTS; i++)
+        full.enemies[i] = (SwmpEnemyState){.id = (uint16_t)(i + 1), .family = 0x80001234u, .health = 1};
+    swmp_lobby_send_enemies(&lobbies[2], &own, 211);
+    swmp_lobby_poll(host, 211);
+    swmp_lobby_send_enemies(host, &full, 212);
+    swmp_lobby_poll(&lobbies[1], 213);
+    CHECK(lobbies[1].enemies.table.count == SWMP_ENEMY_SLOTS);
+    CHECK(lobbies[1].enemies.table.enemies[SWMP_ENEMY_SLOTS - 1].owner == 2);
+    CHECK(lobbies[1].enemies.table.enemies[SWMP_ENEMY_SLOTS - 2].owner == 0);
+    // A stale client table is not sent on.
+    swmp_lobby_send_enemies(host, &in, 212 + SWMP_POSITION_TIMEOUT_MS);
+    swmp_lobby_poll(&lobbies[1], 213 + SWMP_POSITION_TIMEOUT_MS);
+    CHECK(lobbies[1].enemies.table.count == 2);
     in.enemies[0].health = 60;
-    swmp_lobby_send_enemies(host, &in, 12);  // too soon after the last table
-    swmp_lobby_poll(&lobbies[1], 13);
+    swmp_lobby_send_enemies(host, &in, 213 + SWMP_POSITION_TIMEOUT_MS);  // too soon after the last table
+    swmp_lobby_poll(&lobbies[1], 214 + SWMP_POSITION_TIMEOUT_MS);
     CHECK(lobbies[1].enemies.table.enemies[0].health == 72);
 
     CHECK(swmp_lobby_send_enemy_hit(&lobbies[1], &hit.enemy_hit));

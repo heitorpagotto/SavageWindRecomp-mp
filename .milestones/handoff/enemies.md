@@ -1,5 +1,35 @@
 # Enemies
 
+## Enemy owners and spawned Yiga
+
+- **Owners.** `TrackedEnemy.authority` is the peer that runs the enemy while `id` is set (`enemy_owned`).
+  `update_enemies` (`runtime/multiplayer_presence.c`), in order:
+  - `poll_enemy_spawns` takes spawned copies and marks them (`copy`, with the owner's ID).
+  - A follower whose owner no longer lists it is unmatched.
+  - Each visible entry (`peer_enemy_entries`: the host's table on a client, each client's own table on the host,
+    owner in the same area, lower owners first) matches the nearest unmatched or owned copy within 6 m. Only lower
+    owners count. An owned copy that matches is handed over, and a hit with the health difference (reaction NONE)
+    goes to the new owner.
+  - Unmatched copies are claimed: at once on the host, after `enemy_claim_ns` (1.5 s) on a client, never for a copy or
+    near a pending spawn.
+  - Every peer publishes its owned enemies, nearest first, through `swmp_m1_publish_enemies`. Only the host's table
+    carries the Blood Moon fields.
+- **Owner duties.** Only the owner applies a peer's hit (`set_enemy_health`), nets blast damage and shares drops
+  (`EnemyDeath.own`). The others remove theirs.
+- **Lobby.** `swmp_lobby_send_enemies` rejects entries this peer doesn't own. A client sends only to the host, with
+  tick 0. The host's `enemies_packet` keeps a client's table in `client_enemies[peer]` if every entry is that
+  client's, and clears it when the peer leaves. `merge_client_enemies` appends fresh client entries in turn from each
+  client, up to half the slots, after cutting the host's own list.
+- **Spawned Yiga.** `enemy_spawnable` lists the ambush actors. The owner sends `SWMP_ENEMY_REACTION_SPAWN` every 2 s.
+  - Receivers keep 8 names (`note_enemy_spawn`, checked against the same list).
+  - `update_enemy_spawns` spawns into 4 actor slots (`actor_slots_alloc`), with the yaw from the entry.
+  - On ready it retains the index and releases the presence handle. It deletes a live copy (unless it's dying) when
+    its entry has been gone for 2 s, or on reset or leaving.
+- **Yiga targets.** `own_player_only` (any `Enemy_Assassin_`) skips the redirect, the alert and candidate hooks,
+  the notice target and notices or actions. A Yiga whose battle target is a remote proxy goes to `Disappear` and is
+  removed (`yiga2`, `yp1`).
+  [Verification](../testing/enemies.md#enemy-owners-and-spawned-yiga)
+
 
 ## Enemy sync, sixth stage
 

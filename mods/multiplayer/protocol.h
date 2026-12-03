@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 31u
+#define SWMP_PROTOCOL_VERSION 32u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -335,10 +335,12 @@ typedef struct {
 bool swmp_environment_encode(uint8_t out[SWMP_ENVIRONMENT_SIZE], const SwmpEnvironment *environment);
 bool swmp_environment_decode(SwmpEnvironment *environment, const uint8_t data[SWMP_ENVIRONMENT_SIZE]);
 
-// The host's synced enemies, sent on the state channel as SWMP_MSG_ACTOR_HEALTH. Each peer keeps its own
-// native enemies; a client matches its copies to these entries and takes the host's health.
+// Synced enemies, sent on the state channel as SWMP_MSG_ACTOR_HEALTH. Each peer keeps its own native enemies, and
+// each enemy is run by one owner: the lowest peer that has it loaded. A client sends the host the enemies it owns, and
+// the host sends every client its own and the clients' ones. The other peers match their copies to these entries and
+// take the owner's health.
 #define SWMP_ENEMY_SLOTS 32u
-#define SWMP_ENEMY_STATE_SIZE 23u
+#define SWMP_ENEMY_STATE_SIZE 24u
 #define SWMP_ENEMY_TABLE_HEADER_SIZE 10u
 #define SWMP_ENEMY_TABLE_MAX_SIZE (SWMP_ENEMY_TABLE_HEADER_SIZE + SWMP_ENEMY_SLOTS * SWMP_ENEMY_STATE_SIZE)
 // The host's Blood Moon timer is unknown (SwmpEnemyTable.blood_moon_milli).
@@ -347,7 +349,8 @@ bool swmp_environment_decode(SwmpEnvironment *environment, const uint8_t data[SW
 enum { SWMP_ENEMY_DEAD = 1u << 0, SWMP_ENEMY_FLAGS_KNOWN = SWMP_ENEMY_DEAD };
 
 typedef struct {
-    uint16_t id;            // host-assigned, nonzero and unique in a table
+    uint16_t id;            // assigned by the owner, nonzero; (owner, id) is unique in a table
+    uint8_t owner;          // the peer that runs this enemy
     uint32_t family;        // identity of the actor family name, such as Enemy_Bokoblin
     int32_t position_mm[3];
     int16_t yaw;            // signed turn fraction
@@ -380,6 +383,9 @@ typedef enum {
     SWMP_ENEMY_REACTION_RELEASE,
     SWMP_ENEMY_REACTION_NOTICE,  // the attacker's own copy noticed the attacker
     SWMP_ENEMY_REACTION_ACTION,  // the attacker's own copy started an attack (SwmpEnemyHit.action)
+    // The owner's world spawned this enemy (a Yiga ambush), so the other peers have no copy of their own.
+    // SwmpEnemyHit.action names its actor.
+    SWMP_ENEMY_REACTION_SPAWN,
     SWMP_ENEMY_REACTION_COUNT,
 } SwmpEnemyReaction;
 

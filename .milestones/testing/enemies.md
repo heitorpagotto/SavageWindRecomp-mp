@@ -1,5 +1,39 @@
 # Enemies
 
+## Enemy owners and spawned Yiga
+
+- Linux, 30 FPS, god mode, gamelib `7b99c179c62b4d9c`, protocol 32, fixture build. Two or three local peers, so
+  frame rates are noisy.
+- `far1` (`trio_far.sh`): the host stayed at the Plateau start, and the client and third peer went to the bow camp.
+  - Both claimed the four Bokoblins. The third peer handed its four over to the client at 0.0 m.
+  - The third peer's `edmg 1 5` gave "enemy 1 hit by peer 2 for 5 (health 8)" on the client.
+  - The client's `ekill 2` gave "enemy 2 died on peer 1" on the third peer.
+- `far2`, the same with the host arriving later, before peers stopped following higher peers:
+  - The host matched three of the third peer's entries.
+  - The third peer handed its damaged enemy to a different host Bokoblin 6 m away, so the host had two at health 8.
+- `far3`, the same as `far2` after the fix:
+  - The client owned and the third peer followed it.
+  - The client handed over to the host at 0.1, 5.0 and 0.0 m. The host logged "enemy 1 hit by peer 1 for 5
+    (health 8)", and the third peer matched the host's entries.
+  - The Bokoblin the client killed is alive on the host.
+- `yp1` (`yiga_probe.sh`, host alone at (-1436, 1673)): the host's Yiga played `Disappear` and was gone, with no
+  remote target. The slope is the cause. A solo `fx spawn` on the Plateau (`yigasolo1`) fought normally.
+- `yiga2` (`yiga_run.sh`, host spawns, Plateau start):
+  - The client spawned the copy at the host's spot and it followed. The hit and the death synced.
+  - Each copy played `Disappear` once set on the host's proxy and was spawned again (3 tries).
+  - The host's own Yiga did the same when it targeted the client.
+- `yiga3` (host's world) and `yiga4` (client's world), with `own_player_only`: one spawn each. The hit went 72 → 62
+  and the death showed on the other peer. There was no `Disappear`, and the copy stayed in view on the client.
+- `bow2` (`camp_run.sh`, two peers): the client matched all four host enemies, with no claims or handovers.
+- `test-multiplayer` covers:
+  - the owner byte and a bad owner;
+  - one ID from two owners;
+  - a spawn's name and its owner check;
+  - a client's table reaching only the host, and a foreign entry rejected;
+  - the host's merged table, the half-table reserve and a stale client table.
+
+  `-animations`, `-direct`, `-webrtc` and `test_game_sites.py` passed.
+
 
 ## Enemy sync, sixth stage
 

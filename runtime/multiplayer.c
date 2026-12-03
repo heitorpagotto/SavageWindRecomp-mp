@@ -597,6 +597,7 @@ void swmp_m1_update(void) {
         admitted.remotes = swmp_session_remote_roster(&lobby.session);
         admitted.environment = lobby.environment;
         admitted.enemies = lobby.enemies;
+        memcpy(admitted.client_enemies, lobby.client_enemies, sizeof admitted.client_enemies);
         admitted.local_peer = lobby.session.local_peer;
         admitted.host = lobby.session.role == SWMP_ROLE_HOST;
         admitted.pvp = lobby.pvp;

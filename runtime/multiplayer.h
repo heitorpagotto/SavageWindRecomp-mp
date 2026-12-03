@@ -38,6 +38,7 @@ typedef struct {
     SwmpEquipment equipment[SWMP_MAX_PEERS];
     SwmpHostEnvironment environment;
     SwmpHostEnemies enemies;  // client: the host's latest enemy table
+    SwmpHostEnemies client_enemies[SWMP_MAX_PEERS];  // host: each client's table of the enemies it owns
     uint8_t local_peer;
     bool host;
     bool pvp;  // the host's PvP option: players can hurt each other
@@ -83,7 +84,7 @@ void swmp_m1_publish_name_anchors(uint64_t generation, const SwmpNameAnchor anch
 #define SWMP_PICKUP_QUEUE 32u
 bool swmp_m1_send_pickup(uint64_t generation, const SwmpPickup *pickup);
 unsigned swmp_m1_take_pickups(uint64_t generation, SwmpPickup pickups[SWMP_PICKUP_QUEUE]);
-// Host: the enemy table to send (NULL stops it). Any peer: hits to send, and hits received.
+// The table of the enemies this peer owns (NULL stops it). Any peer: hits to send, and hits received.
 #define SWMP_ENEMY_HIT_QUEUE 32u
 void swmp_m1_publish_enemies(uint64_t generation, const SwmpEnemyTable *table);
 // Host: its level sensor's points, or NULL; sent with its position batches while enemies are synced.

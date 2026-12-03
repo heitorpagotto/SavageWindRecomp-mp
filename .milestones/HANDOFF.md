@@ -1,7 +1,69 @@
 # Current multiplayer handoff
 
 
-## Enemy ranks, arrow pickups, glide bank (uncommitted, Linux)
+## Enemy owners and spawned Yiga (uncommitted, Linux)
+
+- **Protocol is now 32.** There's no site change, so the gamelib stays `7b99c179c62b4d9c` and no `make gen` is
+  needed. Rebuild every peer.
+- **Reported:** with three players, two clients together far from the host saw no enemy sync at all. A Yiga that
+  appeared for the host never appeared for the client.
+- **Why.** Only the host published enemies, and clients only matched the host's table. Enemies beyond the host's
+  80 m scan had no ID, so hits, notices, follow and health stayed local. Ambush Yiga are spawned by one world, so the
+  other peers had nothing to match.
+- **Every enemy has an owner** now: the lowest peer that has it loaded.
+  - The host owns everything it scans.
+  - A client owns a copy that no lower peer lists after 1.5 s. It follows only lower peers' entries.
+  - A client that sees a lower peer list an enemy it owns hands it over, and sends the health it lost as a hit.
+  - The owner numbers the enemy, publishes its health and applies every peer's hits. Hits, notices, Stasis and spawn
+    messages carry the owner (`SwmpEnemyHit.owner`), and table entries do too (`SwmpEnemyState.owner`, 24 bytes).
+  - Clients send the host a table of the enemies they own (`SWMP_MSG_ACTOR_HEALTH`, owner checked). The host keeps
+    each one (`client_enemies`) and adds those within 1 s to its own table, with up to half the 32 slots. Entries
+    count only while their owner is in the same area.
+- **Spawned Yiga.** The owner of an `Enemy_Assassin_*` from the ambush list (Junior, Junior_Npc_001/002, Middle,
+  Senior, Shooter_Junior; the hideout and quest ones are excluded) sends its actor name every 2 s
+  (`SWMP_ENEMY_REACTION_SPAWN`, name in `action`, now 40 bytes).
+  - A peer within 50 m with no matching copy spawns one at the owner's spot after 1 s (`request_actor`), and up to
+    3 times in total.
+  - The copy follows the owner's entry for health, hits and death, and is never owned there. It's removed once the
+    owner stops listing it for 2 s.
+- **Yiga fight only their own game's Link.** A Yiga set on a remote Link (redirect, alert or candidate) plays
+  `Disappear`, escapes and is removed. The host's own Yiga did this as soon as it targeted the client (`yiga2`), so
+  this was already broken for every Yiga. They get no redirect, alert or notices now. Their health, hits and death
+  still sync.
+- **Checked on Linux** (30 FPS, god mode, fixture, gamelib `7b99c179c62b4d9c`):
+  - Host away (`far1`, `far3`): the host stayed at the Plateau start, and the client and third peer went to the bow
+    camp (-1432, 1622). The client owned all four. The third peer followed at 0.0 m (in `far1` it handed its own four
+    over). The third peer's `edmg` took 5 on the client (13 → 8), and the client's kill was a death on the third.
+  - Host arrives (`far3`): the client handed the three survivors to the host (0.0, 0.1 and 5.0 m). The damaged one
+    kept health 8 through the handover hit, and the third peer switched to the host's entries.
+    - `far2`, before peers stopped following higher ones: the host followed the third peer, and a later handover
+      went to the wrong Bokoblin.
+  - Yiga (`yiga3`, host's world; `yiga4`, client's world; Plateau start): the other peer spawned one copy, saw it
+    (screenshot `yiga3/client/yiga.png`), took the 10-point hit (72 → 62) and the death. No `Disappear`.
+    - `yiga2`: before Yiga kept their own player, each copy escaped and was spawned again.
+  - Regression (`bow2`, two peers): the client matched all four host enemies with no claims. The host's copies
+    still targeted and followed the client's.
+  - `test-multiplayer` (owner field, the same ID from two owners, spawn round trip, client table to the host, the
+    host's merged and capped table, a stale client table), `-animations`, `-direct`, `-webrtc`,
+    `test_game_sites.py` and `git diff --check`. No crash or fatal line in any run.
+- **Not done or not checked:**
+  - An enemy killed while the host was away is still alive in the host's world. The clients can't see it (`far3`).
+  - Handover and matching are by family and position (6 m), so wandering enemies in a camp can pair wrongly.
+    Matching by placement would fix that.
+  - A real Yiga ambush (only fixture spawns here), Yiga position follow, and other spawned enemies.
+  - Windows, 60 FPS, packet loss. Spawn notices add one control message every 2 s per owned Yiga, and each client
+    sends a table every 100 ms.
+  [Implementation](handoff/enemies.md#enemy-owners-and-spawned-yiga)
+  [Verification](testing/enemies.md#enemy-owners-and-spawned-yiga)
+- **Harness** (`build/m28-bombs/`):
+  - `trio_far.sh` (three peers, the host away; `HIT`, `KILL`, `EXTRA`).
+  - `yiga_run.sh` (`WHO=h|c` spawns `Enemy_Assassin_Junior`, then `edmg` and `ekill`).
+  - `yiga_probe.sh` (polls `anames`; `OX/OZ` place the other peer).
+  - The fixture's `elist` prints owner and copy, `fx edmg <id> <n>` takes health, and id 0 in `edmg`/`ekill` means
+    the `fx spawn` actor.
+  - The Yiga escapes on the slope at (-1436, 1673), so use the Plateau start.
+
+## Enemy ranks, arrow pickups, glide bank (committed `6e347c8`, Linux)
 
 - **Protocol is now 31, and the gamelib changed to `7b99c179c62b4d9c`.** A new site and patch, `mp_level_points`,
   means `make gen`, then rebuild both peers.

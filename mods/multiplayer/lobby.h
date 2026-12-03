@@ -23,7 +23,7 @@ typedef struct {
 
 typedef struct {
     SwmpEnemyTable table;
-    uint64_t received_at;  // zero until the host sends one
+    uint64_t received_at;  // zero until one arrives
 } SwmpHostEnemies;
 
 typedef struct {
@@ -46,6 +46,7 @@ typedef struct {
     SwmpEquipment equipment[SWMP_MAX_PEERS];
     SwmpHostEnvironment environment;
     SwmpHostEnemies enemies;  // client: the host's latest enemy table
+    SwmpHostEnemies client_enemies[SWMP_MAX_PEERS];  // host: each client's latest table of the enemies it owns
     uint64_t next_enemies_at;
     void (*peer_changed)(const char *name, bool joined, uint64_t now_ms);
     void (*pickup_received)(const SwmpPickup *pickup);
@@ -78,9 +79,10 @@ void swmp_lobby_send_state(SwmpLobby *lobby, const SwmpPlayerSnapshot *local,
 void swmp_lobby_send_position(SwmpLobby *lobby, const SwmpPlayerSnapshot *local, uint64_t now_ms);
 bool swmp_position_fresh(const SwmpPosition *position, uint64_t now_ms);
 bool swmp_lobby_send_pickup(SwmpLobby *lobby, const SwmpPickup *pickup, uint64_t now_ms);
-// Host only: the enemy table, at most every SWMP_ENEMY_INTERVAL_MS.
+// The enemies this peer owns, at most every SWMP_ENEMY_INTERVAL_MS. A client sends them to the host. The host sends
+// every client its own, nearest first, with the ones its clients sent within SWMP_POSITION_TIMEOUT_MS.
 void swmp_lobby_send_enemies(SwmpLobby *lobby, const SwmpEnemyTable *table, uint64_t now_ms);
-// A client requests the hit from the host. The host applied it and tells every client but the attacker.
+// A client sends the hit to the host. The host tells every client but the attacker, and the enemy's owner applies it.
 bool swmp_lobby_send_enemy_hit(SwmpLobby *lobby, const SwmpEnemyHit *hit);
 // PvP, while the host allows it: the hit this game found on another player.
 bool swmp_lobby_send_player_hit(SwmpLobby *lobby, const SwmpPlayerHit *hit);

@@ -209,6 +209,7 @@ static bool remove_peer(SwmpLobby *l, uint8_t id, uint64_t now) {
     if (!swmp_session_remove_peer(&l->session, id)) return false;
     l->positions[id] = (SwmpPosition){0};
     l->equipment[id] = (SwmpEquipment){0};
+    l->client_enemies[id] = (SwmpHostEnemies){0};
     if (l->peer_changed) l->peer_changed(departed.name, false, now);
     return true;
 }
@@ -409,35 +410,73 @@ void swmp_lobby_send_state(SwmpLobby *l, const SwmpPlayerSnapshot *local,
     }
 }
 
+// The host's table with the enemies its clients own. The clients' entries get up to half the slots, taken in turn
+// from each client's nearest, and the host's own nearest fill the rest.
+static void merge_client_enemies(const SwmpLobby *l, SwmpEnemyTable *out, uint64_t now) {
+    const SwmpHostEnemies *tables[SWMP_MAX_PEERS];
+    unsigned count = 0, total = 0, next[SWMP_MAX_PEERS] = {0};
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        const SwmpHostEnemies *t = &l->client_enemies[peer];
+        if (peer == l->session.local_peer || !t->received_at || now - t->received_at >= SWMP_POSITION_TIMEOUT_MS ||
+            !swmp_session_peer(&l->session, peer) || !t->table.count) continue;
+        tables[count++] = t;
+        total += t->table.count;
+    }
+    unsigned reserve = total < SWMP_ENEMY_SLOTS / 2 ? total : SWMP_ENEMY_SLOTS / 2;
+    if (out->count > SWMP_ENEMY_SLOTS - reserve) out->count = (uint8_t)(SWMP_ENEMY_SLOTS - reserve);
+    for (bool added = true; added && out->count < SWMP_ENEMY_SLOTS;) {
+        added = false;
+        for (unsigned i = 0; i < count && out->count < SWMP_ENEMY_SLOTS; i++) {
+            if (next[i] >= tables[i]->table.count) continue;
+            out->enemies[out->count++] = tables[i]->table.enemies[next[i]++];
+            added = true;
+        }
+    }
+}
+
 void swmp_lobby_send_enemies(SwmpLobby *l, const SwmpEnemyTable *table, uint64_t now) {
     SwmpSession *s = &l->session;
-    if (s->role != SWMP_ROLE_HOST || !s->session_id || now < l->next_enemies_at || swmp_session_peer_count(s) < 2)
-        return;
+    bool host = s->role == SWMP_ROLE_HOST;
+    if ((!host && s->role != SWMP_ROLE_CLIENT) || !s->session_id || now < l->next_enemies_at ||
+        swmp_session_peer_count(s) < 2) return;
+    // Only the enemies this peer owns.
+    SwmpEnemyTable out = *table;
+    if (out.count > SWMP_ENEMY_SLOTS) return;
+    for (unsigned i = 0; i < out.count; i++)
+        if (out.enemies[i].owner != s->local_peer) return;
     l->next_enemies_at = now + SWMP_ENEMY_INTERVAL_MS;
+    if (host) merge_client_enemies(l, &out, now);
     uint8_t data[SWMP_PACKET_HEADER_SIZE + SWMP_ENEMY_TABLE_MAX_SIZE];
-    size_t size = swmp_enemy_table_encode(data + SWMP_PACKET_HEADER_SIZE, SWMP_ENEMY_TABLE_MAX_SIZE, table);
+    size_t size = swmp_enemy_table_encode(data + SWMP_PACKET_HEADER_SIZE, SWMP_ENEMY_TABLE_MAX_SIZE, &out);
     if (!size) return;
     SwmpPacketHeader h = {
         .version = SWMP_PROTOCOL_VERSION, .type = SWMP_MSG_ACTOR_HEALTH, .payload_size = (uint32_t)size,
         .session_id = s->session_id, .sender_peer = s->local_peer, .channel = SWMP_CHANNEL_STATE,
-        .tick = l->roster_epoch,
+        .tick = host ? l->roster_epoch : 0,
     };
     swmp_session_next_sequence(s, SWMP_CHANNEL_STATE, &h.sequence);
     size += SWMP_PACKET_HEADER_SIZE;
     if (swmp_packet_encode(data, size, &h) != SWMP_PACKET_OK) return;
     for (size_t i = 0; i < SWMP_LOBBY_LINKS; i++) {
         const SwmpLobbyLink *link = &l->links[i];
-        if (link->connection && !link->closing && link->peer != SWMP_UNASSIGNED_PEER)
+        if (link->connection && !link->closing && link->peer != SWMP_UNASSIGNED_PEER &&
+            (host || link->peer == SWMP_HOST_PEER))
             l->transport.send(l->transport.context, link->connection, SWMP_CHANNEL_STATE, data, size);
     }
 }
 
 static void enemies_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8_t *data, uint64_t now) {
     SwmpEnemyTable table;
-    if (l->session.role == SWMP_ROLE_HOST || h->sender_peer != SWMP_HOST_PEER || h->tick != l->roster_epoch ||
-        !swmp_enemy_table_decode(&table, data, h->payload_size) ||
-        swmp_session_receive(&l->session, h) != SWMP_RECEIVE_ACCEPT) return;
-    l->enemies = (SwmpHostEnemies){.table = table, .received_at = now};
+    bool host = l->session.role == SWMP_ROLE_HOST;
+    bool sender_valid = host ? h->sender_peer != SWMP_HOST_PEER && !h->tick :
+        h->sender_peer == SWMP_HOST_PEER && h->tick == l->roster_epoch;
+    if (!sender_valid || !swmp_enemy_table_decode(&table, data, h->payload_size)) return;
+    // A client sends only the enemies it owns.
+    for (unsigned i = 0; host && i < table.count; i++)
+        if (table.enemies[i].owner != h->sender_peer) return;
+    if (swmp_session_receive(&l->session, h) != SWMP_RECEIVE_ACCEPT) return;
+    if (host) l->client_enemies[h->sender_peer] = (SwmpHostEnemies){.table = table, .received_at = now};
+    else l->enemies = (SwmpHostEnemies){.table = table, .received_at = now};
 }
 
 bool swmp_lobby_send_player_hit(SwmpLobby *l, const SwmpPlayerHit *hit) {
