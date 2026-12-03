@@ -517,6 +517,7 @@ size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTab
         put16(p + 20, e->health);
         p[22] = e->flags;
         p[23] = e->owner;
+        put32(p + 24, e->placement);
     }
     return size;
 }
@@ -537,6 +538,7 @@ bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t 
         e->health = get16(p + 20);
         e->flags = p[22];
         e->owner = p[23];
+        e->placement = get32(p + 24);
         if (!enemy_state_valid(e)) return false;
     }
     if (!enemy_ids_unique(&t)) return false;

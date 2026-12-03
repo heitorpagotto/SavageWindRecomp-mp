@@ -1,5 +1,18 @@
 # Enemies
 
+## Enemies matched by placement
+
+- Linux, 30 FPS, god mode, gamelib `7b99c179c62b4d9c`, protocol 33, fixture build, three local peers.
+- Probe (`keep.py N=1`, bow camp): the `Enemy_*` actors' `+0x640` matched `D-6_Static.smubin`'s HashIds
+  (0x1eddc71c at (-1439.49, 1598.32), 0xe9519e32, 0x85788b73). An `fx spawn` Bokoblin had 0.
+- `far4` (`trio_far.sh`, then the host to (-1426, 1622)):
+  - The client owned the four, and the third peer matched them at 0.0 m. The third peer's `edmg 1 5` and the
+    client's `ekill 2` synced as before.
+  - The host removed placement 85788b73 (the client's kill). The client handed enemies 3, 4 and 1 to the host at
+    0.0 m. The host took "enemy 1 hit by peer 1 for 5 (health 8)", and the third peer matched the host's three.
+- `test-multiplayer`: the placement round trip, and 0 for a spawned entry.
+
+
 ## Enemy owners and spawned Yiga
 
 - Linux, 30 FPS, god mode, gamelib `7b99c179c62b4d9c`, protocol 32, fixture build. Two or three local peers, so

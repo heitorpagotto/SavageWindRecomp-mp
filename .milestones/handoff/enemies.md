@@ -1,5 +1,20 @@
 # Enemies
 
+## Enemies matched by placement
+
+- **Placement (1.9.0).** `ENEMY_PLACEMENT_OFFSET` (`+0x640`): the map placement's HashId, 0 for a spawned actor. The
+  map object pointer is at `+0x650`, and its `+0x10` holds the HashId too. `scan_enemy` reads it once into
+  `TrackedEnemy.placement`, and the owner publishes it in `SwmpEnemyState.placement`.
+- **Matching.** In `update_enemies`, an entry with a placement takes only the free copy with the same placement and
+  family, at any distance. Entries without one keep the nearest copy within 6 m that also has no placement.
+- **Kills.** `note_killed_placement` records a death here (`died_at`) and every dead entry in `peer_enemy_entries`
+  (`killed_placements`, a ring of 128). In the claim loop, a live copy with a killed placement that is unmatched or
+  owned here is deleted (`mp_presence_delete`, 2) and marked `removed` until its actor is gone. `removed` copies are
+  skipped by matching, claiming, targets and the per-copy update. `clear_killed_placements` runs on the host's Blood
+  Moon, a client's Blood Moon from the host, reset and leaving.
+  [Verification](../testing/enemies.md#enemies-matched-by-placement)
+
+
 ## Enemy owners and spawned Yiga
 
 - **Owners.** `TrackedEnemy.authority` is the peer that runs the enemy while `id` is set (`enemy_owned`).

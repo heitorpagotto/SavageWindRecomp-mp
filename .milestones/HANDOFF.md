@@ -1,6 +1,28 @@
 # Current multiplayer handoff
 
 
+## Enemies matched by placement, kills while away (Linux)
+
+- **Protocol is now 33.** There's no site change, so the gamelib stays `7b99c179c62b4d9c`. Rebuild every peer.
+- **Placement.** A placed enemy keeps its map placement's HashId at actor `+0x640` in 1.9.0. Spawned actors have 0.
+  This was checked against `D-6_Static.smubin` for every Bokoblin at the bow camp. Table entries carry it
+  (`SwmpEnemyState.placement`, 28 bytes).
+  - A placed enemy now matches and hands over only to the copy with the same placement, at any distance.
+  - Spawned enemies (placement 0) still go by family and 6 m.
+- **Kills while away.** Every peer keeps the placements it saw die (its own copies, and dead entries in peers'
+  tables), up to 128. A copy that loads alive with one of them, and isn't following a live entry, is deleted
+  instead of owned. The list clears on the Blood Moon, reset and leaving.
+- **Checked on Linux** (`far4`, `trio_far.sh` with `EXTRA="h:goto,-1426,205,1622 s:15 elist s:4 elist"`, 30 FPS):
+  the client killed enemy 2 while the host was away. On arrival the host logged "placement 85788b73 died while this
+  game was away, removed". The client handed the three survivors over at 0.0 m each (`far3`: 0.0, 0.1 and 5.0 m).
+  The damaged one stayed at health 8, and the third peer matched the host's entries. `test-multiplayer` (placement
+  round trip). There was no crash.
+- **Not done or not checked:**
+  - A kill the host never saw (it was in another area for the dead entry's 3 s) isn't known there.
+  - Whether the deleted enemy's carried weapons stay behind on the host.
+  - A Blood Moon with a killed placement listed.
+  [Implementation](handoff/enemies.md#enemies-matched-by-placement)
+
 ## Enemy owners and spawned Yiga (uncommitted, Linux)
 
 - **Protocol is now 32.** There's no site change, so the gamelib stays `7b99c179c62b4d9c` and no `make gen` is
@@ -47,9 +69,7 @@
     host's merged and capped table, a stale client table), `-animations`, `-direct`, `-webrtc`,
     `test_game_sites.py` and `git diff --check`. No crash or fatal line in any run.
 - **Not done or not checked:**
-  - An enemy killed while the host was away is still alive in the host's world. The clients can't see it (`far3`).
-  - Handover and matching are by family and position (6 m), so wandering enemies in a camp can pair wrongly.
-    Matching by placement would fix that.
+  - Kills while the host was away and matching by placement: fixed above.
   - A real Yiga ambush (only fixture spawns here), Yiga position follow, and other spawned enemies.
   - Windows, 60 FPS, packet loss. Spawn notices add one control message every 2 s per owned Yiga, and each client
     sends a table every 100 ms.

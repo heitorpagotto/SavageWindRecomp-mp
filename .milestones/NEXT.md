@@ -32,8 +32,10 @@ Appearance. The owner will validate Linux manually and report issues.
 
 - Every enemy has an owner, and peers spawn a copy of a peer's ambush Yiga (protocol 32). Still open:
   - Check a real Yiga ambush and three peers in a real session.
-  - An enemy killed while the host was away stays alive in the host's world, out of the clients' sight. Matching
-    and handover by placement instead of family and position would fix that and the wrong camp pairings.
+  - Enemies now match by map placement, and a kill made while the host was away is removed there (protocol 33).
+    Still to check: a kill the host missed because it was in another area for the dead entry's 3 s, whether the
+    removed enemy's carried weapons stay behind, and a Blood Moon with a killed placement listed.
+    [Checkpoint](handoff/enemies.md#enemies-matched-by-placement)
   - Yiga don't follow position (they fight their own player only).
   [Checkpoint](handoff/enemies.md#enemy-owners-and-spawned-yiga)
 

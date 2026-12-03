@@ -3879,7 +3879,9 @@ void rt_mp_ragdoll_palette(uint64_t skeleton) {
 // A bomb's owner reports the damage its blast did. Stasis on a copy stops every peer's copy until its caster's
 // releases. The host's Blood Moon timer travels with the table, so every peer has the Blood Moon at the same midnight.
 
-enum { ENEMY_TRACKED = 64, ENEMY_DEATHS = 8, ENEMY_DEATH_ITEMS = 24, ENEMY_HEALTH_OFFSET = 0x848 };
+// A placed enemy keeps its map placement's HashId at +0x640 (1.9.0); a spawned one has 0 there.
+enum { ENEMY_TRACKED = 64, ENEMY_DEATHS = 8, ENEMY_DEATH_ITEMS = 24, ENEMY_HEALTH_OFFSET = 0x848,
+       ENEMY_PLACEMENT_OFFSET = 0x640, ENEMY_KILLED = 128 };
 static const float enemy_scan_radius = 80.0f, enemy_match_radius = 6.0f, enemy_drop_radius = 6.0f,
     enemy_weapon_radius = 2.5f, enemy_blast_radius = 10.0f;
 static const uint64_t enemy_lost_ns = UINT64_C(1000000000), enemy_dead_ns = UINT64_C(3000000000),
@@ -3897,10 +3899,12 @@ static const uint64_t enemy_claim_ns = UINT64_C(1500000000);
 typedef struct {
     ItemRef ref;
     uint32_t family;
+    uint32_t placement;   // its map placement's HashId, or 0 when spawned
     uint16_t id;          // the owner's number for it, zero while unmatched
     uint8_t authority;    // its owner, while id is set
     uint64_t unmatched_since;  // when a client's copy lost its match or was first seen without one
     bool copy;            // spawned here for a peer's spawned enemy: it follows that peer and is never owned here
+    bool removed;         // its placement died in another game while this one was away: deleted, until it is gone
     // Its actor, when this world spawned it (a Yiga ambush). While it is owned here, the other peers spawn a copy.
     char spawn_name[SWMP_ENEMY_ACTION_SIZE];
     uint64_t spawn_sent_at;
@@ -3958,6 +3962,10 @@ static uint64_t enemy_actors[ENEMY_TRACKED];  // this update's actor for each tr
 static EnemyDeath enemy_deaths[ENEMY_DEATHS];
 static uint16_t next_enemy_id;
 static uint8_t enemy_local_peer;
+// The placements seen dying here or in a peer's table since the last Blood Moon. A game that was away when one died
+// loads it alive: that copy is removed instead of owned.
+static uint32_t killed_placements[ENEMY_KILLED];
+static unsigned killed_next;
 static bool enemies_published;
 
 static bool enemy_owned(const TrackedEnemy *e) {
@@ -4077,9 +4085,28 @@ RT_ON_RESET(multiplayer_enemies_reset) {
     memset(&enemy_spawns, 0, sizeof enemy_spawns);
     next_enemy_id = 0;
     enemy_local_peer = 0;
+    memset(killed_placements, 0, sizeof killed_placements);
+    killed_next = 0;
     enemies_published = false;
     blood_moons = 0;
     blood_moon_playing = blood_moons_known = false;
+}
+
+static bool placement_killed(uint32_t placement) {
+    for (unsigned i = 0; placement && i < ENEMY_KILLED; i++)
+        if (killed_placements[i] == placement) return true;
+    return false;
+}
+
+static void note_killed_placement(uint32_t placement) {
+    if (!placement || placement_killed(placement)) return;
+    killed_placements[killed_next] = placement;
+    killed_next = (killed_next + 1) % ENEMY_KILLED;
+}
+
+static void clear_killed_placements(void) {
+    memset(killed_placements, 0, sizeof killed_placements);
+    killed_next = 0;
 }
 
 static int32_t enemy_health(uint64_t actor, uint64_t heap_size) {
@@ -4203,6 +4230,8 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
         if (!free_slot || health <= 0 || !family || !animation_controller(actor, scan->heap_size)) return;
         e = free_slot;
         *e = (TrackedEnemy){.ref = ref, .family = family, .health = health,
+                            .placement = heap_object(actor, scan->heap_size, ENEMY_PLACEMENT_OFFSET + 4) ?
+                                LD32(actor + ENEMY_PLACEMENT_OFFSET) : 0,
                             .senses_only = !strncmp(name, "Enemy_Sandworm", 14),
                             .own_player_only = !strncmp(name, "Enemy_Assassin_", 15)};
         if (enemy_spawnable(name)) snprintf(e->spawn_name, sizeof e->spawn_name, "%s", name);
@@ -4438,7 +4467,7 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         TrackedEnemy *e = &tracked_enemies[i];
         uint8_t target = 0;
-        if (e->ref.unit && enemy_actors[i] && e->health > 0 && !e->senses_only && !e->own_player_only) {
+        if (e->ref.unit && enemy_actors[i] && !e->removed && e->health > 0 && !e->senses_only && !e->own_player_only) {
             // The current target keeps the enemy unless another player is nearer by the margin, so it does not
             // flicker between two.
             float best = sqrtf(distance_sq3(e->pos, origin)) - (e->target_peer ? 0 : enemy_target_margin);
@@ -4463,7 +4492,7 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
             atomic_store(&enemy_redirects[i].enemy, 0);
         }
         atomic_store(&enemy_alerted[i], 0);
-        if (!enemy_actors[i] || e->health <= 0) continue;
+        if (!enemy_actors[i] || e->removed || e->health <= 0) continue;
         // Only an enemy of the class with the target block, and only a target that is a player: the enemy may be
         // after something else (a horse, bait).
         uint64_t actor = enemy_actors[i];
@@ -4903,6 +4932,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         memset(enemy_deaths, 0, sizeof enemy_deaths);
         if (enemies_published) swmp_m1_publish_enemies(roster->lobby_generation, NULL);
         enemies_published = false;
+        clear_killed_placements();
         if (!enabled) {
             blood_moons_known = false;
             return;
@@ -4940,6 +4970,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         bool playing = framepace_in_event() && !strcmp(framepace_event_name(), "Demo011_0");
         if (playing && !blood_moon_playing) {
             blood_moons++;
+            clear_killed_placements();
             LOG("[multiplayer] Blood Moon %u on the host\n", blood_moons);
         }
         blood_moon_playing = playing;
@@ -4952,6 +4983,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         bool behind = blood_moons_known && count != blood_moons;
         if (!behind || blood_moon_request()) {
             if (behind) LOG("[multiplayer] the host's Blood Moon %u starts this game's\n", count);
+            if (behind) clear_killed_placements();
             blood_moons = count;
             blood_moons_known = true;
         }
@@ -4965,6 +4997,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             if (now - e->seen_at >= enemy_lost_ns) *e = (TrackedEnemy){0};
             continue;
         }
+        if (e->removed) continue;
         // A dying body can be thrown some way. Its drops appear where it vanishes.
         if (e->death) memcpy(enemy_deaths[e->death - 1].pos, e->pos, sizeof e->pos);
         int32_t health = enemy_health(actor, heap_size);
@@ -5034,6 +5067,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         }
         if (e->health <= 0 && !e->died_at) {
             e->died_at = now;
+            note_killed_placement(e->placement);
             note_enemy_death(e, e->id != 0, enemy_owned(e), now);
             LOG("[multiplayer] enemy %u died here\n", e->id);
         }
@@ -5126,6 +5160,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     }
     for (unsigned j = 0; j < entry_count; j++) {
         const SwmpEnemyState *state = &entries[j];
+        if (state->flags & SWMP_ENEMY_DEAD) note_killed_placement(state->placement);
         TrackedEnemy *match = NULL;
         unsigned match_index = 0;
         float best = enemy_match_radius * enemy_match_radius;
@@ -5144,9 +5179,15 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             // Only a lower peer's enemy is followed: a higher peer hands its own over to this one's. A copy spawned
             // for a peer's spawned enemy follows that peer whoever it is, and is already matched.
             bool free_copy = state->owner < roster->local_peer && (!e->id || enemy_owned(e));
-            if (!free_copy || e->family != state->family || e->health <= 0 || (state->flags & SWMP_ENEMY_DEAD))
-                continue;
+            // A placed enemy is its map placement in every world, wherever it has wandered. Only spawned ones (no
+            // placement) go by family and position.
+            if (!free_copy || e->removed || e->family != state->family || e->placement != state->placement ||
+                e->health <= 0 || (state->flags & SWMP_ENEMY_DEAD)) continue;
             float d = distance_sq3(e->pos, pos);
+            if (state->placement) {
+                best = d, match = e, match_index = i;
+                break;
+            }
             if (d <= best) best = d, match = e, match_index = i;
         }
         if (!match) continue;
@@ -5176,6 +5217,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             set_enemy_health(match, actor, health);
             if (health <= 0) {
                 match->died_at = now;
+                note_killed_placement(match->placement);
                 note_enemy_death(match, true, false, now);
                 LOG("[multiplayer] enemy %u died on peer %u\n", match->id, state->owner);
             }
@@ -5185,7 +5227,17 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     // from the host may not list it yet. A higher peer that owns it too hands it over once it sees this one's.
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         TrackedEnemy *e = &tracked_enemies[i];
-        if (!e->ref.unit || !enemy_actors[i] || e->id || e->copy || e->health <= 0) continue;
+        if (!e->ref.unit || !enemy_actors[i] || e->copy || e->removed || e->health <= 0) continue;
+        if (placement_killed(e->placement) && (!e->id || enemy_owned(e))) {
+            // It died in another game while this one was away. Natively it stays dead until the Blood Moon.
+            LOG("[multiplayer] enemy %u (placement %08x) died while this game was away, removed\n", e->id,
+                e->placement);
+            call(cpu, g_site.mp_presence_delete, enemy_actors[i], 2, 0);
+            *e = (TrackedEnemy){.ref = e->ref, .family = e->family, .placement = e->placement, .health = e->health,
+                                .seen_at = e->seen_at, .removed = true};
+            continue;
+        }
+        if (e->id) continue;
         if (!e->unmatched_since) e->unmatched_since = now;
         if ((!host && now - e->unmatched_since < enemy_claim_ns) || near_pending_spawn(e)) continue;
         if (!++next_enemy_id) ++next_enemy_id;
@@ -5231,7 +5283,8 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         }
         distance[at] = d;
         SwmpEnemyState *state = &out.enemies[at];
-        *state = (SwmpEnemyState){.id = e->id, .owner = e->authority, .family = e->family, .yaw = e->yaw,
+        *state = (SwmpEnemyState){.id = e->id, .owner = e->authority, .family = e->family,
+                                  .placement = e->placement, .yaw = e->yaw,
                                   .health = (uint16_t)(e->health > 0 ? e->health : 0),
                                   .flags = e->health <= 0 ? SWMP_ENEMY_DEAD : 0};
         for (unsigned axis = 0; axis < 3; axis++) state->position_mm[axis] = (int32_t)lroundf(e->pos[axis] * 1000);

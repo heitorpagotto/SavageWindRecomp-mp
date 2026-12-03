@@ -1049,7 +1049,7 @@ ENEMY_HIT_CALLBACK(2)
 static void enemy_test(void) {
     SwmpEnemyTable in = {.area_id = 7, .blood_moon_milli = 2520500, .blood_moons = 3, .count = 2};
     in.enemies[0] = (SwmpEnemyState){.id = 1, .family = 0x80001234u, .position_mm = {-1041600, 250200, 1812100},
-                                     .yaw = -12000, .health = 72};
+                                     .placement = 0x1eddc71cu, .yaw = -12000, .health = 72};
     in.enemies[1] = (SwmpEnemyState){.id = 9, .family = 0x80004321u, .position_mm = {1, -2, 3},
                                      .flags = SWMP_ENEMY_DEAD};
     uint8_t data[SWMP_ENEMY_TABLE_MAX_SIZE];
@@ -1062,6 +1062,7 @@ static void enemy_test(void) {
     CHECK(out.enemies[0].position_mm[0] == -1041600 && out.enemies[0].position_mm[2] == 1812100);
     CHECK(out.enemies[0].yaw == -12000 && out.enemies[0].health == 72 && !out.enemies[0].flags);
     CHECK(out.enemies[1].flags == SWMP_ENEMY_DEAD && out.enemies[1].position_mm[1] == -2);
+    CHECK(out.enemies[0].placement == 0x1eddc71cu && !out.enemies[1].placement);
     CHECK(!swmp_enemy_table_decode(&out, data, size - 1));
     const unsigned second = SWMP_ENEMY_TABLE_HEADER_SIZE + SWMP_ENEMY_STATE_SIZE;
     data[second + 22] = 0x80;  // an unknown flag

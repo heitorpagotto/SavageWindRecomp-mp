@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 32u
+#define SWMP_PROTOCOL_VERSION 33u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -340,7 +340,7 @@ bool swmp_environment_decode(SwmpEnvironment *environment, const uint8_t data[SW
 // the host sends every client its own and the clients' ones. The other peers match their copies to these entries and
 // take the owner's health.
 #define SWMP_ENEMY_SLOTS 32u
-#define SWMP_ENEMY_STATE_SIZE 24u
+#define SWMP_ENEMY_STATE_SIZE 28u
 #define SWMP_ENEMY_TABLE_HEADER_SIZE 10u
 #define SWMP_ENEMY_TABLE_MAX_SIZE (SWMP_ENEMY_TABLE_HEADER_SIZE + SWMP_ENEMY_SLOTS * SWMP_ENEMY_STATE_SIZE)
 // The host's Blood Moon timer is unknown (SwmpEnemyTable.blood_moon_milli).
@@ -352,6 +352,7 @@ typedef struct {
     uint16_t id;            // assigned by the owner, nonzero; (owner, id) is unique in a table
     uint8_t owner;          // the peer that runs this enemy
     uint32_t family;        // identity of the actor family name, such as Enemy_Bokoblin
+    uint32_t placement;     // the map placement's HashId, or 0 for a spawned enemy
     int32_t position_mm[3];
     int16_t yaw;            // signed turn fraction
     uint16_t health;
