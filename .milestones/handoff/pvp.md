@@ -111,3 +111,13 @@ Splash, elemental blades, armor, attacker feedback and rod ownership (protocol 3
   - Splash reach is a fixed radius around the attacker's view of the target. The native burst on the target's game
     decides the rest.
   [Verification](../testing/pvp.md#pvp-second-stage)
+
+
+## PvP follow-up
+
+- `test_arrow_hits` uses 0.4 m of extra reach for the step after an arrow vanished (0.1 m in flight). The proxy's
+  own collider stopped arrows about 2 m above the feet and up to 0.6 m out, past the body capsule. Those were only
+  caught as splashes.
+- `show_pvp_element` for ice: the placed `Chemical_IceMagic` burst, then `Frozen` held in `pvp.shown` for
+  `pvp_effect_ns`, the same way as fire and shock. Each shown element logs one line.
+  [Verification](../testing/pvp.md#pvp-follow-up)

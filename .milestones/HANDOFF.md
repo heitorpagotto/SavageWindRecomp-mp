@@ -1,7 +1,33 @@
 # Current multiplayer handoff
 
 
-## PvP, second stage: splash, elemental blades, armor, hit feedback, rod ownership (uncommitted, Linux)
+## PvP follow-up: head-height arrow hits, frozen glints, more checks (uncommitted, Linux)
+
+- Builds on the second stage (committed `d5304ec`). Protocol 30 and gamelib `c2b91839676cfd89` are unchanged.
+- **Head-height arrow hits.** The remote Link's own collider stops an arrow above our body capsule, about 2 m over
+  his feet. The direct test missed those hits, and in `pvp26`–`pvp29` and `pvp40` they only counted as splashes. An
+  arrow's last step (the one after it vanished) now tests with 0.4 m of extra reach instead of 0.1 m. `pvp41`: an Ice
+  Arrow is a direct hit again: ice, then 5 damage, 12 → 5.
+- **Frozen on the remote Link.** An ice hit also holds `Player_GameRom`'s `Frozen` for 3 s on the target's remote
+  Link, after the ice burst. On screen (`pvp41`), the other peer sees ice glints on him. The white frozen body the
+  target sees is a material change, not an effect, so other peers still don't see it.
+- **Checked:**
+  - Thunderblade (`pvp42`): the shock burst took the client from 12 to 1. The 22 damage that followed logged
+    "(not taken)" because of the shock's invincibility, as with Shock Arrows.
+  - Ice and Shock Arrow splashes (`pvp43`, `pvp44`, `pvp45`): sent at 3.2 and 2.6 m, and the client's game played
+    `ExpandIceField`/`ExpandElectricField` there. Neither reached the client (12 kept), so the game's own burst
+    reach is smaller than that. `shootoff` always lands about 1.5 m short of the client's first spot.
+  - Four multiplayer test targets.
+- **Still open:**
+  - Wizzrobe rejection: `pvp46` kept the Fire Rod drawn for 60 s and logged every rod bullet. The spawned Fire
+    Wizzrobe never fired one. A Wizzrobe from `fx spawn` likely has no rod, since map placements give them one. Test
+    it at a placed Wizzrobe.
+  - The spark's dark flare, food defense and set bonuses, and grass fire on the target's game. These are unchanged
+    and need research.
+  - A rod bullet's splash, three peers, Windows, 60 FPS and packet loss.
+  [Verification](testing/pvp.md#pvp-follow-up)
+
+## PvP, second stage: splash, elemental blades, armor, hit feedback, rod ownership (committed `d5304ec`, Linux)
 
 - **Protocol is now 30.** The hit message gains a source, `splash`. It has an element and no damage. There's no
   site change, so the gamelib ID stays `c2b91839676cfd89` and no `make gen` is needed. Rebuild both peers.

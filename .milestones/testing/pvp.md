@@ -85,3 +85,18 @@
   - A Wizzrobe's bullet.
   - Three peers, Windows, 60 FPS (the hit stop is real time, so its length doesn't depend on the frame rate) and
     packet loss.
+
+
+## PvP follow-up
+
+- Same setup as the second stage (protocol 30, 30 FPS, client at 3 hearts).
+- `pvp40` (Ice Arrow, before the fix): the arrow burst at y 252.6, 1.6 m above the client's feet and 0.6 m out.
+  Only the splash went out, and its `ExpandIceField` took the client from 12 to 10. `pvp41` (after the fix): "arrow
+  hit peer 1 for 5 ice" plus `Frozen` on the remote Link, and the client went 12 → 5.
+  - In the screenshots, the client sees its own white frozen body. The host sees glints on the remote Link.
+- `pvp42` (Thunderblade): `ExpandElectricField`, 12 → 1. The 22 damage that followed logged "(not taken)".
+- `pvp43`/`pvp44` (Ice and Shock Arrows, `shootoff:2.5`, burst 3.2 m away) and `pvp45` (`shootoff:1.2`, 2.6 m): the
+  splash was sent and the client played the burst, but the client stayed at 12. These bursts reach less than 2.6 m.
+- `pvp46`: Fire Rod drawn for 60 s (`rod scan 1, in hand 1` every 5 s, from a temporary log) and a Fire Wizzrobe
+  spawned 11 m away. The only rod bullets in range were Link's own, so the Wizzrobe never cast.
+- The four multiplayer test targets pass.

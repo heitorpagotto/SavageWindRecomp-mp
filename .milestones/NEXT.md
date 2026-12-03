@@ -49,11 +49,12 @@ Appearance. The owner will validate Linux manually and report issues.
 - PvP (protocol 30) covers swings, arrows, Bomb Arrows and the three rods, with the game's own damage and elements.
   The second stage added splash, elemental blades, armor defense, the spark and hit stop, and stricter rod
   ownership. Still open:
-  - Check a Wizzrobe's rod bullet near a player holding a rod (it should log "came at Link"). Also check the Ice and
-    Shock Arrow splashes, a rod-bullet splash and the Thunderblade.
+  - Check a map-placed Wizzrobe's rod bullet near a player holding a rod (it should log "came at Link"); one from
+    `fx spawn` never casts. Check a rod-bullet splash.
   - The spark's flare draws as a dark star. Find the blend issue, or pick a key without a flare.
   - Food defense and set bonuses on PvP damage. Fire spreading through grass on the target's game.
-  - Show a remote Link's frozen block for the other peers (`Player_GameRom` has a `Frozen` key).
+  - A remote Link frozen by ice shows `Frozen`'s glints, not the white frozen body (a material change). Find the
+    material path if it matters.
 - Check PvP and arrow sync with three peers, on Windows, at 60 FPS and under packet loss.
   [Checkpoint](handoff/pvp.md#pvp-second-stage)
 

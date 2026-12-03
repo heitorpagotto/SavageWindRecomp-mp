@@ -4978,7 +4978,9 @@ static void test_arrow_hits(Cpu *cpu, LocalItem *item, const float *pos, uint64_
     for (unsigned axis = 0; axis < 3; axis++) end[axis] = pos ? pos[axis] : item->hit_from[axis] + item->step[axis];
     if (pvp_on && item->arrow) {
         float at[3];
-        int peer = pvp_target(item->hit_from, end, 0.1f, item->hit_peers, at);
+        // An arrow that went stopped on something: the remote Link's own collider reaches past the body capsule at
+        // his head and shoulders, where it bursts or sticks, so its last step reaches further.
+        int peer = pvp_target(item->hit_from, end, pos ? 0.1f : 0.4f, item->hit_peers, at);
         if (peer >= 0) {
             item->hit_peers |= 1u << peer;
             // An arrow does its bow's attack. An Ancient Arrow adds its own; a Bomb Arrow's blast is its damage.
@@ -5260,9 +5262,14 @@ static void show_pvp_element(Cpu *cpu, uint8_t peer, uint8_t element, uint64_t n
         memcpy(chest, slot->applied.position, sizeof chest);
         chest[1] += 1.0f;
         place_effect(cpu, actor, key, chest, false);
-    } else if (actor) {
+    }
+    // Then his ELink's Frozen, the glints of a frozen Link, held like the fire. (His white frozen body is a material
+    // change, not an effect.)
+    if (actor && element == SWMP_PVP_ELEMENT_ICE) key = "Frozen";
+    if (actor) {
         if (pvp.shown[peer].generation != slot->generation) pvp.shown[peer].effect = (EffectHandle){0};
         update_effect(cpu, actor, &pvp.shown[peer].effect, key);
+        LOG("[multiplayer] pvp: %s on peer %u's remote Link%s\n", key, peer, pvp.shown[peer].effect.event ? "" : " (none)");
         pvp.shown[peer].generation = slot->generation;
         pvp.shown[peer].until = now + pvp_effect_ns;
     }

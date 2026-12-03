@@ -180,7 +180,10 @@ rods, with native damage, death and elements on the target. Fired arrows fly and
 [Checkpoint](HANDOFF.md#pvp-and-arrow-sync-first-stage-committed-c5cae26-linux)
 PvP, second stage (Linux): bursts splash nearby players, the elemental blades carry their element, armor defense
 reduces PvP damage, the attacker gets a spark and a swing hit stop, and rod bullets must leave Link's rod.
-[Checkpoint](HANDOFF.md#pvp-second-stage-splash-elemental-blades-armor-hit-feedback-rod-ownership-uncommitted-linux)
+[Checkpoint](HANDOFF.md#pvp-second-stage-splash-elemental-blades-armor-hit-feedback-rod-ownership-committed-d5304ec-linux)
+PvP follow-up (Linux): head-height arrow hits count as direct again, the remote Link shows ice glints when frozen,
+and the Thunderblade and the Ice and Shock Arrow splashes were checked.
+[Checkpoint](HANDOFF.md#pvp-follow-up-head-height-arrow-hits-frozen-glints-more-checks-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.
