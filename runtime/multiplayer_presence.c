@@ -137,6 +137,7 @@ typedef struct {
     SwmpArrow arrow;
     float hit_from[3], step[3];  // step: its last move in one update
     uint8_t hit_peers;
+    bool landed;  // it came to rest (stuck or lying): it hurts nobody any more, and the owner's pickup is no hit
 } LocalItem;
 
 typedef struct {
@@ -1242,6 +1243,13 @@ static float clamp_glide_bank(float roll) {
     return fminf(glide_bank_limit, fmaxf(-glide_bank_limit, roll));
 }
 
+// The bank a remote Link shows in a glide clip: all of it in the straight glide and the forward and back leans,
+// half in a side lean, whose clip already tilts him that way.
+static float glide_bank(SwmpProxyAction action, float roll) {
+    roll = clamp_glide_bank(roll);
+    return action == SWMP_PROXY_GLIDE_LEFT || action == SWMP_PROXY_GLIDE_RIGHT ? roll * 0.5f : roll;
+}
+
 static int16_t sample_glide_bank(const float pos[3], uint64_t now) {
     if (local_motion_state != SWMP_PROXY_GLIDE) local_motion_at = 0;
     uint64_t elapsed = now - local_motion_at;
@@ -1524,10 +1532,11 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
         sample.flags |= SWMP_PLAYER_GUARDING;
     if (glide_action(sample.action)) {
         sample.flags |= SWMP_PLAYER_GLIDING;
-        // A lean clip already tilts Link. Bank the actor only for the straight glide.
+        // The actor banks into a turn through every glide clip, so it does not snap upright when the stick held
+        // through a turn moves the native blend onto the forward lean. The side leans tilt Link themselves, so
+        // they take half (glide_bank).
         if (has_facing) {
-            int16_t bank = sample_glide_bank(p, now);
-            if (sample.action == SWMP_PROXY_GLIDE) sample.rotation[2] = bank;
+            sample.rotation[2] = sample_glide_bank(p, now);
         } else {
             local_motion_at = 0;
         }
@@ -1601,8 +1610,8 @@ static Pose snapshot_pose(const SwmpPlayerSnapshot *sample) {
     pose.yaw = sample->rotation[1] * (pi / 32768.0f);
     pose.action = sample->action < SWMP_PROXY_ACTION_COUNT ? sample->action : SWMP_PROXY_IDLE;
     if (directed_bow_action(pose.action)) pose.pitch = sample->rotation[0] * (pi / 32768.0f);
-    if (pose.action == SWMP_PROXY_GLIDE && (sample->flags & SWMP_PLAYER_GLIDING))
-        pose.roll = clamp_glide_bank(sample->rotation[2] * (pi / 32768.0f));
+    if (glide_action(pose.action) && (sample->flags & SWMP_PLAYER_GLIDING))
+        pose.roll = glide_bank(pose.action, sample->rotation[2] * (pi / 32768.0f));
     return pose;
 }
 
@@ -1787,6 +1796,12 @@ static void observe_fired_arrows(Cpu *scratch, uint64_t addr, const SwmpPlayerSn
     }
 }
 
+// The stock world pickup of one arrow, which a peer's game shows for a landed collectible arrow. Its native Take
+// adds the arrow to the pouch.
+static const char *arrow_pickup_actor(SwmpArrow arrow) {
+    return arrow == SWMP_ARROW_NORMAL ? "Obj_ArrowNormal_A_01" : NULL;
+}
+
 // Fire, Ice, Shock and Bomb Arrows burst where they land: the other peers play the burst once.
 static bool arrow_bursts(SwmpArrow arrow) {
     return arrow == SWMP_ARROW_FIRE || arrow == SWMP_ARROW_ICE || arrow == SWMP_ARROW_SHOCK || arrow == SWMP_ARROW_BOMB;
@@ -1915,10 +1930,11 @@ static void sample_items(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_
                 pose->collectible = !item->bomb && !item->ice && pose->released && equipment_pickups_available() &&
                     (item->discarded || released_item_settled(&scratch, item, actor, pos, now, weapon));
                 if (item->arrow) {
-                    // Peers see a landed arrow but do not collect it. An elemental one bursts as it comes to rest,
-                    // though its native actor may stay burning for a while.
+                    // A landed Normal Arrow is collectible like a dropped material: a peer's game shows the stock
+                    // single-arrow pickup there. An elemental one bursts as it comes to rest, though its native
+                    // actor may stay burning for a while.
                     burst = arrow_bursts(item->arrow) && pose->collectible;
-                    pose->collectible = false;
+                    pose->collectible = pose->collectible && item->arrow == SWMP_ARROW_NORMAL;
                 }
                 if (item->held) {
                     item->resting_at = 0;
@@ -2132,7 +2148,8 @@ static int pickup_item(uint32_t model) {
     if (!material && !equipment_pickups_available()) return -1;
     for (int i = 0, count = items_count(); i < count; i++) {
         const GameItem *item = items_at(i);
-        if ((material ? item->cat == ITEMCAT_MATERIAL : item->cat <= ITEMCAT_SHIELD) &&
+        // A landed arrow is collected like a material: the pouch counts it, with no durability.
+        if ((material ? item->cat == ITEMCAT_MATERIAL || item->cat == ITEMCAT_ARROW : item->cat <= ITEMCAT_SHIELD) &&
             !strcmp(item->actor, asset->name)) return i;
     }
     return -1;
@@ -2206,7 +2223,7 @@ static void handle_pickup_request(Cpu *cpu, const SwmpM1Roster *roster, SwmpPlay
     uint64_t actor = resolve(&scratch, addr);
     if (actor && LD8(actor + 0x64) == 1 && !(LD32(actor + 0x78) & 1) &&
         action_named(LD64(actor + 0x10), entry->actor) &&
-        (entry->cat == ITEMCAT_MATERIAL || read_equipment_pickup(&scratch, actor, &pickup))) {
+        (entry->cat == ITEMCAT_MATERIAL || entry->cat == ITEMCAT_ARROW || read_equipment_pickup(&scratch, actor, &pickup))) {
         pickup.result = SWMP_PICKUP_GRANTED;
         if (swmp_m1_send_pickup(roster->lobby_generation, &pickup)) {
             LOG("[multiplayer] peer %u took local item %u\n", pickup.collector, pickup.instance);
@@ -2282,7 +2299,7 @@ static bool finish_native_take(Cpu *cpu, uint64_t player, const NativeTake *take
     if (discovery && (framepace_in_event() || framepace_dialogue_ui())) return false;
     uint64_t actor = resolve(cpu, addr);
     bool ready = actor && LD8(actor + 0x64) == 1 && !(LD32(actor + 0x78) & 1);
-    bool equipment = item->cat != ITEMCAT_MATERIAL;
+    bool equipment = item->cat != ITEMCAT_MATERIAL && item->cat != ITEMCAT_ARROW;
     if (ready && equipment) {
         // The durability getter reads through this virtual method. The stock
         // Take action then reads both the restored life and modifier itself.
@@ -2910,8 +2927,9 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
         // A released bomb is the stock actor, so Link can pick it up and throw it. Its physics
         // body ignores the moves that follow the owner's hands, so a held bomb uses the alias.
         // The owner reports the bomb Link carries as held, and Link keeps his stock actor.
-        // A peer's arrow is its passive alias: Link does not collect it, and it hurts nothing here.
-        bool native = model && !arrow && (pose->released || (bomb && slot->carried)) &&
+        // A peer's arrow in flight is its passive alias, and it hurts nothing here. Once it lies collectible, it is
+        // the stock single-arrow pickup (arrow_pickup_actor), collected through its owner like a material.
+        bool native = model && (!arrow || pose->collectible) && (pose->released || (bomb && slot->carried)) &&
             (bomb || ice || (g_site.mp_take_material && equipment_pickups_available() &&
             ((slot->native && slot->model == pose->model) || pickup_item(pose->model) >= 0)));
         if (slot->model && (!model || slot->model != pose->model || slot->instance != pose->instance ||
@@ -2935,7 +2953,8 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
                 // A pillar rises upright from the water.
                 target.roll = ice ? 0 : pose->rotation[2] * (pi / 32768.0f);
             }
-            if (request_actor(cpu, addr, context, &target, native ? model->name : model->actor, 0)) {
+            const char *name = native ? (arrow ? arrow_pickup_actor(arrow) : model->name) : model->actor;
+            if (name && request_actor(cpu, addr, context, &target, name, 0)) {
                 *slot = (RemoteItem){.model = pose->model, .instance = pose->instance, .native = native,
                                      .bomb = bomb, .ice = ice, .arrow = arrow, .deadline = now + request_ns};
                 memcpy(slot->placed_pos, target.position, sizeof slot->placed_pos);
@@ -2962,8 +2981,9 @@ static void update_items(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
                 // Follow the source through flight, then leave the native physics
                 // and interaction state alone once it has reached the landing pose.
                 // A pillar stays where it was created. Moving it would fight its rise.
+                // A landed arrow stays where the owner's lies: the single-arrow pickup rolls away down any slope.
                 if (!granted && !slot->carried && !slot->ice &&
-                    (!slot->native || !slot->settled || !pose->collectible)) {
+                    (!slot->native || !slot->settled || !pose->collectible || slot->arrow)) {
                     SwmpGearPose orientation = {0};
                     memcpy(orientation.rotation, pose->rotation, sizeof orientation.rotation);
                     place_gear(cpu, actor, &target, &orientation, slot->bomb);
@@ -3980,8 +4000,11 @@ static void clear_enemy_redirects(void) {
     }
 }
 
+static void level_follow_reset(void);
+
 RT_ON_RESET(multiplayer_enemies_reset) {
     clear_enemy_redirects();
+    level_follow_reset();
     atomic_store(&proxy_links, 0);
     memset(tracked_enemies, 0, sizeof tracked_enemies);
     memset(enemy_actors, 0, sizeof enemy_actors);
@@ -4523,6 +4546,94 @@ static void note_enemy_death(TrackedEnemy *e, bool share, uint64_t now) {
     e->death = (uint8_t)(index + 1);
 }
 
+// ---- Enemy ranks (1.9.0). The level sensor turns the save's defeated-enemy counts into points: overall (+0x8),
+// weapon (+0xc) and enemy (+0x10). An enemy placement ranks up by them as it loads (a red Bokoblin becomes a blue,
+// black or silver one), so two saves load different enemies at the same spot. The host publishes its points and a
+// client loads with them. Its own calculation (0x7001186bdc) runs again as areas load, just before placements rank
+// up, so the hook right after it (mp_level_points, rt_mp_level_points) puts the host's points back, and every update
+// does too. Enemies already loaded keep their rank until the area loads again. Leaving puts the client's own points
+// back.
+static const uint64_t level_sensor_owner = UINT64_C(0x7001e3b998);  // the instance that holds it at +0x1d0
+// The host's points for the hook, which may run on a loading thread: the bits of three floats, and whether to use them.
+static _Atomic uint32_t level_hook_bits[3];
+static atomic_bool level_hook_on;
+
+static struct {
+    bool applied;      // the host's points are in this game's sensor
+    float own[3];      // this game's points before they were
+    float shown[3];    // the host's points last logged
+} level_follow;
+
+static void level_follow_reset(void) {
+    memset(&level_follow, 0, sizeof level_follow);
+    atomic_store(&level_hook_on, false);
+}
+
+static uint64_t level_sensor(void) {
+    uint64_t heap_size = kernel_heap_size();
+    if (strcmp(g_game_version, "1.9.0") || !guest_range(level_sensor_owner, 8)) return 0;
+    uint64_t owner = LD64(level_sensor_owner);
+    if (!heap_object(owner, heap_size, 0x1d8)) return 0;
+    uint64_t sensor = LD64(owner + 0x1d0);
+    return heap_object(sensor, heap_size, 0x28) ? sensor : 0;
+}
+
+static bool read_level(uint64_t sensor, float level[3]) {
+    memcpy(level, (const void *)(uintptr_t)(sensor + 0x8), 3 * sizeof *level);
+    for (unsigned i = 0; i < 3; i++)
+        if (!(level[i] >= 0 && level[i] <= SWMP_LEVEL_POINTS_MAX)) return false;
+    return true;
+}
+
+static void update_level(const SwmpM1Roster *roster) {
+    uint64_t sensor = level_sensor();
+    float level[3];
+    if (roster->lobby_generation && roster->host) {
+        bool valid = sensor && read_level(sensor, level);
+        swmp_m1_publish_level(roster->lobby_generation, valid ? level : NULL);
+        return;
+    }
+    bool follow = roster->lobby_generation && roster->level_valid && settings_multiplayer_sync_enemies();
+    atomic_store(&level_hook_on, follow);
+    if (follow) {
+        for (unsigned i = 0; i < 3; i++) {
+            uint32_t bits;
+            memcpy(&bits, &roster->level[i], sizeof bits);
+            atomic_store(&level_hook_bits[i], bits);
+        }
+    }
+    if (!sensor) {
+        level_follow.applied = false;
+        return;
+    }
+    if (!follow) {
+        if (level_follow.applied) {
+            memcpy((void *)(uintptr_t)(sensor + 0x8), level_follow.own, sizeof level_follow.own);
+            LOG("[multiplayer] enemy ranks follow this save again (points %.1f)\n", level_follow.own[0]);
+        }
+        level_follow.applied = false;
+        return;
+    }
+    if (!level_follow.applied && read_level(sensor, level)) memcpy(level_follow.own, level, sizeof level);
+    if (!level_follow.applied || memcmp(level_follow.shown, roster->level, sizeof level_follow.shown)) {
+        LOG("[multiplayer] enemy ranks follow the host: points %.1f, weapon %.3f, enemy %.3f (this save %.1f)\n",
+            roster->level[0], roster->level[1], roster->level[2], level_follow.own[0]);
+        memcpy(level_follow.shown, roster->level, sizeof level_follow.shown);
+    }
+    memcpy((void *)(uintptr_t)(sensor + 0x8), roster->level, sizeof roster->level);
+    level_follow.applied = true;
+}
+
+// Called right after the level sensor recalculates its points (mp_level_points).
+void rt_mp_level_points(void) {
+#ifdef SW_MULTIPLAYER
+    if (!atomic_load(&level_hook_on)) return;
+    uint64_t sensor = level_sensor();
+    if (!sensor) return;
+    for (unsigned i = 0; i < 3; i++) ST32(sensor + 0x8 + 4 * i, atomic_load(&level_hook_bits[i]));
+#endif
+}
+
 static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_GEAR_SLOTS],
                            const SwmpM1Roster *roster, const SwmpPlayerSnapshot *local, uint64_t now, bool reset) {
     bool host = roster->host;
@@ -4973,7 +5084,22 @@ static void splash_arrow(Cpu *cpu, const LocalItem *item, uint64_t now) {
 
 // An arrow Link shot passes from where it was last update to pos. One that went (it stuck in something, or burst)
 // passes pos == NULL: it may have hit within the step after its last sample.
+// An arrow that moved less than this in one update has come to rest.
+static const float arrow_rest_m = 0.02f;
+
 static void test_arrow_hits(Cpu *cpu, LocalItem *item, const float *pos, uint64_t now) {
+    if (item->landed) return;
+    if (pos) {
+        float moved_sq = 0;
+        for (unsigned axis = 0; axis < 3; axis++)
+            moved_sq += (pos[axis] - item->hit_from[axis]) * (pos[axis] - item->hit_from[axis]);
+        if (moved_sq < arrow_rest_m * arrow_rest_m) {
+            item->landed = true;
+            memset(item->step, 0, sizeof item->step);
+            LOG("[multiplayer] local arrow %u landed at %.2f, %.2f, %.2f\n", item->instance, pos[0], pos[1], pos[2]);
+            return;
+        }
+    }
     float end[3];
     for (unsigned axis = 0; axis < 3; axis++) end[axis] = pos ? pos[axis] : item->hit_from[axis] + item->step[axis];
     if (pvp_on && item->arrow) {
@@ -5497,6 +5623,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
     }
     swmp_m1_publish_name_anchors(roster.lobby_generation, anchors);
     update_pvp(cpu, player, context, &roster, &local, &gear, now);
+    update_level(&roster);
 #else
     (void)cpu;
 #endif

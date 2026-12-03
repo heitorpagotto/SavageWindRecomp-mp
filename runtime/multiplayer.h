@@ -41,6 +41,9 @@ typedef struct {
     uint8_t local_peer;
     bool host;
     bool pvp;  // the host's PvP option: players can hurt each other
+    // Client: the host's level sensor points (overall, weapon, enemy), which rank enemies up as they load.
+    bool level_valid;
+    float level[3];
 } SwmpM1Roster;
 
 typedef enum {
@@ -83,6 +86,8 @@ unsigned swmp_m1_take_pickups(uint64_t generation, SwmpPickup pickups[SWMP_PICKU
 // Host: the enemy table to send (NULL stops it). Any peer: hits to send, and hits received.
 #define SWMP_ENEMY_HIT_QUEUE 32u
 void swmp_m1_publish_enemies(uint64_t generation, const SwmpEnemyTable *table);
+// Host: its level sensor's points, or NULL; sent with its position batches while enemies are synced.
+void swmp_m1_publish_level(uint64_t generation, const float *level);
 bool swmp_m1_send_enemy_hit(uint64_t generation, const SwmpEnemyHit *hit);
 unsigned swmp_m1_take_enemy_hits(uint64_t generation, SwmpEnemyHit hits[SWMP_ENEMY_HIT_QUEUE]);
 // PvP, while the host allows it: hits this game found on other players, and hits from other peers.

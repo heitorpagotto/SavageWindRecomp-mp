@@ -1,7 +1,66 @@
 # Current multiplayer handoff
 
 
-## PvP follow-up 2: Wizzrobe check, the dark star, three peers, 60 FPS (uncommitted, Linux)
+## Enemy ranks, arrow pickups, glide bank (uncommitted, Linux)
+
+- **Protocol is now 31, and the gamelib changed to `7b99c179c62b4d9c`.** A new site and patch, `mp_level_points`,
+  means `make gen`, then rebuild both peers.
+- **Enemy ranks follow the host.** Each save's level sensor (ksys LevelSensor) turns its defeated-enemy counts into
+  points: overall at `+0x8`, weapon at `+0xc` and enemy at `+0x10`. The sensor is at `*(0x7001e3b998) + 0x1d0` in
+  1.9.0. A placement ranks up by those points as it loads, so a host with many kills loaded a silver Bokoblin where
+  the client got a blue one.
+  - The host publishes its three points in its position batches (`STATE_LEVEL`, 12 bytes after the environment)
+    while "Sync enemies" is on.
+  - A client with "Sync enemies" on writes them into its own sensor every update. It also writes them in the new
+    hook right after the game's only call to the points calculation (`0x7001186bdc`), which runs again just before
+    placements rank up as areas load. The hook site is `mp_level_points`, at `0x7001540b1c` in 1.9.0.
+  - Leaving the lobby puts the client's own points back.
+  - Enemies already loaded keep their rank until their area loads again.
+- **Arrows on the ground.**
+  - A fired arrow is no longer tested for PvP hits once it has landed (it moved under 2 cm in an update). Before,
+    a player standing on one, or near it when its owner picked it up, was hit.
+  - A landed Normal Arrow is now collectible, like a dropped material. Other peers see the stock single-arrow pickup
+    `Obj_ArrowNormal_A_01` at the owner's spot. Its native Take goes through the owner's claim, and the owner deletes
+    its arrow. The pickup is held at the owner's pose, because it rolls downhill on its own (7 m in 3.5 s). Elemental
+    arrows still burst.
+  - Findings: `NormalArrow` (the bullet) shows no Take when spawned. `Obj_ArrowBundle_A_01` is "Arrow x5", and its
+    count isn't per actor.
+- **Glide bank.** The remote Link banked into a turn only on the straight `Glide`. With the stick held through a
+  turn, the native blend moves to `Float_Float_F`, so the bank dropped to zero mid-turn and Link snapped upright. Now
+  the sender sends the bank in every glide clip. The receiver applies it in full on `Glide`, `GlideForward` and
+  `GlideBack`, and at half on the side leans, whose clips tilt Link already. Interpolation smooths the switch.
+- **Checked on Linux** (30 FPS, two peers):
+  - Ranks (`rank3`, `rank4`): the host booted with all 50 sensor flags at 10 (points 30500, enemy 427), at the
+    Hyrule Field camp (-115, 127, 1170).
+    - Before the hook (`rank3`): the host's Middle placement loaded as `Enemy_Bokoblin_Dark`, the client's as
+      `Middle`.
+    - With the hook (`rank4`): every tracked enemy matched by position (`Dark` at (-113.4, 1171.4), `Junior` at the
+      two `LevelSensorMode 0` spots).
+    - The Great Plateau never ranks up (`rank1`, `rank2`).
+  - Arrows:
+    - `arr2`: the client stood on the host's landed arrow and kept 12 hearts, with no PvP hit.
+    - `arr4`, `arr5`: the client saw "Arrow / Take" and took one arrow ("Arrow" notification), and the host logged
+      "peer 1 took local item 1".
+    - `pick2`–`pick6` (one peer): the pickup candidates above.
+  - Glide (`glide1`–`glide4`): the receiver plays the host's dominant lean clip. Terrain blocked the screenshots,
+    so the bank change isn't confirmed by eye.
+  - `test-multiplayer` (level points round trip; a client's points are never taken; out-of-range points aren't
+    sent), `-animations`, `-direct`, `-webrtc`, `test_game_sites.py` and `git diff --check`.
+- **Not done or not checked:**
+  - Check the glide by eye on a real session.
+  - Only Normal Arrows can be collected; Ancient Arrows can't.
+  - Three peers for ranks and pickups.
+  - Weapon modifiers that enemies carry (they come from the weapon points) aren't checked.
+  - Bosses and Taluses are still unsynced.
+  [Enemy implementation](handoff/enemies.md#enemy-ranks)
+  [Verification](testing/enemies.md#enemy-ranks)
+- **Harness** (`build/m28-bombs/`):
+  - `pvp_duo.py goarrow[:m]` (the client walks to the host's landed arrow).
+  - `anim_duo.py TRACK=1` (the client's camera follows the host).
+  - `arrowpick_solo.py`, `arrowpos_solo.py`, and the fixture's `fx life <n>`.
+  - `host_flags_rank.txt` (the 50 sensor flags at 10, for `HOST_FLAGS`).
+
+## PvP follow-up 2: Wizzrobe check, the dark star, three peers, 60 FPS (committed `58e943f`, Linux)
 
 - Builds on `5ecc7fe`. Protocol 30 and gamelib `c2b91839676cfd89` are unchanged.
 - **The dark star was the hit stop, not the spark.** At a 0.05 step, Death Mountain's smoke plume drew as a dark

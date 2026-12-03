@@ -167,3 +167,20 @@
   items that were near the body at the death, not by allocation IDs (the client's horn was missed).
 - Not checked: Windows, three or more peers, 60 FPS, a client far from the host, night enemies
   (Stalkoblins), elemental damage over time, enemies dropping weapons when stunned, packet loss.
+
+
+## Enemy ranks
+
+- Linux, 30 FPS, two peers.
+  - Gamelib `c2b91839676cfd89` for `rank1`–`rank3` (no hook); `7b99c179c62b4d9c` for `rank4`.
+  - The host booted with `HOST_FLAGS` = every LevelSensor flag at 10 (`build/m28-bombs/host_flags_rank.txt`).
+  - `camp_run.sh` with `SWMP_FIXTURE_ESTATES`.
+- `rank1` (Senior kills only, enemy points 2.1) and `rank2` (all flags, enemy 427): the bow camp on the Plateau
+  stayed Junior on both peers.
+- `rank3`, at the Hyrule Field camp (-115, 127, 1170), HX/HZ -115/1215, CX/CZ -115/1200, with the per-update write
+  only:
+  - The client logged "enemy ranks follow the host: points 30500.0, weapon 366.000, enemy 427.000".
+  - The host's placement at (-113.4, 1171.4) was `Enemy_Bokoblin_Dark`; the client's was `Enemy_Bokoblin_Middle`.
+- `rank4`, with the hook: the first logged state of every tracked enemy matched (e2 `Dark`, e3/e4 `Junior`, the two
+  `LevelSensorMode 0` Juniors).
+- Not checked: three peers, leaving the lobby while ranked enemies are loaded, enemy weapon modifiers.

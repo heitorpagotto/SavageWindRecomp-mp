@@ -195,3 +195,25 @@
   player), and their positions are not synced. Enemies the host has not loaded are not synced.
   A weapon knocked out of an enemy's hand before it dies is not shared. Bosses are excluded.
   [Verification](../testing/enemies.md#enemy-sync-first-stage)
+
+
+## Enemy ranks
+
+- **Native.** `ksys::LevelSensor` sits at `*(0x7001e3b998) + 0x1d0` in 1.9.0.
+  - `0x7001186bdc` computes its points from `Ecosystem/LevelSensor.byml`: each `flag` entry is a
+    `Defeated_*_Num` count times its `point`, and each count is capped (a value of 2000 counted as 10).
+  - It stores the overall points at `+0x8`, the weapon points at `+0xc` (times `Level2WeaponPower` 0.012) and the
+    enemy points at `+0x10` (times `Level2EnemyPower` 0.014).
+  - The rank-up code (`not_rank_up`, around `0x7001186504`) compares the enemy points with each series' `value`.
+    The Bokoblin series is Junior 4, Middle 16, Senior 32, Dark 48.
+  - Its only caller is at `0x7001540b18`, and it runs as areas load.
+  - The Great Plateau's placements don't rank up.
+- **Sync.** `update_level` (`runtime/multiplayer_presence.c`):
+  - The host reads the three floats and publishes them (`swmp_m1_publish_level`). `runtime/multiplayer.c` puts them
+    in `SwmpLobby.level` while "Sync enemies" is on, and `mods/multiplayer/lobby.c` sends them as `STATE_LEVEL`.
+    Each value must be within 0 to `SWMP_LEVEL_POINTS_MAX`.
+  - A client with the option on keeps its own values (`level_follow.own`) and writes the host's every update. It
+    also hands them to `rt_mp_level_points` through atomics; the `mp_level_points` patch calls that after the
+    native calculation.
+  - When following stops, the client's own values go back.
+  [Verification](../testing/enemies.md#enemy-ranks)

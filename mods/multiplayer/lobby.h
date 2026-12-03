@@ -55,6 +55,9 @@ typedef struct {
     void (*player_hit_received)(const SwmpPlayerHit *hit);
     uint32_t features;  // client: negotiated features; host: supported features
     bool pvp;           // host: its PvP option (set by the caller); client: the option in the host's latest batch
+    // Host: its level sensor's points (set by the caller); client: the ones in the host's latest batch.
+    bool level_valid;
+    float level[3];
     bool joining;       // session ID is unknown until WELCOME
     bool waiting_welcome;
     char name[SWMP_PLAYER_NAME_SIZE];

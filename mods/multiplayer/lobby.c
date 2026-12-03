@@ -4,7 +4,13 @@
 #include <string.h>
 
 // The first byte of a position batch. Only the host sets it: its environment follows, and its PvP option.
-enum { STATE_ENVIRONMENT = 1u << 0, STATE_PVP = 1u << 1 };
+enum { STATE_ENVIRONMENT = 1u << 0, STATE_PVP = 1u << 1, STATE_LEVEL = 1u << 2 };
+
+static bool level_points_valid(const float level[3]) {
+    for (unsigned i = 0; i < 3; i++)
+        if (!(level[i] >= 0 && level[i] <= SWMP_LEVEL_POINTS_MAX)) return false;
+    return true;
+}
 
 void swmp_lobby_init(SwmpLobby *l, SwmpTransport transport) {
     *l = (SwmpLobby){.transport = transport};
@@ -360,7 +366,8 @@ void swmp_lobby_send_state(SwmpLobby *l, const SwmpPlayerSnapshot *local,
     }
     if (!(sample->flags & SWMP_PLAYER_SHIELD_POSE)) sample->shield_animation = SWMP_SHIELD_ANIM_NONE;
 
-    uint8_t data[SWMP_PACKET_HEADER_SIZE + 1 + SWMP_ENVIRONMENT_SIZE + SWMP_MAX_PEERS * SWMP_PLAYER_SNAPSHOT_MAX_SIZE];
+    uint8_t data[SWMP_PACKET_HEADER_SIZE + 1 + SWMP_ENVIRONMENT_SIZE + SWMP_LEVEL_SIZE +
+                 SWMP_MAX_PEERS * SWMP_PLAYER_SNAPSHOT_MAX_SIZE];
     uint8_t *payload = data + SWMP_PACKET_HEADER_SIZE;
     size_t size = 1;
     payload[0] = 0;
@@ -370,6 +377,15 @@ void swmp_lobby_send_state(SwmpLobby *l, const SwmpPlayerSnapshot *local,
         size += SWMP_ENVIRONMENT_SIZE;
     }
     if (host && l->pvp) payload[0] |= STATE_PVP;
+    if (host && l->level_valid && level_points_valid(l->level)) {
+        payload[0] |= STATE_LEVEL;
+        for (unsigned i = 0; i < 3; i++) {
+            uint32_t bits;
+            memcpy(&bits, &l->level[i], sizeof bits);
+            for (unsigned b = 0; b < 4; b++) payload[size + i * 4 + b] = (uint8_t)(bits >> (8 * b));
+        }
+        size += SWMP_LEVEL_SIZE;
+    }
     // Each host datagram replaces the entire state for this link. A dropped datagram or a late join
     // recovers from the next one without letting one player's sample overwrite another's in the transport.
     for (uint8_t i = 0; i < SWMP_MAX_PEERS; i++) {
@@ -463,14 +479,27 @@ static void position_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8
     bool host = l->session.role == SWMP_ROLE_HOST;
     size_t size = h->payload_size;
     SwmpHostEnvironment environment = {0};
-    if (!size || (data[0] & ~(STATE_ENVIRONMENT | STATE_PVP)) || (host && data[0])) return;
+    if (!size || (data[0] & ~(STATE_ENVIRONMENT | STATE_PVP | STATE_LEVEL)) || (host && data[0])) return;
     bool has_environment = (data[0] & STATE_ENVIRONMENT) != 0, pvp = (data[0] & STATE_PVP) != 0;
+    bool has_level = (data[0] & STATE_LEVEL) != 0;
+    float level[3] = {0};
     data++;
     size--;
     if (has_environment) {
         if (size < SWMP_ENVIRONMENT_SIZE || !swmp_environment_decode(&environment.state, data)) return;
         data += SWMP_ENVIRONMENT_SIZE;
         size -= SWMP_ENVIRONMENT_SIZE;
+    }
+    if (has_level) {
+        if (size < SWMP_LEVEL_SIZE) return;
+        for (unsigned i = 0; i < 3; i++) {
+            uint32_t bits = 0;
+            for (unsigned b = 0; b < 4; b++) bits |= (uint32_t)data[i * 4 + b] << (8 * b);
+            memcpy(&level[i], &bits, sizeof bits);
+        }
+        if (!level_points_valid(level)) return;
+        data += SWMP_LEVEL_SIZE;
+        size -= SWMP_LEVEL_SIZE;
     }
     if ((host ? size > SWMP_PLAYER_SNAPSHOT_MAX_SIZE || h->tick : h->tick != l->roster_epoch) ||
         swmp_session_accept(&l->session, h) != SWMP_RECEIVE_ACCEPT) return;
@@ -496,6 +525,8 @@ static void position_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8
     } else {
         l->environment = environment;
         l->pvp = pvp;
+        l->level_valid = has_level;
+        memcpy(l->level, level, sizeof l->level);
         for (uint8_t i = 0; i < SWMP_MAX_PEERS; i++)
             if (i != l->session.local_peer) l->positions[i] = positions[i];
     }

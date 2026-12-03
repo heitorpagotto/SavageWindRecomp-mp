@@ -169,7 +169,8 @@
     X(mp_enemy_target_link) \
     X(mp_profile_player) \
     X(mp_enemy_alert_level) \
-    X(mp_enemy_player_candidate)
+    X(mp_enemy_player_candidate) \
+    X(mp_level_points)
 
 typedef struct {
 #define GAME_SITE_FIELD(n) uint64_t n;

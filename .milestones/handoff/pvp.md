@@ -131,3 +131,14 @@ Splash, elemental blades, armor, attacker feedback and rod ownership (protocol 3
 - Rod ownership is unchanged and checked against a placed Wizzrobe. Its `FireRodLv1Fire` bullets come from its
   `EquipItem1` rod.
   [Verification](../testing/pvp.md#pvp-follow-up-2)
+
+
+## Arrow pickups and landed arrows
+
+- `test_arrow_hits` sets `LocalItem.landed` once an arrow moves less than `arrow_rest_m` (2 cm) in an update, and
+  doesn't test it again. That also covers the vanished step when its owner picks it up.
+- A landed Normal Arrow keeps `pose->collectible`, and `pickup_item` accepts `ITEMCAT_ARROW` for material-bit
+  identities. On a receiver, a collectible arrow is native, and `arrow_pickup_actor` spawns `Obj_ArrowNormal_A_01`.
+  It is placed at the owner's pose every update, since the single-arrow pickup rolls.
+- In the claim, the owner accepts an arrow like a material: no durability. `finish_native_take` treats
+  `ITEMCAT_ARROW` as non-equipment.

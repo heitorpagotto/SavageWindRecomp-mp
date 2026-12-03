@@ -1324,12 +1324,31 @@ static void pvp_test(void) {
     swmp_lobby_send_state(host, &position, NULL, 200);
     for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 201);
     CHECK(!lobbies[1].pvp && !lobbies[2].pvp);
+    // The host's level sensor points ride in its batches; a client's are never taken.
+    CHECK(!lobbies[1].level_valid);
+    host->level_valid = true;
+    host->level[0] = 30500.0f;
+    host->level[1] = 366.0f;
+    host->level[2] = 427.0f;
+    lobbies[2].level_valid = true;
+    lobbies[2].level[0] = 1.0f;
+    swmp_lobby_send_state(&lobbies[2], &position, NULL, 300);
+    swmp_lobby_poll(host, 300);
+    CHECK(host->level[0] == 30500.0f);
+    swmp_lobby_send_state(host, &position, NULL, 300);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 301);
+    CHECK(lobbies[1].level_valid && lobbies[1].level[0] == 30500.0f && lobbies[1].level[2] == 427.0f);
+    CHECK(lobbies[2].level_valid && lobbies[2].level[1] == 366.0f);
+    host->level[1] = -1.0f;  // out of range: the host sends none
+    swmp_lobby_send_state(host, &position, NULL, 400);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 401);
+    CHECK(!lobbies[1].level_valid && !lobbies[2].level_valid);
     CHECK(!swmp_lobby_send_player_hit(&lobbies[1], &hit.player_hit));
     forged.player_hit.attacker = 2;
     CHECK(raw_control(&lobbies[2].transport, lobbies[2].links[0].connection, SWMP_MSG_PLAYER_HIT, 2,
                       host->session.session_id, 101, &forged));
-    swmp_lobby_poll(host, 202);
-    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 202);
+    swmp_lobby_poll(host, 402);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 402);
     CHECK(player_hit_counts[0] == 1 && player_hit_counts[1] == 1);
     swmp_mock_destroy(mock);
 }

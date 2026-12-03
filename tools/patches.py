@@ -175,6 +175,11 @@ def _mp_enemy_player_candidate(gen, a):
             'if (rt_mp_enemy_candidate(c->x[0], c->x[1])) { c->x[0] = 1; return; } c->sp -= 0x60; }')
 
 
+def _mp_level_points(gen, a):
+    assert _word(gen, a) == 0xf9400fea, hex(_word(gen, a))  # ldr x10, [sp, #0x18]
+    return ('{ extern void rt_mp_level_points(void); rt_mp_level_points(); c->x[10] = LD64(c->sp + 0x18); }')
+
+
 def _mp_take_material(gen, a):
     assert _word(gen, a) == 0xd100c3ff
     return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
@@ -1717,6 +1722,7 @@ PATCHES = {
     'mp_profile_player': _mp_profile_player,
     'mp_enemy_alert_level': _mp_enemy_alert_level,
     'mp_enemy_player_candidate': _mp_enemy_player_candidate,
+    'mp_level_points': _mp_level_points,
     'mp_take_weapon': _mp_take_weapon,
     'mp_take_event': _mp_take_event,
     'mp_take_discovery': _mp_take_discovery,

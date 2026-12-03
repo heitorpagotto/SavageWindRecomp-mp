@@ -83,10 +83,11 @@ MP_EFFECT_MATRIX_SITES = ('mp_effect_matrix',)
 MP_ICEMAKER_SITES = ('mp_icemaker_manager', 'mp_icemaker_break', 'mp_link_receiver')
 MP_ENEMY_SITES = ('mp_actor_message', 'mp_enemy_target', 'mp_enemy_target_link', 'mp_profile_player',
                   'mp_enemy_alert_level', 'mp_enemy_player_candidate')
+MP_LEVEL_SITES = ('mp_level_points',)
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
                    MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
-                   MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES + MP_ENEMY_SITES)
+                   MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES + MP_ENEMY_SITES + MP_LEVEL_SITES)
 MP_ANIMATION_PLAY = ('90000008/9f00001f 1e3e1001 1e204100 f9400108/ffc003ff 910003e1 aa1503e0 '
                      '2a1403e2 2a1303e3 52800024 91004108 a9005be8 94000000/fc000000')
 
@@ -144,6 +145,11 @@ SITES = [
     # Perception sees only the local Link, so a copy whose peer noticed that peer's player is reported as found.
     Site('mp_enemy_alert_level', 'code', 'd101c3ff a9047bfd a90557f6 a9064ff4 910103fd f9400408 39546d09 37080429 '
          'f942a915 b40004d5 f9403c08 aa0003f4 39400108 35000488 2a1f03f3', 0),
+    # Right after the level sensor computes its points from the defeated-enemy flags (ksys LevelSensor, held by the
+    # instance at +0x1d0; the call's only caller). A client puts the host's points back here, so enemy placements
+    # rank up the same way on every peer.
+    Site('mp_level_points', 'code', '90000008/9f00001f 91000108/ffc003ff f9400108 f940e900 94000000/fc000000 '
+         'f9400fea b9025a9f', 5),
     # The player candidate of an enemy's target search (AI, candidate: process link pointer, matrix, position). A
     # found candidate becomes the battle target. Lynels go to battle this way, not through the alert action.
     Site('mp_enemy_player_candidate', 'code', 'd10183ff a9037bfd a90457f6 a9054ff4 9100c3fd aa0203f5 52800022 '
@@ -839,6 +845,7 @@ OPTIONAL_GROUPS = [
     MP_EFFECT_MATRIX_SITES,
     MP_ICEMAKER_SITES,
     MP_ENEMY_SITES,
+    MP_LEVEL_SITES,
     ('ui_layout_draw', 'ui_layout_native', 'ui_layout_pane'),
     ('replace_layout_calculate', 'pouch_can_receive', 'replace_toast_start', 'replace_pickup_status',
      'replace_draw_info_reset', 'actor_link_copy', 'replace_interaction_target', 'actor_link_assign',
@@ -1035,6 +1042,7 @@ KNOWN = {
         'mp_profile_player': 0x700120cdf0,
         'mp_enemy_alert_level': 0x700088d020,
         'mp_enemy_player_candidate': 0x70008689a0,
+        'mp_level_points': 0x7001540b1c,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

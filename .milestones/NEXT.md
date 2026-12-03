@@ -30,6 +30,9 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Enemy sync follow-up
 
+- Enemy ranks follow the host (protocol 31, `mp_level_points`). Check them with three peers, and check enemy weapon
+  modifiers.
+
 - Enemies go after the nearest player that their own copy fights, follow the copy that fights its own player, and
   replay its attacks. Molduga follows the lowest peer whose copy hunts (third to sixth stages, protocol 28). Still
   open:
@@ -51,6 +54,7 @@ Appearance. The owner will validate Linux manually and report issues.
   - Food defense on PvP damage (find where the defense buff is kept), and grass fire spreading on the target's game.
   - A rod burst beside a player, staged against a wall.
   - A frozen remote Link shows glints, not the white body (a material change).
+  - Collect Ancient Arrows too, and look at the glide bank by eye.
 - Check PvP and arrow sync on Windows and under packet loss.
   [Checkpoint](handoff/pvp.md#pvp-follow-up-2)
 

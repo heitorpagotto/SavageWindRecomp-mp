@@ -186,7 +186,11 @@ and the Thunderblade and the Ice and Shock Arrow splashes were checked.
 [Checkpoint](HANDOFF.md#pvp-follow-up-head-height-arrow-hits-frozen-glints-more-checks-committed-5ecc7fe-linux)
 PvP follow-up 2 (Linux): a placed Wizzrobe's bullets are rejected, the hit stop no longer breaks Death Mountain's
 plume, the spark is the flint's, and three peers and 60 FPS were checked.
-[Checkpoint](HANDOFF.md#pvp-follow-up-2-wizzrobe-check-the-dark-star-three-peers-60-fps-uncommitted-linux)
+[Checkpoint](HANDOFF.md#pvp-follow-up-2-wizzrobe-check-the-dark-star-three-peers-60-fps-committed-58e943f-linux)
+Enemy ranks, arrow pickups, glide bank (Linux): clients load enemies at the host's ranks (a silver Bokoblin is silver
+for everyone), landed Normal Arrows can be picked up by any player and no longer hurt, and the remote glider keeps
+its bank through a turn.
+[Checkpoint](HANDOFF.md#enemy-ranks-arrow-pickups-glide-bank-uncommitted-linux)
 
 Goal: peers fight the same enemies with synchronized movement, health, and behavior. Enemies can respond
 to any player in the encounter, and peers can damage one another without duplicate authoritative damage.

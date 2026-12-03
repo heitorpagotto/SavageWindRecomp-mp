@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 30u
+#define SWMP_PROTOCOL_VERSION 31u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -261,6 +261,12 @@ typedef enum {
     SWMP_PVP_SOURCE_SPLASH,
     SWMP_PVP_SOURCE_COUNT,
 } SwmpPvpSource;
+
+// The host's level sensor (1.9.0: the overall, weapon and enemy points its save's defeated enemies give), which
+// decides how far each enemy placement ranks up as it loads. Clients use it, so every peer loads the same enemy
+// (a silver Bokoblin for the host is one for everyone). Sent in the host's position batches, after the environment.
+#define SWMP_LEVEL_SIZE 12u
+#define SWMP_LEVEL_POINTS_MAX 1000000.0f
 
 // Quarter hearts: the most a hit can take, above any native attack.
 #define SWMP_PVP_DAMAGE_MAX 4000u

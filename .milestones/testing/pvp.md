@@ -125,3 +125,13 @@
 - `pvp56` (60 FPS, armored client): "for 1 (5, defense 9)". Hit stop ratio 0.100–0.102 for four frames, interval 1.
   `pvp57` (60 FPS): Fire Arrow "arrow hit peer 1 for 5 fire", and the client went 12 → 0.
 - The four multiplayer test targets pass.
+
+
+## Arrow pickups and landed arrows
+
+- `pick2` (apple) shows "Take" and is taken. `pick3` (`Obj_ArrowNormal_A_01`) and `pick4` (`NormalArrow`) show no
+  prompt. `pick5` (`Obj_ArrowBundle_A_01`) is "Arrow x5", and setting its life to 1 (`pick6`) keeps it at x5.
+- `pos1`: a spawned `Obj_ArrowNormal_A_01` rolled from -1041.4 to -1048.4 in 3.5 s, which is why it had no prompt.
+- `arr2`: the client stood on the host's landed arrow, with no hit and 12 kept.
+- `arr4`, `arr5` (`goarrow:1.2`): "Arrow / Take", "native Take completed for NormalArrow from peer 0", the "Arrow"
+  notification, and on the host "peer 1 took local item 1".

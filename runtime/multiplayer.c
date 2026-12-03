@@ -34,6 +34,8 @@ static SwmpNameAnchor name_anchors[SWMP_MAX_PEERS];
 static SwmpGearSet local_gear;
 static SwmpEnvironment local_environment;
 static bool environment_valid;
+static float local_level[3];  // the host's level sensor points (swmp_m1_publish_level)
+static bool level_valid;
 static SwmpPickup incoming_pickups[SWMP_PICKUP_QUEUE], outgoing_pickups[SWMP_PICKUP_QUEUE];
 static unsigned incoming_count, outgoing_count;
 static SwmpEnemyTable local_enemies;
@@ -97,6 +99,15 @@ unsigned swmp_m1_take_player_hits(uint64_t generation, SwmpPlayerHit hits[SWMP_P
     if (count) incoming_player_hit_count = 0;
     pthread_mutex_unlock(&view_lock);
     return count;
+}
+
+void swmp_m1_publish_level(uint64_t generation, const float *level) {
+    pthread_mutex_lock(&view_lock);
+    if (generation && generation == roster.lobby_generation) {
+        level_valid = level != NULL;
+        if (level) memcpy(local_level, level, sizeof local_level);
+    }
+    pthread_mutex_unlock(&view_lock);
 }
 
 void swmp_m1_publish_enemies(uint64_t generation, const SwmpEnemyTable *table) {
@@ -478,6 +489,9 @@ void swmp_m1_update(void) {
     outgoing_count = 0;
     SwmpEnemyTable enemies = local_enemies;
     bool send_enemies = enemies_valid && settings_multiplayer_sync_enemies();
+    bool send_level = level_valid && settings_multiplayer_sync_enemies();
+    float level[3];
+    memcpy(level, local_level, sizeof level);
     SwmpEnemyHit hits[SWMP_ENEMY_HIT_QUEUE];
     unsigned hit_count = outgoing_hit_count;
     memcpy(hits, outgoing_hits, hit_count * sizeof *hits);
@@ -545,7 +559,12 @@ void swmp_m1_update(void) {
         swmp_lobby_poll(&lobby, now);
         SwmpPlayerSnapshot position = {0};
         // The host's option decides for everyone. Its position batches carry it to the clients.
-        if (lobby.session.role == SWMP_ROLE_HOST) lobby.pvp = settings_multiplayer_pvp();
+        if (lobby.session.role == SWMP_ROLE_HOST) {
+            lobby.pvp = settings_multiplayer_pvp();
+            // So are its enemies' ranks, while enemies are synced.
+            lobby.level_valid = send_level;
+            memcpy(lobby.level, level, sizeof lobby.level);
+        }
         if (sample_lobby == lobby_generation && swmp_position_fresh(&sample, now)) {
             position = sample.snapshot;
             swmp_lobby_set_equipment(&lobby, gear);
@@ -581,6 +600,8 @@ void swmp_m1_update(void) {
         admitted.local_peer = lobby.session.local_peer;
         admitted.host = lobby.session.role == SWMP_ROLE_HOST;
         admitted.pvp = lobby.pvp;
+        admitted.level_valid = lobby.level_valid && lobby.session.role != SWMP_ROLE_HOST;
+        memcpy(admitted.level, lobby.level, sizeof admitted.level);
         memcpy(admitted.positions, lobby.positions, sizeof admitted.positions);
         memcpy(admitted.equipment, lobby.equipment, sizeof admitted.equipment);
     }
@@ -614,7 +635,7 @@ void swmp_m1_update(void) {
         local_position = (SwmpPosition){0};
         memset(name_anchors, 0, sizeof name_anchors);
         local_gear = (SwmpGearSet){0};
-        environment_valid = false;
+        environment_valid = level_valid = false;
     }
     if (roster.lobby_generation != admitted.lobby_generation) {
         incoming_count = outgoing_count = 0;
