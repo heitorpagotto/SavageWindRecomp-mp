@@ -172,6 +172,7 @@
     X(mp_enemy_player_candidate) \
     X(mp_level_points) \
     X(mp_enemy_sleep) \
+    X(mp_enemy_sight) \
     X(mp_enemy_drop_weapon) \
     X(mp_enemy_drop_info)
 

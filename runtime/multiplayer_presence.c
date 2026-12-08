@@ -261,6 +261,7 @@ static struct {
     uint32_t model[SWMP_ARMOR_SLOTS];
     uint8_t dye[SWMP_ARMOR_SLOTS];
     uint16_t defense[SWMP_ARMOR_SLOTS];  // each worn piece's defense, which PvP damage takes off (damage_link)
+    bool monster_mask;
 } local_armor;
 
 static void pvp_reset(void);
@@ -1334,6 +1335,16 @@ static SwmpGearSet sample_gear(Cpu *cpu, uint64_t actor, uint64_t heap_size, con
     return gear;
 }
 
+// The Bokoblin, Moblin, Lizalfos, Lynel and Majora's masks: enemies look at Link and do not fight him.
+static bool monster_mask(const char *name) {
+    static const char *const masks[] = {
+        "Armor_022_Head", "Armor_045_Head", "Armor_055_Head", "Armor_056_Head", "Armor_172_Head",
+    };
+    for (unsigned i = 0; i < sizeof masks / sizeof *masks; i++)
+        if (!strcmp(name, masks[i])) return true;
+    return false;
+}
+
 static void sample_armor(Cpu *cpu, uint64_t actor, uint64_t heap_size, uint64_t now, SwmpGearSet *gear) {
     const SwmpArmorCatalog *catalog = swmp_romfs_armor_catalog();
     // These are the native retained head, upper and lower armor indices in 1.9.0.
@@ -1355,6 +1366,7 @@ static void sample_armor(Cpu *cpu, uint64_t actor, uint64_t heap_size, uint64_t 
                 if (guest_range(name, 48) && memchr((const void *)(uintptr_t)name, 0, 48)) {
                     local_armor.model[part] = swmp_armor_identity(catalog, part, (const char *)(uintptr_t)name);
                     local_armor.defense[part] = (uint16_t)swmp_armor_defense(catalog, part, (const char *)(uintptr_t)name);
+                    if (!part) local_armor.monster_mask = monster_mask((const char *)(uintptr_t)name);
                     uint32_t dye = local_armor.model[part] && g_site.mp_armor_dye ?
                         (uint32_t)call(&scratch, g_site.mp_armor_dye, link, 0, 0) : 0;
                     local_armor.dye[part] = dye <= SWMP_ARMOR_DYE_MAX ? dye : 0;
@@ -4051,7 +4063,7 @@ static bool blood_moon_playing, blood_moons_known;
 // instead, so every peer sees the enemy go after the same player. The damage stays native on that player's own
 // game, where the same enemy fights that player. (1.9.0) The enemy's target block at +0xc48 keeps a process link at +8
 // (unit, ID, acquired) and copies of the target's matrix and position; the AI resolves the link.
-enum { ENEMY_TARGET_BLOCK = 0xc48, PROC_LINK_SIZE = 0x10 };
+enum { ENEMY_TARGET_BLOCK = 0xc48, ENEMY_BLOCKED_OFFSET = 0xf4c, PROC_LINK_SIZE = 0x10 };
 static const float enemy_target_radius = 30.0f, enemy_target_margin = 2.0f;
 // A copy that keeps its player reports it with its position: every 250 ms while it moves (25 cm since the last
 // report), and every second while it stands. The other peers keep setting their unaware copy on that player for 3 s
@@ -4070,7 +4082,7 @@ static const uint64_t enemy_follow_stale_ns = UINT64_C(1500000000), enemy_follow
 // notices.
 static const float enemy_follow_ahead = 0.5f, enemy_follow_top_speed = 30.0f;
 static const uint64_t enemy_hunt_ns = UINT64_C(6000000000), enemy_sensed_ns = UINT64_C(1500000000),
-    enemy_notice_settle_ns = UINT64_C(1500000000);
+    enemy_notice_settle_ns = UINT64_C(1500000000), enemy_masked_settle_ns = UINT64_C(8000000000);
 // The leader's attacks: each attack state it starts is played on the copies that follow it within 6 m, so every peer
 // sees the same attack, not only the same position. The AI carries on from there, as after a replayed hit reaction.
 // A copy farther away than that closes the gap four times as fast for half a second, then plays it.
@@ -4411,18 +4423,54 @@ int rt_mp_enemy_candidate(uint64_t ai, uint64_t candidate) {
     return 0;
 }
 
+// Whether an enemy sees its battle target (target block; AI threads). Awareness holds only this game's Link, so a copy
+// lost a remote Link as soon as he left its view, searched, was set on him again and lost him again. While that
+// player's own copy fights him (the redirect or the alert), this one sees him too.
+int rt_mp_enemy_sees_target(uint64_t block) {
+#ifdef SW_MULTIPLAYER
+    uint64_t links = atomic_load(&proxy_links);
+    if (!links || !guest_range(block, 0x20)) return 0;
+    uint64_t unit = LD64(block + 8), actor = block - ENEMY_TARGET_BLOCK;
+    if (!unit) return 0;
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
+        uint8_t peer;
+        if (atomic_load(&enemy_redirects[i].enemy) == actor) peer = atomic_load(&enemy_redirects[i].peer);
+        else if (atomic_load(&enemy_alerted[i]) == actor) peer = atomic_load(&enemy_alerted_peer[i]);
+        else continue;
+        return peer < SWMP_MAX_PEERS && LD64(links + peer * PROC_LINK_SIZE) == unit;
+    }
+#else
+    (void)block;
+#endif
+    return 0;
+}
+
+// (1.9.0) An enemy counts the frames its way is blocked, and from 60 on it gives up on a player as soon as it notices
+// them. It then calms down natively and the count starts over. A copy is set on its remote player again at once, so
+// that player needs a new count, or the copy gives up several times a second and never fights.
+static void new_remote_target(uint64_t enemy, uint64_t link) {
+    uint64_t block = enemy + ENEMY_TARGET_BLOCK;
+    if (LD64(block + 8) != LD64(link) || LD32(block + 16) != LD32(link + 8)) ST32(enemy + ENEMY_BLOCKED_OFFSET, 0);
+}
+
 // Runs on the AI's threads: reads only the redirect table and the guest links.
 void rt_mp_enemy_target(Cpu *cpu) {
 #ifdef SW_MULTIPLAYER
     uint64_t unit = atomic_load(&redirect_player_unit), links = atomic_load(&proxy_links), link = cpu->x[1];
-    if (!unit || !links || !guest_range(link, PROC_LINK_SIZE) || LD64(link) != unit) return;
+    if (!unit || !links || !guest_range(link, PROC_LINK_SIZE)) return;
     uint64_t enemy = cpu->x[0] - ENEMY_TARGET_BLOCK;
+    if (link >= links && link < links + SWMP_MAX_PEERS * PROC_LINK_SIZE) {
+        new_remote_target(enemy, link);
+        return;
+    }
+    if (LD64(link) != unit) return;
     for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
         if (atomic_load(&enemy_redirects[i].enemy) != enemy) continue;
         uint8_t peer = atomic_load(&enemy_redirects[i].peer);
         if (peer >= SWMP_MAX_PEERS) return;
         uint64_t proxy_link = links + peer * PROC_LINK_SIZE, proxy = proxy_behind(proxy_link);
         if (!proxy) return;
+        new_remote_target(enemy, proxy_link);
         cpu->x[1] = proxy_link;
         cpu->x[2] = proxy + 0x398;
         cpu->x[3] = 0;  // the native code takes the position from the link
@@ -4624,7 +4672,9 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         else if (state && !strcmp(state, "Doubt")) e->doubts = true;
         if ((!target_valid && now - e->released_at >= enemy_notice_retry_ns) || enemy_sensed(e, now))
             e->released = false;
-        bool settled = e->noticed_here || enemy_battles(actor) || now - e->targeted_at >= enemy_notice_settle_ns;
+        // It can walk up to a masked Link for several seconds before it doubts him.
+        uint64_t settle = local_armor.monster_mask ? enemy_masked_settle_ns : enemy_notice_settle_ns;
+        bool settled = e->noticed_here || enemy_battles(actor) || now - e->targeted_at >= settle;
         bool noticed = targeted && settled && !unseen && !e->doubts && !e->released;
         bool reports = noticed;
         if (e->senses_only) {

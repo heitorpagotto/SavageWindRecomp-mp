@@ -186,6 +186,12 @@ def _mp_enemy_sleep(gen, a):
             f'if (!(c->x[0] & 1) && !rt_mp_enemy_alerted(LD64(c->x[19] + 8))) goto L_{a + 0x14:x}; }}')
 
 
+def _mp_enemy_sight(gen, a):
+    assert _word(gen, a) == 0xd10283ff, hex(_word(gen, a))  # sub sp, sp, #0xa0
+    return ('{ extern int rt_mp_enemy_sees_target(uint64_t); '
+            'if (rt_mp_enemy_sees_target(c->x[0])) { c->x[0] = 1; return; } c->sp -= 0xa0; }')
+
+
 def _mp_take_material(gen, a):
     assert _word(gen, a) == 0xd100c3ff
     return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
@@ -1730,6 +1736,7 @@ PATCHES = {
     'mp_enemy_player_candidate': _mp_enemy_player_candidate,
     'mp_level_points': _mp_level_points,
     'mp_enemy_sleep': _mp_enemy_sleep,
+    'mp_enemy_sight': _mp_enemy_sight,
     'mp_take_weapon': _mp_take_weapon,
     'mp_take_event': _mp_take_event,
     'mp_take_discovery': _mp_take_discovery,

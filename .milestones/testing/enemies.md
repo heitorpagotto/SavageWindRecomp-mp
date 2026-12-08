@@ -1,5 +1,36 @@
 # Enemies
 
+## Enemy sync follow-up 2
+
+- Setup (2026-12-08): as the follow-up below, two peers, 30 FPS limit, the player's mod overlay active. Gamelib
+  `22a8b4d5e72b9b6c` for `stareM2`, `stareU2`, `fight2`, `night3`, `lyn2`, `hinox3`, `leave` and `leave2`, a tracer build for `fix1`
+  and `fix2`, and `b9d9b31f62b6b888` before the fix.
+- `trip` (before the fix): the host was in the Oman Au shrine while the client killed the four enemies of the camp outside.
+  The host had all four kills while inside. After it left by the elevator its copies died, and at the camp `Demo040_0` (the
+  chest unlocking) played. The client killed two at the bow camp during the host's fast travel to the Plateau tower, and
+  the host's copies died when it arrived. The kills were forced (`edmg`); the shrine and the travel were real.
+- `night1`, `night2`, `night3` (23:00, masked host): the camp slept on both. With the horn guard dead, the client's whistle woke
+  its copies, and the host's played `SleepEnd` about 1.5 s later and fought.
+- `fight1`, `fight2`: the client's sword knocked the silver Bokoblin's bow away. The host's dropped it too, and after the kill
+  one bow lay at the same spot on both.
+- `loss2` (10% of both peers' UDP packets dropped, 367 of 3600 on one): every hit, death and drop arrived, and health was the
+  same on both.
+- Flicker, `stare.py` (the client stands in the camp for about 50 s), host copies of enemies 1 and 2, `Search` states:
+
+  | Run | Enemy 1 | Enemy 2 |
+  | --- | --- | --- |
+  | `stareM`, masked host, before | 101 | 25 (150 on the client) |
+  | `stareM2`, masked host, sight hook only | 156 | 81 |
+  | `fix1`, masked host, both fixes | under 3 | 5 |
+  | `stareU2`, unmasked host, sight hook only | 12 | 41 |
+  | `fix2`, unmasked host, both fixes | 9 | 29 (one spell at 29 m) |
+
+- Mask: in `stareM` the masked host's enemy 2 was reported as noticed while it walked over. In `stareM2` it was not.
+- `lyn2`, `hinox3`: the copies followed and fought as before. `leave2`: after the client went away, the guard and one Bokoblin
+  noticed the host when it came close.
+- `test-multiplayer`, `-animations`, `-direct`, `-webrtc`, `test_game_sites.py`, `test_layout.py`, `git diff --check`. No crash.
+
+
 ## Enemy sync follow-up
 
 - Setup (2026-12-08): Linux (Fedora 45), BOTW 1.9.0 + DLC, RTX 3070 Ti, protocol 34, 60 FPS, 50% render scale, god mode,

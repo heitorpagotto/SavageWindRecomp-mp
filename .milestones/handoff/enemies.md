@@ -1,5 +1,26 @@
 # Enemies
 
+## Enemy sync follow-up 2
+
+- **Target status (1.9.0).** `0x70007a3758` updates the target block every frame. Its status is at `+0x7c`: 0 none, 1 lost,
+  2 seen, 3 not attackable, 4 just lost. `0x70007a39fc` decides "seen": the target is in the awareness (sight `+0x260`, or
+  `+0x278`), or in the view cone. `mp_enemy_sight` hooks its entry. `rt_mp_enemy_sees_target` answers yes while the copy is
+  redirected to or alerted for a peer and its target is that peer's proxy. The leader's notices stop when its own copy
+  loses the player, so the others lose the player up to 3 s later.
+- **Blocked count (1.9.0).** Actor `+0xf4c` counts frames while bit 7 of `[actor +0x598] +8` is set, and is 0 otherwise.
+  `0x7000aadd40` compares it with a limit of 60; two other checks use 240. `EnemyFindPlayer` (`0x7000840b9c`) fails at 60 if its
+  target is a player and it is in `気づき` (notice) or `危険回避` (avoid danger). The root AI (`0x70008629e0`) then searches for
+  other candidates, skips players and clears the target (`0x7000aa6a70`).
+- **Fix.** `new_remote_target` zeroes the count when a copy gets a proxy that isn't already its target. It runs in the
+  setter's hook (`rt_mp_enemy_target`), which every way of setting a target passes through.
+- **Masks.** `local_armor.monster_mask`: head armor 022 (Bokoblin), 045 (Moblin), 055 (Lizalfos), 056 (Lynel), 172 (Majora).
+  It only lengthens the settle time (`enemy_masked_settle_ns`), so an enemy without the battle bit can still notice.
+- **AI nodes (1.9.0).** Flags at `+0x1b` (bit 0 finished, bit 1 failed), current child index at `+0x1c`, child count at `+0x28`,
+  child pointers at `+0x30`.
+- **Sleeping camps.** `SleepSelect` needs no hook: setting the target on a sleeping Bokoblin plays `SleepEnd` natively.
+  [Verification](../testing/enemies.md#enemy-sync-follow-up-2)
+
+
 ## Enemy sync follow-up
 
 - **Kill list.** `killed_placements` (512) is cleared only with the lobby, the option or a Blood Moon

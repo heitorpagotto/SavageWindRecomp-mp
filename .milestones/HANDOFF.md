@@ -1,6 +1,38 @@
 # Current multiplayer handoff
 
-## Enemy sync follow-up: kills, perception, sleepers, knocked weapons (Linux)
+## Enemy sync follow-up 2: copies that kept giving up, real-play checks (uncommitted, Linux)
+
+- **The gamelib changed to `22a8b4d5e72b9b6c`** (new site `mp_enemy_sight`). Run `make gen` and rebuild every peer. The
+  protocol is still 34.
+- **Copies gave up on remote players.** A melee Bokoblin's copy could switch between `Search` and `Run` several times a
+  second and never fight. There were two reasons, and both are fixed:
+  - An enemy loses a target outside its view unless its awareness holds that target. Awareness never holds a remote Link.
+  - An enemy whose way has been blocked for 60 frames drops a player as soon as it notices them. The copy was set on the
+    player again with the old count, so it dropped them at once.
+- **Masked player reported as noticed.** An enemy can walk up to a masked Link for several seconds before it doubts him.
+  With a monster mask on, a notice without the battle bit now takes 8 s instead of 1.5 s.
+- **Checked in real play, no change needed:** a kill while the host was in a shrine, a kill during its fast travel, a skull
+  camp's chest after arrival kills, a camp asleep at night (with and without its horn guard), a bow knocked away by real
+  hits, and a fight with 10% packet loss.
+- **Not done or not checked:**
+  - A player about 30 m away that the enemy can't reach: the copy still switched between `Search` and `Walk` for a moment
+    (`fix2`, after a teleport).
+  - On the host the blocked count kept rising for some copies, also without a follow. Why is unknown.
+  - Rock throws (`GrabAndShoot`, `Throw`) aren't replayed. Only states with `Attack` in their name are.
+  - Masks other than Majora's, shock disarms, several players fighting at once, a real Yiga ambush, Molduga's last lunge,
+    the slides by eye, 60 FPS, Windows, delay and jitter (only loss was tested).
+  [Implementation](handoff/enemies.md#enemy-sync-follow-up-2)
+  [Verification](testing/enemies.md#enemy-sync-follow-up-2)
+- **Harness** (`build/esync/`, see the next section):
+  - New scripts: `night.py`, `night2.py`, `trip.py` (shrine, fast travel, chest), `fight.py` (real sword hits, `LOSS=10` drops
+    UDP packets through `loss.so`), `stare.py` (counts each copy's states), `solo.py` with `cc.py` (drive one game by hand).
+  - The state lines now end with the target block's status, distance and the blocked count.
+  - `FXCLEAR=1` adds a tracer that logs which AI node dropped a target. It changes the gamelib, so set it for `sync.sh`,
+    `gen.sh` and `go.sh` alike, and regenerate without it afterwards.
+  - The runs inherit `SAVAGEWIND_ROMFS_OVERLAY` (the player's mods) from the desktop's environment.
+
+
+## Enemy sync follow-up: kills, perception, sleepers, knocked weapons (committed `c500b9a`, Linux)
 
 - **Protocol is now 34, and the gamelib changed to `b9d9b31f62b6b888`** (sites `mp_enemy_sleep`,
   `mp_enemy_drop_weapon`, `mp_enemy_drop_info`). Run `make gen` and rebuild every peer.
@@ -17,12 +49,7 @@
   (host) or deleted (client).
 - **Attacks beyond 6 m** are replayed once the copy has closed in (up to 0.5 s). Molduga is tracked to 250 m, and other
   enemies are kept to 120 m.
-- **Not done or not checked:**
-  - A real fast travel or shrine visit (the world change was forced with `fx reset`), and a camp chest after arrival kills.
-  - A disarm by a real hit (the drop was forced; the pickup was real).
-  - Molduga's last lunge after the leader's hunt ends: changed, but the case did not come up.
-  - Only Taluses and Hinoxes use the hooked sleep AI. Sleeping Bokoblins use `SleepSelect` (not checked).
-  - Enemy weapon modifiers, a real Yiga ambush, packet loss, looking at the slides by eye.
+- What was left open here is in the section above.
   [Implementation](handoff/enemies.md#enemy-sync-follow-up)
   [Verification](testing/enemies.md#enemy-sync-follow-up)
 - **Harness** (`build/esync/`, ignored, on the RTX 3070 Ti desktop; `build/m28-bombs` is only on the laptop):

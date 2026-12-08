@@ -30,17 +30,18 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Enemy sync follow-up
 
-- Kills while away, false notices, masks, sleeping Taluses and Hinoxes, and knocked weapons are done (protocol 34).
-  [Checkpoint](handoff/enemies.md#enemy-sync-follow-up) Still to check in a real session:
-  - Fast travel and shrine visits after a kill elsewhere, and a skull camp's chest after arrival kills.
-  - Weapons knocked away by real hits and shocks, with several enemies and players around.
-  - A camp asleep at night, with one player sneaking up (`SleepSelect` isn't hooked).
+- Kills while away, false notices, masks, sleepers, knocked weapons and copies that kept giving up on remote players are
+  done (protocol 34). Shrine visits, fast travel, camp chests, a camp at night and 10% packet loss are checked.
+  [Checkpoint](handoff/enemies.md#enemy-sync-follow-up-2) Still open:
+  - Find why the blocked count (actor `+0xf4c`) keeps rising for some copies on the host.
+  - Replay rock throws (`GrabAndShoot`, `Throw`) on the other peers.
+  - Weapons knocked away by shocks, and with several enemies and players around.
   - A real Yiga ambush. Yiga don't follow position (they fight their own player only).
   - The follow slide and the replayed attacks by eye, and Molduga's last lunge after the leader's hunt ends.
 - Check enemy weapon modifiers and ranks with three peers.
 - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
-- Check enemy sync on Windows and under real packet loss.
+- Check enemy sync on Windows, and with network delay and jitter.
 
 ## PvP and arrow follow-up
 
