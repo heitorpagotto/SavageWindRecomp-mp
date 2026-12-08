@@ -1,5 +1,28 @@
 # Enemies
 
+## Enemy sync follow-up 5
+
+- Setup (2026-12-08): as follow-up 4.
+- `slide.py` (masked host 18 m from the fight, the client walks in circles): time the host's copies stood but moved faster than
+  0.7 m/s, of the time they stood. The client's own enemies do this for 1 to 2 s as well (turns).
+
+  | Run | Sliding | Median gap, enemies 1 to 3 |
+  | --- | --- | --- |
+  | `slide1` (before) | 5.8 of 108 s | 0.7, 1.0, 0.7 m |
+  | `slide2` (standing rule; enemy 2 stuck) | 2.2 of 54 s | 1.8, 4.5, 1.1 m |
+  | `slide3` | 2.4 of 105 s | 0.9, 0.6, 0.8 m |
+  | `slide4` (stuck rule; enemy 1 at the masked host) | 1.1 of 112 s | 21.2, 0.6, 1.2 m |
+  | `slide5`, `slide6` | 2.3 of 112 s, 3.6 of 114 s | 0.8 to 1.1 m |
+  | `slide7`, `slide8`, `slide9` (final) | 2.0 of 116 s, 4.6 of 122 s, 3.0 of 114 s | 0.5 to 1.2 m |
+
+- `ambush`: the traveler was gone on the host when the copy appeared. Hits, the death and the bananas as in `yiga1`.
+- `hide`: the three archers at (-3748, 1412) matched by placement, with no spawn messages and no extra actors. No Yiga inside.
+- `mob` (Moblin masks), `bmask`: no notices. `liz` (Lizalfos masks): the Lizalfos stayed in `Wait`; one other enemy noticed the host.
+  `lynm` (Lynel masks): the host's Lynel fought after a while, and the client's followed.
+- `mfight` (the client in Majora's Mask attacks): the silver Bokoblin fought back, and its health matched to the end.
+- `trio5`, `mold6`, `leave2`, `lyn5`: as before. `test-multiplayer`, `-animations`, `-direct`, `-webrtc`, `git diff --check`. No crash.
+
+
 ## Enemy sync follow-up 4
 
 - Setup (2026-12-08): as follow-up 3, protocol 35.

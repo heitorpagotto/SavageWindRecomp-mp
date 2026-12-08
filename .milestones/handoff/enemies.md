@@ -1,5 +1,19 @@
 # Enemies
 
+## Enemy sync follow-up 5
+
+- **Standing copies.** `update_enemy_targets` passes `standing` for `BattleWait`, `Wait`, `Guard`, `Turn`, `GuardTurn`, `Noise` and `Cry`.
+  `follow_enemy` then leaves up to `enemy_standing_slack` (3 m) alone and closes a wider gap only to that. A pending attack
+  replay closes it as before. Molduga isn't affected.
+- **Stuck copies.** `apart_since` starts when the gap is over 3 m and ends under it, or without a follow. After `enemy_apart_ns`
+  (3 s) the copy snaps.
+- **Masks.** `enemy_fooled`: a monster mask, a family it fools, and no damage from here for 10 s (`hurt_at`). Such a Link is never
+  the nearest choice while a peer is engaged, and a state that starts with `Doubt` counts as doubt even with the battle bit.
+- **Travelers.** A requested Yiga copy sets `enemy_spawns.traveler_pos` for 5 s. `scan_enemy` deletes the first `Npc_Assassin_*` within
+  25 m, outside events.
+  [Verification](../testing/enemies.md#enemy-sync-follow-up-5)
+
+
 ## Enemy sync follow-up 4
 
 - **Masks.** `TrackedEnemy.fooled_by_mask` (by actor name) with `local_armor.monster_mask` turns off the settle time, so only the

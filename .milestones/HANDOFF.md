@@ -1,6 +1,48 @@
 # Current multiplayer handoff
 
-## Enemy sync follow-up 4: masks, idle Molduga, real Yiga ambush (uncommitted, Linux)
+## For the owner to test: enemy sync
+
+Every player needs the same build (protocol 35, gamelib `22a8b4d5e72b9b6c`). Note who hosted, where it happened and what each
+screen showed, and keep both `savagewind.log` files.
+
+- [ ] **How fights look.** Watch a friend fight a camp from 10 to 20 m away. Look for enemies that glide while standing, jump to
+      another spot, run in place, or attack in a different place than on your friend's screen.
+- [ ] **Two or three players on one camp.** Enemy health, deaths and drops match, and there is one of each weapon afterwards.
+- [ ] **Leave and come back.** Walk more than 50 m from the fight and return. The enemies fight you again.
+- [ ] **Yiga hideout, inside.** Needs a save from before Master Kohga is beaten. Guards match, with no extra copies.
+- [ ] **Yiga ambush.** Talk to a disguised traveler with a friend near. Both get the Yiga, and the traveler is gone for both.
+- [ ] **Lizalfos mask.** Stand in plain view of Lizalfos with both players masked. They look puzzled and don't attack.
+- [ ] **One masked, one not.** The unmasked player fights while the masked one stands near. The enemies stay on the fighter.
+- [ ] **Molduga.** Take turns walking on the sand. It comes up at the same place on both screens.
+- [ ] **Windows.** Any of the above with a Windows player.
+
+Known and not a sync bug: enemies about 40 to 58 m away or farther can stand still on your screen (the game stops them), and
+each game throws its own rocks.
+
+## Enemy sync follow-up 5: smoother copies, masks in a fight, travelers (committed, Linux)
+
+- **No rebuild of the game library** (`22a8b4d5e72b9b6c`), and the protocol stays 35.
+- **Less sliding.** A copy that stands keeps a gap of up to 3 m to the leader's until it moves by itself. Before, every gap over
+  1.5 m was closed at 4 m/s with its feet still.
+- **Stuck copies.** A copy could run against an obstacle the leader's had walked around, and stay 5 m off for a whole fight. One
+  that is more than 3 m behind for 3 s is now moved to the leader's spot. (Such a copy's blocked count from follow-up 2 kept
+  rising too.)
+- **Masks in a fight.** An enemy from another player's fight could turn to a masked Link, doubt him with its battle bit still
+  set, and stay there. A masked Link who hasn't hurt an enemy for 10 s no longer takes it from another player.
+- **Travelers.** The disguised traveler disappears in the other games when their copy of the ambush Yiga spawns.
+- **Checked:** the archers outside the Yiga hideout (no extra copies), the Moblin and Lynel masks, a masked player who attacks.
+- **Not done or not checked:**
+  - The guards inside the hideout: this save has finished that part, so they don't load.
+  - Lizalfos mask: both Lizalfos stayed in `Wait`, so they may not have seen the players.
+  - A removed traveler comes back in that game when the area loads again.
+  - A game that was away when a placed weapon was shared still has its own.
+  - A person watching a fight, and Windows.
+  [Implementation](handoff/enemies.md#enemy-sync-follow-up-5)
+  [Verification](testing/enemies.md#enemy-sync-follow-up-5)
+- **Harness:** `slide.py` (`FX_TRACK`: every copy's position each frame, sliding time and gap), `ambush.py`, `hide.py`, `masks.py`, and
+  `CMASK=1` for `fight.py`.
+
+## Enemy sync follow-up 4: masks, idle Molduga, real Yiga ambush (committed `1e4c785`, Linux)
 
 - **No rebuild of the game library** (`22a8b4d5e72b9b6c`), and the protocol stays 35.
 - **Masks.** The 8 s rule from follow-up 2 was too short: a horn guard watches a masked player for as long as it likes, and
@@ -16,10 +58,7 @@
     (Molduga at over 130 m).
   - A Yiga's sickle goes with it when it dies, in its owner's game too.
   - The blocked count on the host has shown no visible effect since follow-up 2.
-- **Not done or not checked:**
-  - After an ambush the disguised traveler is still there in the other games, so each player can start their own.
-  - Moblin, Lizalfos and Lynel masks, the Yiga hideout, the slides by eye, Windows.
-  - A game that was away when a placed weapon was shared still has its own.
+- What was left open here is in the section above.
   [Implementation](handoff/enemies.md#enemy-sync-follow-up-4)
   [Verification](testing/enemies.md#enemy-sync-follow-up-4)
 - **Harness:** `duo.py` (two peers kept up for `cc.py`), `range.py`, `boko_mask.py`, `mold.py`, `yigasolo.py`, `mont.py` (contact sheet).

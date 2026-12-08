@@ -3961,6 +3961,7 @@ typedef struct {
     uint8_t owner_peer;
     float owner_pos[3], owner_velocity[3];  // the leader's last position and its speed between its last two notices
     uint64_t owner_at, followed_at, snapped_at;
+    uint64_t apart_since;  // since when the pull has left it more than 3 m behind
     bool following;
     float notice_pos[3];  // where this copy was in its last notice
     char action[SWMP_ENEMY_ACTION_SIZE];  // this copy's last layer 0 state while it fights this game's Link
@@ -4045,6 +4046,8 @@ enum { ENEMY_SPAWN_NAMES = 8, ENEMY_SPAWNS = 4, ENEMY_SPAWN_TRIES = 3 };
 static const uint64_t enemy_spawn_notice_ns = UINT64_C(2000000000), enemy_spawn_name_ns = UINT64_C(5000000000),
     enemy_spawn_wait_ns = UINT64_C(1000000000), enemy_spawn_retry_ns = UINT64_C(5000000000),
     enemy_spawn_gone_ns = UINT64_C(2000000000);
+static const uint64_t enemy_traveler_ns = UINT64_C(5000000000);
+static const float enemy_traveler_radius = 25.0f;
 static const float enemy_spawn_radius = 50.0f, enemy_spawn_pending_radius = 5.0f;
 typedef enum { ENEMY_SPAWN_FREE, ENEMY_SPAWN_REQUESTED, ENEMY_SPAWN_LIVE } EnemySpawnState;
 typedef struct {
@@ -4067,6 +4070,10 @@ static struct {
     uint64_t storage;  // one actor slot per spawn
     EnemySpawnName names[ENEMY_SPAWN_NAMES];
     EnemySpawn spawns[ENEMY_SPAWNS];
+    // The last copy spawned here: where, and until when a disguised traveler (Npc_Assassin_*) near it is removed. In the
+    // owner's game that traveler turned into this Yiga.
+    float traveler_pos[3];
+    uint64_t traveler_until;
 } enemy_spawns;
 // Host: its Blood Moons this session, and whether its Blood Moon cutscene (Demo011_0) is playing.
 // Client: the host's count last seen, once known.
@@ -4091,8 +4098,9 @@ static const float enemy_notice_move = 0.25f;
 // charge), and moved there at once from 20 m. Without this, copies drift apart (each AI dodges and backsteps on its own), and a copy that drifts near its own
 // player notices that player natively and splits from the fight.
 static const float enemy_follow_slack = 1.5f, enemy_follow_rest = 1.0f, enemy_follow_speed = 4.0f,
-    enemy_follow_snap = 20.0f;
-static const uint64_t enemy_follow_stale_ns = UINT64_C(1500000000), enemy_follow_snap_ns = UINT64_C(2000000000);
+    enemy_follow_snap = 20.0f, enemy_standing_slack = 3.0f;
+static const uint64_t enemy_follow_stale_ns = UINT64_C(1500000000), enemy_follow_snap_ns = UINT64_C(2000000000),
+    enemy_apart_ns = UINT64_C(3000000000), enemy_fooled_ns = UINT64_C(10000000000);
 // The leader is placed ahead along its last speed (up to 0.5 s and 30 m/s): a Molduga swims several metres between two
 // notices.
 static const float enemy_follow_ahead = 0.5f, enemy_follow_top_speed = 30.0f;
@@ -4352,6 +4360,16 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
     EnemyScan *scan = context;
     if (scan->placed) scan_placed_drop(scan, actor, name);
     if (scan->drops) scan_drop(scan, actor, name);
+    if (scan->now < enemy_spawns.traveler_until && !strncmp(name, "Npc_Assassin_", 13) && !framepace_in_event() &&
+        heap_object(actor, scan->heap_size, 0x3c8)) {
+        float pos[3];
+        actor_position(actor, pos);
+        if (distance_sq3(pos, enemy_spawns.traveler_pos) > enemy_traveler_radius * enemy_traveler_radius) return;
+        LOG("[multiplayer] removing %s: it ambushed a peer\n", name);
+        call(scan->cpu, g_site.mp_presence_delete, actor, 2, 0);
+        enemy_spawns.traveler_until = 0;
+        return;
+    }
     if (strncmp(name, "Enemy_", 6) || !heap_object(actor, scan->heap_size, 0x3c8)) return;
     // Overworld bosses (Hinox, Stalnox, Talus, Molduga, Lynel) are synced. The Divine Beasts' bosses and Ganon run
     // their own fight scripts around their health, and every peer has them alone.
@@ -4579,9 +4597,14 @@ static bool enemy_sensed(const TrackedEnemy *e, uint64_t now) {
     return e->sensed_at && now - e->sensed_at < enemy_sensed_ns;
 }
 
+// Link wears a mask that fools this enemy, and he has not hurt it lately: another player's fight with it goes first.
+static bool enemy_fooled(const TrackedEnemy *e, uint64_t now) {
+    return local_armor.monster_mask && e->fooled_by_mask && (!e->hurt_at || now - e->hurt_at >= enemy_fooled_ns);
+}
+
 // Pull a copy that fights a remote player toward that player's own copy. The native matrix setter moves the physics
 // body with the actor, and the motion is kept so the AI's own movement carries on.
-static void follow_enemy(Cpu *source, TrackedEnemy *e, uint64_t actor, uint64_t now) {
+static void follow_enemy(Cpu *source, TrackedEnemy *e, uint64_t actor, bool standing, uint64_t now) {
     // The pull is level, so a leader in the air (a jump, Molduga's leap) does not lift this copy; a snap is not.
     float ahead = (now - e->owner_at) / 1e9f, delta[3];
     if (ahead > enemy_follow_ahead) ahead = enemy_follow_ahead;
@@ -4591,6 +4614,10 @@ static void follow_enemy(Cpu *source, TrackedEnemy *e, uint64_t actor, uint64_t 
     float distance = sqrtf(level * level + delta[1] * delta[1]);
     float dt = e->followed_at ? (now - e->followed_at) / 1e9f : 0;
     e->followed_at = now;
+    if (distance <= enemy_standing_slack) e->apart_since = 0;
+    else if (!e->apart_since) e->apart_since = now;
+    // Feet that slide are plain to see. A copy that stands keeps a small gap until it moves by itself.
+    if (standing && distance <= enemy_standing_slack && !e->replay[0]) return;
     bool following = e->senses_only || distance > (e->following ? enemy_follow_rest : enemy_follow_slack);
     if (following != e->following)
         LOG("[multiplayer] enemy %u %s peer %u's copy (%.1f m)\n", e->id, following ? "follows" : "caught up with",
@@ -4600,16 +4627,21 @@ static void follow_enemy(Cpu *source, TrackedEnemy *e, uint64_t actor, uint64_t 
     // The gap closes at its own size per second, so a wide one closes about as fast as a narrow one.
     float speed = distance > enemy_follow_speed ? distance : enemy_follow_speed;
     if (e->replay[0]) speed *= enemy_replay_pull;
-    float rest = e->senses_only ? 0 : enemy_follow_rest;
+    float rest = e->senses_only ? 0 : standing && !e->replay[0] ? enemy_standing_slack : enemy_follow_rest;
     float step = distance - rest, limit = speed * (dt > 0.1f ? 0.1f : dt);
     // A snap at most every 2 s: a copy whose own AI keeps swimming away is pulled instead of moved again and again.
     bool snap = distance >= enemy_follow_snap && (!e->snapped_at || now - e->snapped_at >= enemy_follow_snap_ns);
+    // The pull closes any gap well within 3 s, unless something stands in the way.
+    snap |= e->apart_since && now - e->apart_since >= enemy_apart_ns;
     if (e->senses_only) {
         // Molduga swims under the sand and its own AI hunts this game's Link, so it is kept on the leader's path.
         snap = false;
         limit = level;
     }
-    if (snap) e->snapped_at = now;
+    if (snap) {
+        e->snapped_at = now;
+        e->apart_since = 0;
+    }
     if (snap) LOG("[multiplayer] enemy %u moved to peer %u's copy (%.1f m)\n", e->id, e->owner_peer - 1, distance);
     else {
         if (step > limit) step = limit;
@@ -4650,7 +4682,7 @@ static void follow_idle_enemy(Cpu *cpu, TrackedEnemy *e, uint64_t actor, const f
     memcpy(idle.owner_velocity, e->idle_velocity, sizeof idle.owner_velocity);
     idle.owner_at = e->idle_at;
     idle.following = true;
-    follow_enemy(cpu, &idle, actor, now);
+    follow_enemy(cpu, &idle, actor, false, now);
     memcpy(e->pos, idle.pos, sizeof e->pos);
 }
 
@@ -4703,7 +4735,7 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
             unseen = by && proxies[by - 1] && !e->noticed_here && (e->doubts || !enemy_sensed(e, now));
             // The current target keeps the enemy unless another player is nearer by the margin, so it does not
             // flicker between two.
-            float best = e->doubts ? INFINITY :
+            float best = e->doubts || enemy_fooled(e, now) ? INFINITY :
                 sqrtf(distance_sq3(e->pos, origin)) - (e->target_peer ? 0 : enemy_target_margin);
             for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
                 // Only a player whose own copy fights them, so every peer's copy goes after the same player.
@@ -4750,8 +4782,10 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         // other peers' copies would attack him. A fight shows at once; an enemy without that bit gets a moment to doubt.
         if (!targeted) e->targeted_at = 0;
         else if (!e->targeted_at) e->targeted_at = now;
-        if (!targeted || enemy_battles(actor)) e->doubts = false;
-        else if (state && !strcmp(state, "Doubt")) e->doubts = true;
+        // An enemy that came from another player's fight keeps the bit while it doubts him.
+        bool doubting = state && !strncmp(state, "Doubt", 5);
+        if (!targeted || (enemy_battles(actor) && !(doubting && enemy_fooled(e, now)))) e->doubts = false;
+        else if (doubting) e->doubts = true;
         if ((!target_valid && now - e->released_at >= enemy_notice_retry_ns) || enemy_sensed(e, now))
             e->released = false;
         // It can walk up to a masked Link, or watch him from a lookout, for a long time. The enemies a mask fools always
@@ -4804,14 +4838,18 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         bool on_owner = owner_proxy && (e->senses_only || (target_valid && current == LD64(owner_proxy + 0x68)));
         bool follow = !noticed && on_owner && now - e->owner_at < enemy_follow_stale_ns && !e->stasis_remote &&
             !enemy_stopped(actor);
-        if (follow) follow_enemy(cpu, e, actor, now);
+        static const char *const standing_states[] = {"BattleWait", "Wait", "Guard", "Turn", "GuardTurn", "Noise", "Cry"};
+        bool standing = false;
+        for (unsigned k = 0; k < sizeof standing_states / sizeof *standing_states && state && !e->senses_only; k++)
+            standing |= !strcmp(state, standing_states[k]);
+        if (follow) follow_enemy(cpu, e, actor, standing, now);
         else if (e->following) {
             LOG("[multiplayer] enemy %u stopped following peer %u's copy (%s)\n", e->id, owner - 1,
                 noticed ? "noticed this player" : !on_owner ? "other target" :
                 now - e->owner_at >= enemy_follow_stale_ns ? "no recent notice" : "stopped");
             e->following = false;
         }
-        if (!follow) e->followed_at = 0;
+        if (!follow) e->followed_at = e->apart_since = 0;
         if (e->replay[0]) {
             // Close enough for the attack to land in the same place. A sleeping copy wakes up first.
             bool in_reach = distance_sq3(e->pos, e->owner_pos) <= enemy_action_radius * enemy_action_radius;
@@ -5275,6 +5313,8 @@ static void update_enemy_spawns(Cpu *cpu, const SwmpEnemyState *entries, unsigne
         LOG("[multiplayer] spawning a copy of peer %u's enemy %u (%s) at %.1f, %.1f, %.1f%s\n", entry->owner,
             entry->id, name->name, pos[0], pos[1], pos[2], requested ? "" : " rejected");
         if (!requested) continue;
+        memcpy(enemy_spawns.traveler_pos, pos, sizeof pos);
+        enemy_spawns.traveler_until = now + enemy_traveler_ns;
         EnemySpawn *spawn = &enemy_spawns.spawns[free_slot];
         *spawn = (EnemySpawn){.state = ENEMY_SPAWN_REQUESTED, .owner = entry->owner, .id = entry->id,
                                       .family = entry->family, .deadline = now + request_ns};

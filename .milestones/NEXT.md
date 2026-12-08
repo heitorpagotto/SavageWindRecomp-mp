@@ -34,10 +34,10 @@ Appearance. The owner will validate Linux manually and report issues.
   done (protocol 35). Shrine visits, fast travel, camp chests, a camp at night,
   three players in one fight, and packet loss with delay are checked.
   A real Yiga ambush, shock disarms and Molduga's lunges are checked too.
-  [Checkpoint](handoff/enemies.md#enemy-sync-follow-up-4) Still open:
-  - Remove the disguised traveler in the other games after an ambush.
-  - The Yiga hideout with two players, and the Moblin, Lizalfos and Lynel masks.
-  - The follow slide and the replayed attacks by eye.
+  [Checkpoint](handoff/enemies.md#enemy-sync-follow-up-5) Still open:
+  - The guards inside the Yiga hideout, with a save that still has them.
+  - The Lizalfos mask, and a person watching how the copies move.
+  - The owner tests these in play: [checklist](HANDOFF.md#for-the-owner-to-test-enemy-sync).
 - Check enemy weapon modifiers and ranks with three peers.
 - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
