@@ -455,8 +455,8 @@ static bool client_id_valid(uint8_t id) {
     return id > SWMP_HOST_PEER && id < SWMP_MAX_PEERS;
 }
 
-// An action names an animation state and a spawn an actor: printable ASCII, NUL-terminated. Other reactions leave it
-// empty.
+// An action names an animation state, a spawn an actor, and a disarm or a taken weapon the weapon: printable ASCII,
+// NUL-terminated. Other reactions leave it empty.
 static size_t enemy_action_length(const char action[SWMP_ENEMY_ACTION_SIZE]) {
     const char *end = memchr(action, 0, SWMP_ENEMY_ACTION_SIZE);
     return end ? (size_t)(end - action) : SWMP_ENEMY_ACTION_SIZE;
@@ -464,7 +464,8 @@ static size_t enemy_action_length(const char action[SWMP_ENEMY_ACTION_SIZE]) {
 
 static bool valid_enemy_action(const SwmpEnemyHit *h) {
     size_t n = enemy_action_length(h->action);
-    bool named = h->reaction == SWMP_ENEMY_REACTION_ACTION || h->reaction == SWMP_ENEMY_REACTION_SPAWN;
+    bool named = h->reaction == SWMP_ENEMY_REACTION_ACTION || h->reaction == SWMP_ENEMY_REACTION_SPAWN ||
+        h->reaction == SWMP_ENEMY_REACTION_DISARM || h->reaction == SWMP_ENEMY_REACTION_TAKEN;
     if (n == SWMP_ENEMY_ACTION_SIZE || named != (n != 0)) return false;
     for (size_t i = 0; i < n; i++)
         if (h->action[i] < 0x21 || h->action[i] > 0x7e) return false;
@@ -474,7 +475,8 @@ static bool valid_enemy_action(const SwmpEnemyHit *h) {
 static bool valid_enemy_hit(const SwmpEnemyHit *h) {
     bool no_damage = h->reaction == SWMP_ENEMY_REACTION_STASIS || h->reaction == SWMP_ENEMY_REACTION_RELEASE ||
         h->reaction == SWMP_ENEMY_REACTION_NOTICE || h->reaction == SWMP_ENEMY_REACTION_ACTION ||
-        h->reaction == SWMP_ENEMY_REACTION_SPAWN;
+        h->reaction == SWMP_ENEMY_REACTION_SPAWN || h->reaction == SWMP_ENEMY_REACTION_DISARM ||
+        h->reaction == SWMP_ENEMY_REACTION_TAKEN;
     return valid_enemy_action(h) && h->id && h->family && (no_damage ? !h->damage : h->damage != 0) &&
         h->reaction < SWMP_ENEMY_REACTION_COUNT && h->attacker < SWMP_MAX_PEERS && h->owner < SWMP_MAX_PEERS &&
         (h->reaction != SWMP_ENEMY_REACTION_SPAWN || h->attacker == h->owner);
@@ -499,13 +501,15 @@ static bool enemy_ids_unique(const SwmpEnemyTable *t) {
 }
 
 size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTable *t) {
-    if (!out || !t || !t->area_id || t->count > SWMP_ENEMY_SLOTS || !enemy_ids_unique(t)) return 0;
-    size_t size = SWMP_ENEMY_TABLE_HEADER_SIZE + t->count * SWMP_ENEMY_STATE_SIZE;
+    if (!out || !t || !t->area_id || t->count > SWMP_ENEMY_SLOTS || t->killed_count > SWMP_ENEMY_KILLED_SLOTS ||
+        !enemy_ids_unique(t)) return 0;
+    size_t size = SWMP_ENEMY_TABLE_HEADER_SIZE + t->count * SWMP_ENEMY_STATE_SIZE + t->killed_count * 4u;
     if (capacity < size) return 0;
     put32(out, t->area_id);
     put32(out + 4, t->blood_moon_milli);
     out[8] = t->blood_moons;
     out[9] = t->count;
+    out[10] = t->killed_count;
     for (unsigned i = 0; i < t->count; i++) {
         const SwmpEnemyState *e = &t->enemies[i];
         if (!enemy_state_valid(e)) return 0;
@@ -519,15 +523,19 @@ size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTab
         p[23] = e->owner;
         put32(p + 24, e->placement);
     }
+    for (unsigned i = 0; i < t->killed_count; i++) {
+        if (!t->killed[i]) return 0;
+        put32(out + SWMP_ENEMY_TABLE_HEADER_SIZE + t->count * SWMP_ENEMY_STATE_SIZE + i * 4, t->killed[i]);
+    }
     return size;
 }
 
 bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t size) {
     if (!table || !data || size < SWMP_ENEMY_TABLE_HEADER_SIZE) return false;
     SwmpEnemyTable t = {.area_id = get32(data), .blood_moon_milli = get32(data + 4), .blood_moons = data[8],
-                        .count = data[9]};
-    if (!t.area_id || t.count > SWMP_ENEMY_SLOTS ||
-        size != SWMP_ENEMY_TABLE_HEADER_SIZE + t.count * SWMP_ENEMY_STATE_SIZE) return false;
+                        .count = data[9], .killed_count = data[10]};
+    if (!t.area_id || t.count > SWMP_ENEMY_SLOTS || t.killed_count > SWMP_ENEMY_KILLED_SLOTS ||
+        size != SWMP_ENEMY_TABLE_HEADER_SIZE + t.count * SWMP_ENEMY_STATE_SIZE + t.killed_count * 4u) return false;
     for (unsigned i = 0; i < t.count; i++) {
         const uint8_t *p = data + SWMP_ENEMY_TABLE_HEADER_SIZE + i * SWMP_ENEMY_STATE_SIZE;
         SwmpEnemyState *e = &t.enemies[i];
@@ -542,6 +550,10 @@ bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t 
         if (!enemy_state_valid(e)) return false;
     }
     if (!enemy_ids_unique(&t)) return false;
+    for (unsigned i = 0; i < t.killed_count; i++) {
+        t.killed[i] = get32(data + SWMP_ENEMY_TABLE_HEADER_SIZE + t.count * SWMP_ENEMY_STATE_SIZE + i * 4);
+        if (!t.killed[i]) return false;
+    }
     *table = t;
     return true;
 }

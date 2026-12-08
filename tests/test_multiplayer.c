@@ -1088,6 +1088,22 @@ static void enemy_test(void) {
     in.count = 2;
     CHECK(!swmp_enemy_table_encode(data, size - 1, &in));
 
+    // The sender's killed placements follow the enemies.
+    in.killed_count = SWMP_ENEMY_KILLED_SLOTS;
+    for (unsigned i = 0; i < SWMP_ENEMY_KILLED_SLOTS; i++) in.killed[i] = 0x85788b73u + i;
+    size = swmp_enemy_table_encode(data, sizeof data, &in);
+    CHECK(size == SWMP_ENEMY_TABLE_HEADER_SIZE + 2 * SWMP_ENEMY_STATE_SIZE + SWMP_ENEMY_KILLED_SLOTS * 4);
+    CHECK(swmp_enemy_table_decode(&out, data, size) && out.killed_count == SWMP_ENEMY_KILLED_SLOTS);
+    CHECK(out.killed[0] == 0x85788b73u && out.killed[SWMP_ENEMY_KILLED_SLOTS - 1] == 0x85788b73u + 15);
+    CHECK(!swmp_enemy_table_decode(&out, data, size - 4));
+    memset(data + size - 4, 0, 4);  // an empty placement
+    CHECK(!swmp_enemy_table_decode(&out, data, size));
+    in.killed[3] = 0;
+    CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
+    in.killed_count = SWMP_ENEMY_KILLED_SLOTS + 1;
+    CHECK(!swmp_enemy_table_encode(data, sizeof data, &in));
+    in.killed_count = 0;
+
     SwmpControl hit = {.enemy_hit = {.family = 0x80001234u, .id = 1, .damage = 5,
                                      .reaction = SWMP_ENEMY_REACTION_BLOWN, .attacker = 2, .owner = 1,
                                      .position_mm = {-1030500, 120250, 1814000}}};
@@ -1145,7 +1161,21 @@ static void enemy_test(void) {
           !strcmp(back.enemy_hit.action, "Enemy_Assassin_Shooter_Junior"));
     memset(hit.enemy_hit.action, 0, sizeof hit.enemy_hit.action);
     CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    // A knocked or taken weapon is named, from any attacker, without damage.
     hit.enemy_hit.attacker = 2;
+    for (uint8_t reaction = SWMP_ENEMY_REACTION_DISARM; reaction <= SWMP_ENEMY_REACTION_TAKEN; reaction++) {
+        hit.enemy_hit.reaction = reaction;
+        memset(hit.enemy_hit.action, 0, sizeof hit.enemy_hit.action);
+        CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+        snprintf(hit.enemy_hit.action, sizeof hit.enemy_hit.action, "Weapon_Sword_004");
+        CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+        CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
+        CHECK(back.enemy_hit.reaction == reaction && !strcmp(back.enemy_hit.action, "Weapon_Sword_004"));
+        hit.enemy_hit.damage = 1;
+        CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+        hit.enemy_hit.damage = 0;
+    }
+    memset(hit.enemy_hit.action, 0, sizeof hit.enemy_hit.action);
     hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_BLOWN;
     hit.enemy_hit.damage = 5;
 

@@ -1,5 +1,34 @@
 # Enemies
 
+## Enemy sync follow-up
+
+- Setup (2026-12-08): Linux (Fedora 45), BOTW 1.9.0 + DLC, RTX 3070 Ti, protocol 34, 60 FPS, 50% render scale, god mode,
+  hour 12, a copy of a late-game save. Gamelib `b9d9b31f62b6b888`; `7b99c179c62b4d9c` for the first `kills` run and
+  `n1` to `n6`, `mask2`, `leave`, `talus1`.
+- `kills` (three peers): the client killed two camp Bokoblins. The host's list survived a forced world change. On
+  arrival its copies died, and it removed two swords, a shield and the horns. A third peer that joined later had both
+  kills before it arrived, and its copies died too.
+- `moon` (three peers): the host's Blood Moon cleared the list on all three, and all four enemies were back everywhere.
+  In the second `kills` run `bloodmoon` did not start within 80 s while the host was being shot at.
+- `kills` (first run) showed dozens of `noticed`/`alerted` pairs for one enemy on both peers. After the fix, `n2` had at
+  most 7 per enemy in 40 s, with the host's copies on the client.
+- `n5` (host in Majora's Mask): the host's lookout played `Doubt` and `Wait`, and no notice went out. `mask2`: an
+  unmasked client arrived, and the masked host's copies fought the client.
+- `leave`: after the client left, the host's lookout lost its battle bit and went idle.
+- `talus1` (before): the host's Talus stayed asleep and only played attack clips. `talus2`: `GetUp`, `Turn`,
+  `BattleWait`, throws and arm repairs on both, at the same spot.
+- `hinox3`: the client's hits (3 x 38) reached the host, and the host's Hinox went `WakeUp`, `SleepEnd`, `Notice`,
+  `BattleWait`.
+- `disarm`: forced drops on either peer were replayed on the other, within 0.5 m. After a kill only that enemy's bow was
+  shared; the first run also shared a living Bokoblin's sword and shield. `take`: the client took the knocked sword with
+  A, and the host's went.
+- `lyn`: the client's copy played the host's `RushAttackStart`, `Loop`, `End` and `AttackSwordNear1`. `mold`: `JumpAttack`
+  at z 3216.7 (host) and 3216.4 (client). Frame stalls over 1 s dropped all matches once; they came back at 0 to 1 m.
+- `test-multiplayer` (killed list, disarm and taken messages), `-animations`, `-direct`, `-webrtc`,
+  `test_game_sites.py`, `test_layout.py`, `git diff --check`. No crash.
+- Not checked: 30 FPS, Windows, packet loss, the slides by eye.
+
+
 ## Enemies matched by placement
 
 - Linux, 30 FPS, god mode, gamelib `7b99c179c62b4d9c`, protocol 33, fixture build, three local peers.

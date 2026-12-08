@@ -84,10 +84,13 @@ MP_ICEMAKER_SITES = ('mp_icemaker_manager', 'mp_icemaker_break', 'mp_link_receiv
 MP_ENEMY_SITES = ('mp_actor_message', 'mp_enemy_target', 'mp_enemy_target_link', 'mp_profile_player',
                   'mp_enemy_alert_level', 'mp_enemy_player_candidate')
 MP_LEVEL_SITES = ('mp_level_points',)
+MP_ENEMY_SLEEP_SITES = ('mp_enemy_sleep',)
+MP_ENEMY_WEAPON_SITES = ('mp_enemy_drop_weapon', 'mp_enemy_drop_info')
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
                    MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
-                   MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES + MP_ENEMY_SITES + MP_LEVEL_SITES)
+                   MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES + MP_ENEMY_SITES + MP_LEVEL_SITES +
+                   MP_ENEMY_SLEEP_SITES + MP_ENEMY_WEAPON_SITES)
 MP_ANIMATION_PLAY = ('90000008/9f00001f 1e3e1001 1e204100 f9400108/ffc003ff 910003e1 aa1503e0 '
                      '2a1403e2 2a1303e3 52800024 91004108 a9005be8 94000000/fc000000')
 
@@ -154,6 +157,18 @@ SITES = [
     # found candidate becomes the battle target. Lynels go to battle this way, not through the alert action.
     Site('mp_enemy_player_candidate', 'code', 'd10183ff a9037bfd a90457f6 a9054ff4 9100c3fd aa0203f5 52800022 '
          'aa0103f3 aa1503e3 aa0003f4 52800036 94000000/fc000000 360000e0 2a1603e0', 0),
+    # The sleep AI of Taluses and Hinoxes, in its sleep child: its wake check (vtable +0x120), then the wake-up (+0x110).
+    # Perception sees only the local Link, so a copy whose peer noticed that peer's player wakes here too.
+    Site('mp_enemy_sleep', 'code', '94000000/fc000000 36000140 f9400268 aa1303e0 f9409108 d63f0100 360000a0 '
+         'f9400268 aa1303e0 f9408908 d63f0100 39414a68', 6),
+    # Drops the weapon in one of an actor's equipment slots (actor, velocity, slot, 1, 0, drop info, 0), as the
+    # DropWeapon action does. The drop info is a vtable (at +0x10 of mp_enemy_drop_info) and a flag byte.
+    Site('mp_enemy_drop_weapon', 'code', 'a9bb7bfd f9000bf9 a9025ff8 a90357f6 a9044ff4 910003fd 2a0603f6 aa0503f3 '
+         '2a0403f8 2a0303f9 2a0203f5 aa0103f4 aa0003f7 94000000/fc000000 b4000017/ff00001f f94002e8 aa0003e1 '
+         'aa1703e0 f9400908 d63f0100 36000000/fff8001f', 0),
+    Site('mp_enemy_drop_info', 'got', 'bd400120 94000000/fc000000 90000008/9f00001f d10033a1 f9400108/ffc003ff '
+         '910003e5 aa1303e0 52800023 2a1f03e4 2a1f03e6 91004108 f90003e8 f9403688 39400108 531f7908 390023e8 '
+         'f9402688 b9400102', 4),
     # The message receiver of a resolved actor link.
     Site('mp_link_receiver', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b5000013/ff00001f 90000000/9f00001f '
          '91000000/ffc003ff f9400bf3 a8c27bfd d65f03c0 94000000/fc000000 f9400268 aa0003e1 aa1303e0 f9400908 '
@@ -846,6 +861,8 @@ OPTIONAL_GROUPS = [
     MP_ICEMAKER_SITES,
     MP_ENEMY_SITES,
     MP_LEVEL_SITES,
+    MP_ENEMY_SLEEP_SITES,
+    MP_ENEMY_WEAPON_SITES,
     ('ui_layout_draw', 'ui_layout_native', 'ui_layout_pane'),
     ('replace_layout_calculate', 'pouch_can_receive', 'replace_toast_start', 'replace_pickup_status',
      'replace_draw_info_reset', 'actor_link_copy', 'replace_interaction_target', 'actor_link_assign',
@@ -1043,6 +1060,9 @@ KNOWN = {
         'mp_enemy_alert_level': 0x700088d020,
         'mp_enemy_player_candidate': 0x70008689a0,
         'mp_level_points': 0x7001540b1c,
+        'mp_enemy_sleep': 0x7000a6b9c0,
+        'mp_enemy_drop_weapon': 0x7000aa63f0,
+        'mp_enemy_drop_info': 0x7001be41b0,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

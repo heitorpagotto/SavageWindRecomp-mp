@@ -30,31 +30,17 @@ Appearance. The owner will validate Linux manually and report issues.
 
 ## Enemy sync follow-up
 
-- Every enemy has an owner, and peers spawn a copy of a peer's ambush Yiga (protocol 32). Still open:
-  - Check a real Yiga ambush and three peers in a real session.
-  - Enemies now match by map placement, and a kill made while the host was away is removed there (protocol 33).
-    Still to check: a kill the host missed because it was in another area for the dead entry's 3 s, whether the
-    removed enemy's carried weapons stay behind, and a Blood Moon with a killed placement listed.
-    [Checkpoint](handoff/enemies.md#enemies-matched-by-placement)
-  - Yiga don't follow position (they fight their own player only).
-  [Checkpoint](handoff/enemies.md#enemy-owners-and-spawned-yiga)
-
-- Enemy ranks follow the host (protocol 31, `mp_level_points`). Check them with three peers, and check enemy weapon
-  modifiers.
-
-- Enemies go after the nearest player that their own copy fights, follow the copy that fights its own player, and
-  replay its attacks. Molduga follows the lowest peer whose copy hunts (third to sixth stages, protocol 28). Still
-  open:
-  - Molduga: a follower can lunge at its own player once the leader's hunt ends (`mold12`). The host's 80 m scan
-    radius drops a Molduga that knocked the host far away (a client may own it now; not rechecked).
-  - Stone Taluses stay asleep for a remote player (`et23`). Find their wake-up path, and check Hinox.
-  - Look at the follow slide and the replayed attacks by eye. Attacks more than 6 m from the leader aren't replayed
-    (`lyn4`).
-  - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
+- Kills while away, false notices, masks, sleeping Taluses and Hinoxes, and knocked weapons are done (protocol 34).
+  [Checkpoint](handoff/enemies.md#enemy-sync-follow-up) Still to check in a real session:
+  - Fast travel and shrine visits after a kill elsewhere, and a skull camp's chest after arrival kills.
+  - Weapons knocked away by real hits and shocks, with several enemies and players around.
+  - A camp asleep at night, with one player sneaking up (`SleepSelect` isn't hooked).
+  - A real Yiga ambush. Yiga don't follow position (they fight their own player only).
+  - The follow slide and the replayed attacks by eye, and Molduga's last lunge after the leader's hunt ends.
+- Check enemy weapon modifiers and ranks with three peers.
+- Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
-- Check all six stages (protocol 28) on Windows and under real packet loss.
-- Share weapons knocked out of an enemy's hand before it dies.
-  [Checkpoint](handoff/enemies.md#enemy-sync-sixth-stage)
+- Check enemy sync on Windows and under real packet loss.
 
 ## PvP and arrow follow-up
 

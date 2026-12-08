@@ -1,5 +1,32 @@
 # Enemies
 
+## Enemy sync follow-up
+
+- **Kill list.** `killed_placements` (512) is cleared only with the lobby, the option or a Blood Moon
+  (`killed_generation`). `publish_killed_placements` puts the last 4 and a 250 ms part into
+  `SwmpEnemyTable.killed` (up to 16). A list counts only from a table with this game's Blood Moon count, so a client
+  now sends its own count. Dead table entries no longer add to the list.
+- **Respawns.** ActorInfo's tags give every ordinary enemy `RevivalBloodyMoon`. Bees, dragons, Sky Octoroks and the
+  hideout's Yiga have no such tag, so their kills aren't remembered (`revives`).
+- **Arrival kills.** A listed copy is tracked from 250 m and dies after 0.5 s (`enemy_away_ns`), so that its weapons
+  are loaded and can be removed as drops.
+- **Perception.** `sensed_at` is the last time `enemy_senses` found Link or he hurt the copy.
+  - `unseen`: alerted by a peer and not sensed here for 1.5 s. The copy keeps that peer's proxy as its target.
+  - `released`: given back to Link because the peer is gone. That is no notice until it finds him.
+  - `doubts`: targeted, state `Doubt`, without the battle bit (`+0x518` bit 25). A masked Link has sense level 2.
+- **Sleep AI (1.9.0).** AI classes are found through a table of name CRC32 and factory. Taluses (`GolemSleepNormal`)
+  and Hinoxes (`GiantSleepNormal`) share the update `0x7000a6b8c8`: in the child `睡眠` it calls the wake check
+  (vtable `+0x120`) and then the wake-up (`+0x110`). `mp_enemy_sleep` answers yes for an alerted copy. After the get-up,
+  the target search runs and the candidate hook offers the proxy.
+- **Weapons (1.9.0).** Actor vtable `+0x310` returns the equipment: six slots of 0x18 bytes from `+8`, each with a
+  process link. `0x7000aa63f0` (actor, velocity, slot, 1, 0, drop info, 0) drops one. The velocity is per 30 Hz frame
+  (2 threw a sword 27 m up).
+  - `SWMP_ENEMY_REACTION_DISARM`: a weapon left the hands within 1 s of damage here.
+  - `SWMP_ENEMY_REACTION_TAKEN`: a knocked weapon disappeared within 3 m of Link, or he has it equipped.
+  - Both name the weapon in `SwmpEnemyHit.action`. Each game's enemy can pick its own copy up again.
+  [Verification](../testing/enemies.md#enemy-sync-follow-up)
+
+
 ## Enemies matched by placement
 
 - **Placement (1.9.0).** `ENEMY_PLACEMENT_OFFSET` (`+0x640`): the map placement's HashId, 0 for a spawned actor. The

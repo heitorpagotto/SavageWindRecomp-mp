@@ -1,5 +1,40 @@
 # Current multiplayer handoff
 
+## Enemy sync follow-up: kills, perception, sleepers, knocked weapons (Linux)
+
+- **Protocol is now 34, and the gamelib changed to `b9d9b31f62b6b888`** (sites `mp_enemy_sleep`,
+  `mp_enemy_drop_weapon`, `mp_enemy_drop_info`). Run `make gen` and rebuild every peer.
+- **Kills while away.** The list was cleared on every world change, so a host that fast-traveled to the camp had
+  already forgotten the kills. It now lasts as long as the lobby and travels in the enemy table, so a peer in a
+  shrine, on a loading screen or joining late gets it too. It covers the open world only. A copy that loads alive
+  dies natively instead of being deleted: a delete sends no death signal (a camp's chest) and sets no save flag.
+- **False notices.** An alerted copy's AI targeted its own Link without having found him. That went out as a notice,
+  alerted the other peer's copy, and so on without end. A copy now needs to sense or be hurt by its own Link first.
+- **Monster masks.** An enemy that only doubts a masked player no longer sets the other peers' copies on them.
+- **Sleeping Talus and Hinox** wake natively when a peer's copy fights.
+- **Knocked weapons.** A disarm is replayed natively on every peer, and a weapon a player takes goes everywhere.
+  Drops now use the enemy's real weapon links. Before, a living enemy that walked past a body had its weapons shared
+  (host) or deleted (client).
+- **Attacks beyond 6 m** are replayed once the copy has closed in (up to 0.5 s). Molduga is tracked to 250 m, and other
+  enemies are kept to 120 m.
+- **Not done or not checked:**
+  - A real fast travel or shrine visit (the world change was forced with `fx reset`), and a camp chest after arrival kills.
+  - A disarm by a real hit (the drop was forced; the pickup was real).
+  - Molduga's last lunge after the leader's hunt ends: changed, but the case did not come up.
+  - Only Taluses and Hinoxes use the hooked sleep AI. Sleeping Bokoblins use `SleepSelect` (not checked).
+  - Enemy weapon modifiers, a real Yiga ambush, packet loss, looking at the slides by eye.
+  [Implementation](handoff/enemies.md#enemy-sync-follow-up)
+  [Verification](testing/enemies.md#enemy-sync-follow-up)
+- **Harness** (`build/esync/`, ignored, on the RTX 3070 Ti desktop; `build/m28-bombs` is only on the laptop):
+  - `sync.sh` copies the sources, adds the fixture and builds in the container. `gen.sh` regenerates the game library.
+  - `go.sh <script>` builds, runs and checks that the player's data folder did not change.
+  - Scripts: `camp.py <run> <host x,y,z> <client x,y,z> <seconds>` (`MASK=01` keeps the mask on those peers),
+    `kills.py`, `moon.py`, `leave.py`, `hinox.py`, `disarm.py`, `take.py`.
+  - `d.py` disassembles the game's main module, and `cls.py` finds an AI class's vtable by name.
+  - **Every peer needs `SAVAGEWIND_DATA_ROOT`.** The settings, save and cache variables alone leave `achievements.txt`,
+    the rewards file and the logs in `~/.local/share/savagewind`, where a test run overwrites the player's.
+    `peers.py` also mounts that folder read-only (`bwrap`).
+
 
 ## Enemies matched by placement, kills while away (Linux)
 

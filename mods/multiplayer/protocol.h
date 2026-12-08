@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 33u
+#define SWMP_PROTOCOL_VERSION 34u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -341,8 +341,10 @@ bool swmp_environment_decode(SwmpEnvironment *environment, const uint8_t data[SW
 // take the owner's health.
 #define SWMP_ENEMY_SLOTS 32u
 #define SWMP_ENEMY_STATE_SIZE 28u
-#define SWMP_ENEMY_TABLE_HEADER_SIZE 10u
-#define SWMP_ENEMY_TABLE_MAX_SIZE (SWMP_ENEMY_TABLE_HEADER_SIZE + SWMP_ENEMY_SLOTS * SWMP_ENEMY_STATE_SIZE)
+#define SWMP_ENEMY_TABLE_HEADER_SIZE 11u
+#define SWMP_ENEMY_KILLED_SLOTS 16u
+#define SWMP_ENEMY_TABLE_MAX_SIZE \
+    (SWMP_ENEMY_TABLE_HEADER_SIZE + SWMP_ENEMY_SLOTS * SWMP_ENEMY_STATE_SIZE + SWMP_ENEMY_KILLED_SLOTS * 4u)
 // The host's Blood Moon timer is unknown (SwmpEnemyTable.blood_moon_milli).
 #define SWMP_BLOOD_MOON_UNKNOWN UINT32_MAX
 
@@ -362,11 +364,14 @@ typedef struct {
 typedef struct {
     uint32_t area_id;
     // The host's Blood Moon timer in thousandths (native game-time units), or SWMP_BLOOD_MOON_UNKNOWN, and how many
-    // Blood Moons the host has had this session (wrapping).
+    // Blood Moons the host has had this session (wrapping). A client sends the count it has caught up with.
     uint32_t blood_moon_milli;
     uint8_t blood_moons;
-    uint8_t count;
+    uint8_t count, killed_count;
     SwmpEnemyState enemies[SWMP_ENEMY_SLOTS];
+    // Part of the sender's list of open world placements killed since the last Blood Moon, nonzero. Each table carries
+    // the next part, so a lost table or a late join only delays it.
+    uint32_t killed[SWMP_ENEMY_KILLED_SLOTS];
 } SwmpEnemyTable;
 
 // Return the encoded size, or zero for an invalid table.
@@ -387,6 +392,9 @@ typedef enum {
     // The owner's world spawned this enemy (a Yiga ambush), so the other peers have no copy of their own.
     // SwmpEnemyHit.action names its actor.
     SWMP_ENEMY_REACTION_SPAWN,
+    // The attacker knocked a weapon out of its copy's hands, or took one that was. SwmpEnemyHit.action names the weapon.
+    SWMP_ENEMY_REACTION_DISARM,
+    SWMP_ENEMY_REACTION_TAKEN,
     SWMP_ENEMY_REACTION_COUNT,
 } SwmpEnemyReaction;
 
