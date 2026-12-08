@@ -1,6 +1,31 @@
 # Current multiplayer handoff
 
-## Enemy sync follow-up 3: stale targets, camp weapons, three players (uncommitted, Linux)
+## Enemy sync follow-up 4: masks, idle Molduga, real Yiga ambush (uncommitted, Linux)
+
+- **No rebuild of the game library** (`22a8b4d5e72b9b6c`), and the protocol stays 35.
+- **Masks.** The 8 s rule from follow-up 2 was too short: a horn guard watches a masked player for as long as it likes, and
+  two masked players in a camp got attacked. With a monster mask on, a Bokoblin, Moblin, Lizalfos or Lynel now counts as
+  having noticed the player only once it fights (the battle bit).
+- **Idle Molduga.** While it hunted nobody, each game's copy swam by itself, over 100 m apart. A copy now stays with its
+  owner's, as long as the owner's moves.
+- **Placed Yiga.** The hideout's archers share their names with ambush Yiga and were announced as spawned. Only Yiga without
+  a map placement are now (not tested in the hideout).
+- **Checked:** a real ambush (a disguised traveler), a shock disarm (Thunderblade), and Molduga lunges with a changing leader.
+- **Closed without a change:**
+  - Enemies far from a player stand still in that player's game. The game itself stops them, from between 40 and 58 m
+    (Molduga at over 130 m).
+  - A Yiga's sickle goes with it when it dies, in its owner's game too.
+  - The blocked count on the host has shown no visible effect since follow-up 2.
+- **Not done or not checked:**
+  - After an ambush the disguised traveler is still there in the other games, so each player can start their own.
+  - Moblin, Lizalfos and Lynel masks, the Yiga hideout, the slides by eye, Windows.
+  - A game that was away when a placed weapon was shared still has its own.
+  [Implementation](handoff/enemies.md#enemy-sync-follow-up-4)
+  [Verification](testing/enemies.md#enemy-sync-follow-up-4)
+- **Harness:** `duo.py` (two peers kept up for `cc.py`), `range.py`, `boko_mask.py`, `mold.py`, `yigasolo.py`, `mont.py` (contact sheet).
+  `Peer(gives=[(pouch slot, name, slots to unequip)])` changes an item in the scratch save, and `SWORD=` does it for `fight.py`.
+
+## Enemy sync follow-up 3: stale targets, camp weapons, three players (committed `e1a7e94`, Linux)
 
 - **Protocol is now 35.** The gamelib stays `22a8b4d5e72b9b6c`, so no `make gen` is needed after follow-up 2. Rebuild every
   peer.
@@ -14,12 +39,7 @@
 - **Decided against:**
   - Replaying rock throws. A replayed `GrabAndShoot` plays the motion without a rock; each copy throws its own.
   - Holding the blocked count at zero. Two runs each way showed no difference.
-- **Not done or not checked:**
-  - Why the blocked count rises on the host. Its flag is set at `0x70010f511c`.
-  - The archer guard 57 m from the host stayed in `Wait` while it fought the client. At 45 m it fought. Probably the game
-    stops updating it at that range (not confirmed).
-  - A game that was away when a placed weapon was shared still has its own.
-  - Shock disarms, a real Yiga ambush, Molduga's last lunge, masks other than Majora's, the slides by eye, Windows.
+- What was left open here is in the section above.
   [Implementation](handoff/enemies.md#enemy-sync-follow-up-3)
   [Verification](testing/enemies.md#enemy-sync-follow-up-3)
 - **Harness:** `ab.py` (the client moves around a camp), `trio.py` (three players), `rock.py`, and `DELAY=<ms>` for `fight.py` and

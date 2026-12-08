@@ -1,5 +1,23 @@
 # Enemies
 
+## Enemy sync follow-up 4
+
+- Setup (2026-12-08): as follow-up 3, protocol 35.
+- `yiga1`: the client talked to the traveler at (-868, 1441). The Yiga attacked the client, and the host's copy appeared and
+  fought the host. The host's 50 damage (forced) took the client's from 144 to 94, the client's kill (forced) ended both, and
+  both had the bananas.
+- `yigasolo`: the sickle was gone 1 to 2 s after the death, with no peer near as well.
+- `range`: the host moved away from a camp the client fought. Copies 42 to 69 m from the host stopped in the middle of an
+  animation and went on once the host was near again.
+- `shock1`, `shock2` (Thunderblade): the first hit knocked the silver Bokoblin's bow away on both peers.
+- `bmask` (host Bokoblin mask, client Majora's): before, two notices after 8 s set both camps on the players. After, no notice in
+  45 s.
+- Molduga: `mold3` (before) matched the hunts, then the copies went up to 130 m apart. `mold4` (no check that the owner's copy
+  moves): the client's copy was held at the host's stopped one. `mold5` (final): ten lunges, 0.5 m apart or less, with the
+  leader changing; 11 m apart or less while idle, in samples taken one after the other (one sample during a hunt was 24 m).
+- `trio4`, `lyn4`: as before. `test-multiplayer`, `-animations`, `-direct`, `-webrtc`, `git diff --check`. No crash.
+
+
 ## Enemy sync follow-up 3
 
 - Setup (2026-12-08): as follow-up 2, gamelib `22a8b4d5e72b9b6c`, protocol 35 from `trio2` on. The games ran at 60 FPS.

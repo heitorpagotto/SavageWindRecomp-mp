@@ -1,5 +1,18 @@
 # Enemies
 
+## Enemy sync follow-up 4
+
+- **Masks.** `TrackedEnemy.fooled_by_mask` (by actor name) with `local_armor.monster_mask` turns off the settle time, so only the
+  battle bit or an earlier notice counts. Other families keep 1.5 s.
+- **Idle Molduga.** `follow_idle_enemy` runs for a matched copy on every update. It takes the position from the owner's table
+  entry and its speed from the last two. It does nothing while this copy hunts, while a leader's notice is less than 1.5 s
+  old, or when the entry hasn't moved for 1.5 s.
+- **Spawned Yiga.** `spawn_name` is set only for an actor without a placement.
+- **Disguised travelers.** `Npc_Assassin_003` to `_010` are placed (for example at (-868, 125, 1441)). Talking to one spawns the
+  ambush in that game.
+  [Verification](../testing/enemies.md#enemy-sync-follow-up-4)
+
+
 ## Enemy sync follow-up 3
 
 - **Target check.** In `update_enemy_targets`, `target_valid` needs the link's unit to still hold its ID (`+0x40`) and an actor

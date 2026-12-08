@@ -3969,12 +3969,16 @@ typedef struct {
     // Molduga never sets the target block: it hunts what its sand sense finds. It leads while it senses this game's
     // Link and follows otherwise, and is never set on a target.
     bool senses_only, hunting;
+    // Where its owner's copy swims (the table), for the time it hunts no player.
+    float idle_pos[3], idle_velocity[3];
+    uint64_t idle_at;
     uint64_t hurt_at;     // when this game last took health from it
     EnemyWeapon weapons[ENEMY_WEAPONS];
     uint64_t sensed_at;   // when it last sensed this game's Link, or Link last hurt it
     // A Yiga given a remote player as its battle target escapes (Disappear) and is removed, so it fights only this
     // game's Link: no redirect, alert or notice. Its health, hits and death still sync.
     bool own_player_only;
+    bool fooled_by_mask;  // a monster's mask can fool it
     bool revives;         // it comes back without a Blood Moon, so its kill is not remembered
 } TrackedEnemy;
 
@@ -4093,7 +4097,7 @@ static const uint64_t enemy_follow_stale_ns = UINT64_C(1500000000), enemy_follow
 // notices.
 static const float enemy_follow_ahead = 0.5f, enemy_follow_top_speed = 30.0f;
 static const uint64_t enemy_hunt_ns = UINT64_C(6000000000), enemy_sensed_ns = UINT64_C(1500000000),
-    enemy_notice_settle_ns = UINT64_C(1500000000), enemy_masked_settle_ns = UINT64_C(8000000000);
+    enemy_notice_settle_ns = UINT64_C(1500000000);
 // The leader's attacks: each attack state it starts is played on the copies that follow it within 6 m, so every peer
 // sees the same attack, not only the same position. The AI carries on from there, as after a replayed hit reaction.
 // A copy farther away than that closes the gap four times as fast for half a second, then plays it.
@@ -4379,10 +4383,14 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
                             .placement = placement,
                             .senses_only = !strncmp(name, "Enemy_Sandworm", 14),
                             .own_player_only = !strncmp(name, "Enemy_Assassin_", 15),
+                            .fooled_by_mask = !strncmp(name, "Enemy_Bokoblin", 14) ||
+                                !strncmp(name, "Enemy_Moriblin", 14) || !strncmp(name, "Enemy_Lizalfos", 14) ||
+                                !strncmp(name, "Enemy_Lynel", 11),
                             // ActorInfo's revival tag: everything else in the open world waits for the Blood Moon.
                             .revives = !strncmp(name, "Enemy_Bee_", 10) || !strncmp(name, "Enemy_Dragon_", 13) ||
                                 !strcmp(name, "Enemy_AirOctarock") || strstr(name, "_Azito_")};
-        if (enemy_spawnable(name)) snprintf(e->spawn_name, sizeof e->spawn_name, "%s", name);
+        // The hideout's archers and others have the same names but are placed, so every world has its own.
+        if (!placement && enemy_spawnable(name)) snprintf(e->spawn_name, sizeof e->spawn_name, "%s", name);
     }
     float matrix[12];
     memcpy(matrix, (const void *)(uintptr_t)(actor + 0x398), sizeof matrix);
@@ -4624,6 +4632,28 @@ static void follow_enemy(Cpu *source, TrackedEnemy *e, uint64_t actor, uint64_t 
     publish_matrix(&cpu, actor, false);
 }
 
+// A Molduga that hunts no player swims by itself in every game, and two copies could be 100 m apart when the next hunt
+// began. Until then it stays with its owner's copy, which always swims, unless it is too far from its player and the
+// game has stopped it.
+static void follow_idle_enemy(Cpu *cpu, TrackedEnemy *e, uint64_t actor, const float pos[3], uint64_t now) {
+    if (memcmp(pos, e->idle_pos, sizeof e->idle_pos)) {
+        float dt = e->idle_at ? (now - e->idle_at) / 1e9f : 0;
+        for (unsigned axis = 0; axis < 3; axis++)
+            e->idle_velocity[axis] = dt > 0.05f && dt < 1.5f ? (pos[axis] - e->idle_pos[axis]) / dt : 0;
+        memcpy(e->idle_pos, pos, sizeof e->idle_pos);
+        e->idle_at = now;
+    }
+    if (now - e->idle_at >= enemy_follow_stale_ns || e->noticed_here || e->hunting || e->stasis_remote ||
+        (e->owner_peer && now - e->owner_at < enemy_follow_stale_ns) || enemy_stopped(actor)) return;
+    TrackedEnemy idle = *e;
+    memcpy(idle.owner_pos, e->idle_pos, sizeof idle.owner_pos);
+    memcpy(idle.owner_velocity, e->idle_velocity, sizeof idle.owner_velocity);
+    idle.owner_at = e->idle_at;
+    idle.following = true;
+    follow_enemy(cpu, &idle, actor, now);
+    memcpy(e->pos, idle.pos, sizeof e->pos);
+}
+
 // Point each tracked enemy at the nearest player: this game's Link, or a remote Link nearer by the margin.
 static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3], const SwmpM1Roster *roster,
                                  uint64_t now) {
@@ -4724,9 +4754,10 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         else if (state && !strcmp(state, "Doubt")) e->doubts = true;
         if ((!target_valid && now - e->released_at >= enemy_notice_retry_ns) || enemy_sensed(e, now))
             e->released = false;
-        // It can walk up to a masked Link for several seconds before it doubts him.
-        uint64_t settle = local_armor.monster_mask ? enemy_masked_settle_ns : enemy_notice_settle_ns;
-        bool settled = e->noticed_here || enemy_battles(actor) || now - e->targeted_at >= settle;
+        // It can walk up to a masked Link, or watch him from a lookout, for a long time. The enemies a mask fools always
+        // set that bit in a fight.
+        bool settled = e->noticed_here || enemy_battles(actor) || (!(local_armor.monster_mask && e->fooled_by_mask) &&
+            now - e->targeted_at >= enemy_notice_settle_ns);
         bool noticed = targeted && settled && !unseen && !e->doubts && !e->released;
         bool reports = noticed;
         if (e->senses_only) {
@@ -5565,6 +5596,8 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             match->unmatched_since = 0;
         }
         uint64_t actor = enemy_actors[match_index];
+        if (match->senses_only && match->health > 0 && !(state->flags & SWMP_ENEMY_DEAD))
+            follow_idle_enemy(cpu, match, actor, pos, now);
         int32_t health = state->flags & SWMP_ENEMY_DEAD ? 0 : state->health;
         // A hit here may not have reached the owner yet. Never raise the health.
         if (health < match->health && match->health > 0) {

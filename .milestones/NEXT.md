@@ -33,12 +33,11 @@ Appearance. The owner will validate Linux manually and report issues.
 - Kills while away, false notices, masks, sleepers, knocked weapons and copies that kept giving up on remote players are
   done (protocol 35). Shrine visits, fast travel, camp chests, a camp at night,
   three players in one fight, and packet loss with delay are checked.
-  [Checkpoint](handoff/enemies.md#enemy-sync-follow-up-3) Still open:
-  - Find why the blocked count (actor `+0xf4c`) keeps rising for some copies on the host.
-  - Weapons knocked away by shocks.
-  - An enemy more than about 55 m from a player may stand idle there while it fights another player (not confirmed).
-  - A real Yiga ambush. Yiga don't follow position (they fight their own player only).
-  - The follow slide and the replayed attacks by eye, and Molduga's last lunge after the leader's hunt ends.
+  A real Yiga ambush, shock disarms and Molduga's lunges are checked too.
+  [Checkpoint](handoff/enemies.md#enemy-sync-follow-up-4) Still open:
+  - Remove the disguised traveler in the other games after an ambush.
+  - The Yiga hideout with two players, and the Moblin, Lizalfos and Lynel masks.
+  - The follow slide and the replayed attacks by eye.
 - Check enemy weapon modifiers and ranks with three peers.
 - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
