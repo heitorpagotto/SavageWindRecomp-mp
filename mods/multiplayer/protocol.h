@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 34u
+#define SWMP_PROTOCOL_VERSION 35u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -395,6 +395,8 @@ typedef enum {
     // The attacker knocked a weapon out of its copy's hands, or took one that was. SwmpEnemyHit.action names the weapon.
     SWMP_ENEMY_REACTION_DISARM,
     SWMP_ENEMY_REACTION_TAKEN,
+    // The owner shares a dead enemy's weapon that its map placed (action: the weapon, position_mm[0]: its placement).
+    SWMP_ENEMY_REACTION_PLACED,
     SWMP_ENEMY_REACTION_COUNT,
 } SwmpEnemyReaction;
 

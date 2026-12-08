@@ -1,6 +1,32 @@
 # Current multiplayer handoff
 
-## Enemy sync follow-up 2: copies that kept giving up, real-play checks (uncommitted, Linux)
+## Enemy sync follow-up 3: stale targets, camp weapons, three players (uncommitted, Linux)
+
+- **Protocol is now 35.** The gamelib stays `22a8b4d5e72b9b6c`, so no `make gen` is needed after follow-up 2. Rebuild every
+  peer.
+- **Stale targets.** A remote Link is removed beyond about 50 m. An enemy that fought him kept the dead target, which
+  counted as valid, so it idled (`NpcDefeatSearch`) for the rest of the fight, even after he came back. A target now counts
+  only while its actor exists.
+- **Duplicate camp weapons.** Some camps have weapons placed on the map that enemies grab when alerted. If one game's copy
+  hadn't grabbed its shield, the shared drop landed beside the original. The owner now sends the placement with such a
+  drop, and the others remove that same weapon. A placed weapon the owner doesn't share stays in each game.
+- **Checked:** three players in one fight, and fights with 80 to 120 ms delay each way, reordered packets and 3% loss.
+- **Decided against:**
+  - Replaying rock throws. A replayed `GrabAndShoot` plays the motion without a rock; each copy throws its own.
+  - Holding the blocked count at zero. Two runs each way showed no difference.
+- **Not done or not checked:**
+  - Why the blocked count rises on the host. Its flag is set at `0x70010f511c`.
+  - The archer guard 57 m from the host stayed in `Wait` while it fought the client. At 45 m it fought. Probably the game
+    stops updating it at that range (not confirmed).
+  - A game that was away when a placed weapon was shared still has its own.
+  - Shock disarms, a real Yiga ambush, Molduga's last lunge, masks other than Majora's, the slides by eye, Windows.
+  [Implementation](handoff/enemies.md#enemy-sync-follow-up-3)
+  [Verification](testing/enemies.md#enemy-sync-follow-up-3)
+- **Harness:** `ab.py` (the client moves around a camp), `trio.py` (three players), `rock.py`, and `DELAY=<ms>` for `fight.py` and
+  `ab.py`.
+
+
+## Enemy sync follow-up 2: copies that kept giving up, real-play checks (committed `06ac1b5`, Linux)
 
 - **The gamelib changed to `22a8b4d5e72b9b6c`** (new site `mp_enemy_sight`). Run `make gen` and rebuild every peer. The
   protocol is still 34.
@@ -17,10 +43,7 @@
 - **Not done or not checked:**
   - A player about 30 m away that the enemy can't reach: the copy still switched between `Search` and `Walk` for a moment
     (`fix2`, after a teleport).
-  - On the host the blocked count kept rising for some copies, also without a follow. Why is unknown.
-  - Rock throws (`GrabAndShoot`, `Throw`) aren't replayed. Only states with `Attack` in their name are.
-  - Masks other than Majora's, shock disarms, several players fighting at once, a real Yiga ambush, Molduga's last lunge,
-    the slides by eye, 60 FPS, Windows, delay and jitter (only loss was tested).
+  - The rest is in the section above.
   [Implementation](handoff/enemies.md#enemy-sync-follow-up-2)
   [Verification](testing/enemies.md#enemy-sync-follow-up-2)
 - **Harness** (`build/esync/`, see the next section):

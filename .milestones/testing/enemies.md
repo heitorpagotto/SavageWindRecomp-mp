@@ -1,8 +1,26 @@
 # Enemies
 
+## Enemy sync follow-up 3
+
+- Setup (2026-12-08): as follow-up 2, gamelib `22a8b4d5e72b9b6c`, protocol 35 from `trio2` on. The games ran at 60 FPS.
+- `base1`, `base2` (before): in `base1` the client left the host's range and came back. The host's silver Bokoblin kept target
+  5bb, which no longer existed, and played `Noise` and `NpcDefeatSearch` to the end. `stale1` (after): it noticed the new
+  proxy and fought on.
+- `leave2`: after the client went away the host's camp had no targets, and it noticed the host when it came close.
+- `trio1` (before): both clients hit the silver Bokoblin, and its health was the same on all three. One client had two
+  `Weapon_Shield_006`, 0.3 m apart. `trio2`, `trio3` (after): one of each weapon on every peer. The shared sword and shield
+  lay at the same spot; the unshared bow lay up to 5 m apart.
+- `delay1`, `delay2` (80 to 120 ms each way, 3% loss): hits, the disarm, the death and the drops arrived, and no copy was moved
+  by a snap.
+- `unb1`, `unb2` (blocked count held at zero): the same as `base1` and `base2`. `rock`: a played `GrabAndShoot` made no
+  `Rock_Weapon`.
+- `lyn3`, `fight3`: as before. `test-multiplayer` (the placed message), `-animations`, `-direct`, `-webrtc`, `git diff --check`.
+  No crash.
+
+
 ## Enemy sync follow-up 2
 
-- Setup (2026-12-08): as the follow-up below, two peers, 30 FPS limit, the player's mod overlay active. Gamelib
+- Setup (2026-12-08): as the follow-up below, two peers, 60 FPS, the player's mod overlay active. Gamelib
   `22a8b4d5e72b9b6c` for `stareM2`, `stareU2`, `fight2`, `night3`, `lyn2`, `hinox3`, `leave` and `leave2`, a tracer build for `fix1`
   and `fix2`, and `b9d9b31f62b6b888` before the fix.
 - `trip` (before the fix): the host was in the Oman Au shrine while the client killed the four enemies of the camp outside.

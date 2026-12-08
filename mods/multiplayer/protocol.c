@@ -465,7 +465,8 @@ static size_t enemy_action_length(const char action[SWMP_ENEMY_ACTION_SIZE]) {
 static bool valid_enemy_action(const SwmpEnemyHit *h) {
     size_t n = enemy_action_length(h->action);
     bool named = h->reaction == SWMP_ENEMY_REACTION_ACTION || h->reaction == SWMP_ENEMY_REACTION_SPAWN ||
-        h->reaction == SWMP_ENEMY_REACTION_DISARM || h->reaction == SWMP_ENEMY_REACTION_TAKEN;
+        h->reaction == SWMP_ENEMY_REACTION_DISARM || h->reaction == SWMP_ENEMY_REACTION_TAKEN ||
+        h->reaction == SWMP_ENEMY_REACTION_PLACED;
     if (n == SWMP_ENEMY_ACTION_SIZE || named != (n != 0)) return false;
     for (size_t i = 0; i < n; i++)
         if (h->action[i] < 0x21 || h->action[i] > 0x7e) return false;
@@ -476,10 +477,11 @@ static bool valid_enemy_hit(const SwmpEnemyHit *h) {
     bool no_damage = h->reaction == SWMP_ENEMY_REACTION_STASIS || h->reaction == SWMP_ENEMY_REACTION_RELEASE ||
         h->reaction == SWMP_ENEMY_REACTION_NOTICE || h->reaction == SWMP_ENEMY_REACTION_ACTION ||
         h->reaction == SWMP_ENEMY_REACTION_SPAWN || h->reaction == SWMP_ENEMY_REACTION_DISARM ||
-        h->reaction == SWMP_ENEMY_REACTION_TAKEN;
+        h->reaction == SWMP_ENEMY_REACTION_TAKEN || h->reaction == SWMP_ENEMY_REACTION_PLACED;
     return valid_enemy_action(h) && h->id && h->family && (no_damage ? !h->damage : h->damage != 0) &&
         h->reaction < SWMP_ENEMY_REACTION_COUNT && h->attacker < SWMP_MAX_PEERS && h->owner < SWMP_MAX_PEERS &&
-        (h->reaction != SWMP_ENEMY_REACTION_SPAWN || h->attacker == h->owner);
+        ((h->reaction != SWMP_ENEMY_REACTION_SPAWN && h->reaction != SWMP_ENEMY_REACTION_PLACED) ||
+         h->attacker == h->owner);
 }
 
 static bool valid_player_hit(const SwmpPlayerHit *h) {

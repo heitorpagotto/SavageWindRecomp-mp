@@ -1175,6 +1175,17 @@ static void enemy_test(void) {
         CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
         hit.enemy_hit.damage = 0;
     }
+    // A shared weapon's placement comes from the enemy's owner only.
+    hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_PLACED;
+    CHECK(!swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    int32_t old_position = hit.enemy_hit.position_mm[0];
+    hit.enemy_hit.attacker = 1;
+    hit.enemy_hit.position_mm[0] = (int32_t)UINT32_C(0x9fd1c986);
+    CHECK(swmp_control_encode(control, sizeof control, &size, SWMP_MSG_DAMAGE_REQUEST, &hit));
+    CHECK(swmp_control_decode(&back, SWMP_MSG_DAMAGE_APPLIED, control, size));
+    CHECK((uint32_t)back.enemy_hit.position_mm[0] == UINT32_C(0x9fd1c986));
+    hit.enemy_hit.position_mm[0] = old_position;
+    hit.enemy_hit.attacker = 2;
     memset(hit.enemy_hit.action, 0, sizeof hit.enemy_hit.action);
     hit.enemy_hit.reaction = SWMP_ENEMY_REACTION_BLOWN;
     hit.enemy_hit.damage = 5;

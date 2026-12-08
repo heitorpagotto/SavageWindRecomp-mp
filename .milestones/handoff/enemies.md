@@ -1,5 +1,20 @@
 # Enemies
 
+## Enemy sync follow-up 3
+
+- **Target check.** In `update_enemy_targets`, `target_valid` needs the link's unit to still hold its ID (`+0x40`) and an actor
+  (`+0x48`). `rt_mp_enemy_candidate` ignores a dead link in the same way.
+- **Placed weapons (1.9.0).** A weapon actor keeps its map placement at `+0x640` too, also in an enemy's hands and after it
+  drops. Spawned weapons and a peer's shown items have 0.
+  - `scan_drop`: the owner sends `SWMP_ENEMY_REACTION_PLACED` (only from the enemy's owner; `action` is the weapon and
+    `position_mm[0]` the placement) when it starts to share one. Other peers no longer remove a placed weapon at a death.
+  - `note_placed_drop` keeps 16 placements for 8 s. `scan_placed_drop` deletes the matching weapon at any distance, unless
+    Link or a living enemy holds it.
+- **Blocked flag (1.9.0).** The navigation object (`[actor +0x598]`) sets bit 7 of `+8` at `0x70010f511c`, when its state (`+0xc0`)
+  has lasted at least 4 updates (`+0xc3`) and the goal's vtable `+0xb0` answers yes.
+  [Verification](../testing/enemies.md#enemy-sync-follow-up-3)
+
+
 ## Enemy sync follow-up 2
 
 - **Target status (1.9.0).** `0x70007a3758` updates the target block every frame. Its status is at `+0x7c`: 0 none, 1 lost,

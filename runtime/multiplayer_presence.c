@@ -3989,8 +3989,19 @@ typedef struct {
     bool captured;
     bool share;           // the drops are watched: the enemy was synced
     bool own;             // its owner died here: publish them; otherwise remove them
+    uint32_t family;
+    uint16_t id;
 } EnemyDeath;
 
+// Camp weapons the map placed (a rack, the ground), which an alerted enemy may or may not pick up in each game. Their
+// actors keep the placement, like an enemy. When the owner shares one as a drop, it sends the placement, and every
+// other game removes that same weapon, wherever its copy lies. Otherwise each game keeps its own.
+enum { PLACED_DROPS = 16 };
+typedef struct {
+    uint32_t placement;
+    uint64_t until;
+} PlacedDrop;
+static PlacedDrop placed_drops[PLACED_DROPS];
 static TrackedEnemy tracked_enemies[ENEMY_TRACKED];
 static uint64_t enemy_actors[ENEMY_TRACKED];  // this update's actor for each tracked enemy, or zero
 static EnemyDeath enemy_deaths[ENEMY_DEATHS];
@@ -4128,6 +4139,7 @@ RT_ON_RESET(multiplayer_enemies_reset) {
     memset(enemy_actors, 0, sizeof enemy_actors);
     memset(enemy_deaths, 0, sizeof enemy_deaths);
     memset(&enemy_spawns, 0, sizeof enemy_spawns);
+    memset(placed_drops, 0, sizeof placed_drops);
     next_enemy_id = 0;
     enemy_local_peer = 0;
     memset(killed_placements, 0, sizeof killed_placements);
@@ -4225,7 +4237,8 @@ typedef struct {
     unsigned remote_count;
     ItemRef keep[SWMP_GEAR_SLOTS + 1];  // Link's equipment and the actor in his hands
     float origin[3];
-    bool drops, open_world;
+    bool drops, placed, open_world;
+    uint64_t generation;
 } EnemyScan;
 
 static float distance_sq3(const float a[3], const float b[3]) {
@@ -4254,6 +4267,33 @@ static bool living_enemy_weapon(ItemRef ref, bool held) {
             if (same_item(e->weapons[k].ref, ref) && (e->weapons[k].held || !held)) return true;
     }
     return false;
+}
+
+static uint32_t actor_placement(uint64_t actor, uint64_t heap_size) {
+    return heap_object(actor, heap_size, ENEMY_PLACEMENT_OFFSET + 4) ? LD32(actor + ENEMY_PLACEMENT_OFFSET) : 0;
+}
+
+static void note_placed_drop(const SwmpEnemyHit *hit, uint64_t now) {
+    if (!hit->position_mm[0] || strncmp(hit->action, "Weapon_", 7)) return;
+    unsigned slot = 0;
+    for (unsigned i = 1; i < PLACED_DROPS; i++) if (placed_drops[i].until < placed_drops[slot].until) slot = i;
+    placed_drops[slot] = (PlacedDrop){(uint32_t)hit->position_mm[0], now + enemy_drop_ns};
+}
+
+// This game's copy of a placed weapon that a peer shares now. Link keeps the one he holds, and so does a living enemy.
+static void scan_placed_drop(EnemyScan *scan, uint64_t actor, const char *name) {
+    uint32_t placement = strncmp(name, "Weapon_", 7) ? 0 : actor_placement(actor, scan->heap_size);
+    if (!placement) return;
+    for (unsigned i = 0; i < PLACED_DROPS; i++) {
+        if (scan->now >= placed_drops[i].until || placed_drops[i].placement != placement) continue;
+        ItemRef ref = item_ref(actor, scan->heap_size);
+        for (unsigned k = 0; k < SWMP_GEAR_SLOTS + 1; k++) if (same_item(scan->keep[k], ref)) return;
+        if (living_enemy_weapon(ref, true)) return;
+        LOG("[multiplayer] removing placed %s (%08x), shared by a peer\n", name, placement);
+        call(scan->cpu, g_site.mp_presence_delete, actor, 2, 0);
+        placed_drops[i] = (PlacedDrop){0};
+        return;
+    }
 }
 
 // A drop from an enemy that died nearby: its owner shares it, the other peers remove their own copy.
@@ -4288,8 +4328,15 @@ static void scan_drop(EnemyScan *scan, uint64_t actor, const char *name) {
             (g_site.mp_enemy_drop_weapon || !weapon || d > enemy_weapon_radius * enemy_weapon_radius)) continue;
         if (death->own) {
             LocalItem *item = observe_item(ref, scan->now, false, false);
-            if (item && !item->pose.model) LOG("[multiplayer] sharing enemy drop %s\n", name);
-        } else {
+            if (item && !item->pose.model) {
+                LOG("[multiplayer] sharing enemy drop %s\n", name);
+                SwmpEnemyHit hit = {.family = death->family, .id = death->id, .owner = enemy_local_peer,
+                                    .reaction = SWMP_ENEMY_REACTION_PLACED,
+                                    .position_mm = {(int32_t)(weapon ? actor_placement(actor, scan->heap_size) : 0)}};
+                snprintf(hit.action, sizeof hit.action, "%s", name);
+                if (hit.position_mm[0]) swmp_m1_send_enemy_hit(scan->generation, &hit);
+            }
+        } else if (!weapon || !actor_placement(actor, scan->heap_size)) {
             LOG("[multiplayer] removing local enemy drop %s\n", name);
             call(scan->cpu, g_site.mp_presence_delete, actor, 2, 0);
         }
@@ -4299,6 +4346,7 @@ static void scan_drop(EnemyScan *scan, uint64_t actor, const char *name) {
 
 static void scan_enemy(uint64_t actor, const char *name, void *context) {
     EnemyScan *scan = context;
+    if (scan->placed) scan_placed_drop(scan, actor, name);
     if (scan->drops) scan_drop(scan, actor, name);
     if (strncmp(name, "Enemy_", 6) || !heap_object(actor, scan->heap_size, 0x3c8)) return;
     // Overworld bosses (Hinox, Stalnox, Talus, Molduga, Lynel) are synced. The Divine Beasts' bosses and Ganon run
@@ -4311,8 +4359,7 @@ static void scan_enemy(uint64_t actor, const char *name, void *context) {
     if (distance > enemy_far_radius * enemy_far_radius) return;
     int32_t health = enemy_health(actor, scan->heap_size);
     if (health < 0 || health > UINT16_MAX) return;
-    uint32_t placement = heap_object(actor, scan->heap_size, ENEMY_PLACEMENT_OFFSET + 4) ?
-        LD32(actor + ENEMY_PLACEMENT_OFFSET) : 0;
+    uint32_t placement = actor_placement(actor, scan->heap_size);
     bool distant = !strncmp(name, "Enemy_Sandworm", 14) || (scan->open_world && placement_killed(placement));
     ItemRef ref = item_ref(actor, scan->heap_size);
     TrackedEnemy *e = NULL, *free_slot = NULL;
@@ -4408,7 +4455,9 @@ int rt_mp_enemy_candidate(uint64_t ai, uint64_t candidate) {
         uint64_t link = links + peer * PROC_LINK_SIZE, proxy = proxy_behind(link);
         if (!proxy) return 0;
         uint64_t current = LD64(actor + ENEMY_TARGET_BLOCK + 8);
-        if (current && LD32(actor + ENEMY_TARGET_BLOCK + 16) != UINT32_MAX && current != LD64(link)) return 0;
+        uint32_t id = LD32(actor + ENEMY_TARGET_BLOCK + 16);
+        bool live = current && id != UINT32_MAX && guest_range(current, 0x50) && LD32(current + 0x40) == id;
+        if (live && current != LD64(link)) return 0;
         ST64(candidate, link);
         memcpy((void *)(uintptr_t)(candidate + 8), (const void *)(uintptr_t)(proxy + 0x398), 0x30);
         ST32(candidate + 0x38, LD32(proxy + 0x3a4));
@@ -4654,7 +4703,10 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         uint64_t actor = enemy_actors[i];
         if (call(cpu, g_site.mp_enemy_target_link, actor, 0, 0) != actor + ENEMY_TARGET_BLOCK + 8) continue;
         uint64_t current = LD64(actor + ENEMY_TARGET_BLOCK + 8);
-        bool target_valid = current && LD32(actor + ENEMY_TARGET_BLOCK + 16) != UINT32_MAX;
+        // A proxy that was removed leaves its link here. The enemy then idles as if it had won, until it gets a target.
+        uint32_t current_id = LD32(actor + ENEMY_TARGET_BLOCK + 16);
+        bool target_valid = current && current_id != UINT32_MAX && heap_object(current, heap_size, 0x50) &&
+            LD32(current + 0x40) == current_id && LD64(current + 0x48);
         // Perception is native and sees only this game's Link. When this copy notices this player, the other peers
         // set their copy on this player's proxy, and when a peer's copy noticed its player, an unaware copy here goes
         // after that player.
@@ -4919,7 +4971,7 @@ static void note_enemy_death(TrackedEnemy *e, bool share, bool own, uint64_t now
     for (unsigned i = 0; i < ENEMY_TRACKED; i++)
         if (tracked_enemies[i].death == index + 1) tracked_enemies[i].death = 0;
     EnemyDeath *slot = &enemy_deaths[index];
-    *slot = (EnemyDeath){.until = now + enemy_drop_ns, .share = share, .own = own};
+    *slot = (EnemyDeath){.until = now + enemy_drop_ns, .share = share, .own = own, .family = e->family, .id = e->id};
     memcpy(slot->pos, e->pos, sizeof slot->pos);
     for (unsigned i = 0; i < ENEMY_WEAPONS; i++) slot->weapons[i] = e->weapons[i].ref;
     e->death = (uint8_t)(index + 1);
@@ -5227,11 +5279,13 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     uint64_t heap_size = kernel_heap_size(), now_ms = now / UINT64_C(1000000);
 
     bool open_world = local->area_id == GAME_PLACE_MAIN_FIELD_AREA;
-    EnemyScan scan = {.cpu = cpu, .now = now, .heap_size = heap_size, .open_world = open_world};
+    EnemyScan scan = {.cpu = cpu, .now = now, .heap_size = heap_size, .open_world = open_world,
+                      .generation = roster->lobby_generation};
     memcpy(scan.keep, equipped, SWMP_GEAR_SLOTS * sizeof *equipped);
     scan.keep[SWMP_GEAR_SLOTS] = item_ref(LD64(player + 0x88), heap_size);
     for (unsigned axis = 0; axis < 3; axis++) scan.origin[axis] = local->position_mm[axis] / 1000.0f;
     for (unsigned i = 0; i < ENEMY_DEATHS; i++) scan.drops |= enemy_deaths[i].until > now && enemy_deaths[i].share;
+    for (unsigned i = 0; i < PLACED_DROPS; i++) scan.placed |= now < placed_drops[i].until;
     if (scan.drops) {
         // A client must keep the peers' shared items it shows.
         for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++)
@@ -5375,6 +5429,10 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         uint8_t reaction = hits[k].reaction;
         if (reaction == SWMP_ENEMY_REACTION_SPAWN) {
             note_enemy_spawn(&hits[k], now);
+            continue;
+        }
+        if (reaction == SWMP_ENEMY_REACTION_PLACED) {
+            note_placed_drop(&hits[k], now);
             continue;
         }
         uint64_t actor;
