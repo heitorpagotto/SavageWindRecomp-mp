@@ -37,7 +37,6 @@ Appearance. The owner will validate Linux manually and report issues.
   [Checkpoint](handoff/enemies.md#enemy-sync-follow-up-5) Still open:
   - The guards inside the Yiga hideout, with a save that still has them.
   - The Lizalfos mask, and a person watching how the copies move.
-  - The owner tests these in play: [checklist](HANDOFF.md#for-the-owner-to-test-enemy-sync).
 - Check enemy weapon modifiers and ranks with three peers.
 - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
