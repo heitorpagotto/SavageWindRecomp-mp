@@ -1303,6 +1303,98 @@ PLAYER_HIT_CALLBACK(0)
 PLAYER_HIT_CALLBACK(1)
 PLAYER_HIT_CALLBACK(2)
 
+static SwmpHorseHit horse_hits[3];
+static void horse_hit_0(const SwmpHorseHit *hit) { horse_hits[0] = *hit; }
+static void horse_hit_1(const SwmpHorseHit *hit) { horse_hits[1] = *hit; }
+static void horse_hit_2(const SwmpHorseHit *hit) { horse_hits[2] = *hit; }
+
+static void horse_test(void) {
+    // Packed rotations keep their direction, whichever component is the largest.
+    const float turns[][4] = {{0, 0, 0, 1}, {1, 0, 0, 0}, {0, -1, 0, 0}, {0.5f, -0.5f, 0.5f, -0.5f}, {0.1f, 0.7f, -0.1f, 0.7f}};
+    for (unsigned i = 0; i < sizeof turns / sizeof *turns; i++) {
+        float q[4], dot = 0;
+        swmp_unpack_rotation(swmp_pack_rotation(turns[i]), q);
+        for (unsigned k = 0; k < 4; k++) dot += q[k] * turns[i][k];
+        CHECK(dot * dot > 0.9999f);
+    }
+
+    SwmpPlayerSnapshot rider = {.peer_id = 1, .area_id = 1, .ragdoll = SWMP_POSE_RIDER}, shown;
+    rider.rider.mask[0] = 0x0b;
+    rider.rider.mask[SWMP_RIDER_MASK_SIZE - 1] = 1;
+    rider.rider.root_mm[1][2] = -1234;
+    rider.rider.rotation[3] = 77;
+    rider.rider.rotation[SWMP_RAGDOLL_BONES - 1] = 99;
+    uint8_t snapshot[SWMP_PLAYER_SNAPSHOT_MAX_SIZE];
+    size_t size = swmp_player_snapshot_encode(snapshot, sizeof snapshot, &rider);
+    CHECK(size == SWMP_PLAYER_SNAPSHOT_SIZE + SWMP_RIDER_MASK_SIZE + 12 + 4 * 4);
+    CHECK(swmp_player_snapshot_decode(&shown, snapshot, size) == size);
+    CHECK(shown.ragdoll == SWMP_POSE_RIDER && !memcmp(&shown.rider, &rider.rider, sizeof shown.rider));
+    CHECK(!swmp_player_snapshot_decode(&shown, snapshot, size - 1));
+    rider.rider.mask[0] = 0x08;  // the two root bones are always there
+    CHECK(!swmp_player_snapshot_encode(snapshot, sizeof snapshot, &rider));
+
+    SwmpHorseTable table = {.peer = 1, .count = 2, .area_id = 1, .sampled_ms = 500}, back;
+    table.horses[0] = (SwmpHorseState){.id = SWMP_HORSE_OWN_ID, .origin = 1, .claim = 3, .registered = 2,
+        .flags = SWMP_HORSE_RIDDEN, .actor = 5, .mane = 2, .saddle = 8, .reins = 3, .state = 4, .warp_amount = 9, .warps = 6,
+        .placement = 0x1234, .position_mm = {-1041600, 251400, 1812100}, .rotation = 42, .health = 200, .bone_count = 2,
+        .root_mm = {{1, -2, 3}, {4, 5, -6}}, .bones = {7, 8}};
+    table.horses[1] = (SwmpHorseState){.id = 1, .origin = 0, .actor = 1};
+    uint8_t data[SWMP_HORSE_TABLE_MAX_SIZE];
+    size = swmp_horse_table_encode(data, sizeof data, &table);
+    CHECK(size == SWMP_HORSE_TABLE_HEADER_SIZE + 2 * SWMP_HORSE_STATE_SIZE + 8);
+    CHECK(swmp_horse_table_decode(&back, data, size) == size && !memcmp(&back, &table, sizeof back));
+    CHECK(!swmp_horse_table_decode(&back, data, size - 1));
+    table.horses[1] = table.horses[0];
+    CHECK(!swmp_horse_table_encode(data, sizeof data, &table));  // the same horse twice
+    table.horses[1] = (SwmpHorseState){.id = SWMP_HORSE_OWN_ID, .origin = 0, .registered = 2, .actor = 1};
+    CHECK(!swmp_horse_table_encode(data, sizeof data, &table));  // another player's registered horse
+    table.count = 1;
+
+    SwmpMock *mock = swmp_mock_create();
+    CHECK(mock);
+    if (!mock) return;
+    SwmpLobby lobbies[3];
+    void (*callbacks[3])(const SwmpHorseHit *) = {horse_hit_0, horse_hit_1, horse_hit_2};
+    for (unsigned i = 0; i < 3; i++) {
+        swmp_lobby_init(&lobbies[i], swmp_mock_transport(mock, i));
+        lobbies[i].horse_hit_received = callbacks[i];
+    }
+    CHECK(swmp_lobby_host(&lobbies[0], &local_build, "Host", NULL, 0x5353));
+    swmp_lobby_poll(&lobbies[0], 0);
+    for (unsigned i = 1; i < 3; i++) {
+        CHECK(swmp_lobby_join(&lobbies[i], &local_build, i == 1 ? "A" : "B", NULL, lobbies[0].invite, 0));
+        swmp_lobby_poll(&lobbies[i], 0);
+    }
+    for (unsigned round = 0; round < 2; round++)
+        for (unsigned i = 0; i < 3; i++) swmp_lobby_poll(&lobbies[i], 0);
+    CHECK(swmp_session_peer_count(&lobbies[2].session) == 3);
+
+    // A client's table reaches the other client through the host, which doesn't repeat it as new.
+    swmp_lobby_send_horses(&lobbies[1], &table, 100);
+    swmp_lobby_poll(&lobbies[0], 100);
+    CHECK(lobbies[0].horses[1].received_at == 100 && lobbies[0].horses[1].table.horses[0].bones[1] == 8);
+    SwmpHorseTable own = {.peer = 0, .area_id = 1, .sampled_ms = 9};
+    swmp_lobby_send_horses(&lobbies[0], &own, 110);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 110);
+    CHECK(lobbies[2].horses[1].received_at == 110 && lobbies[2].horses[1].table.horses[0].claim == 3);
+    CHECK(lobbies[2].horses[0].received_at == 110 && !lobbies[1].horses[1].received_at);
+    swmp_lobby_send_horses(&lobbies[0], &own, 200);
+    swmp_lobby_poll(&lobbies[2], 200);
+    CHECK(lobbies[2].horses[1].received_at == 110);
+
+    // Damage goes only to the game that runs the horse.
+    SwmpHorseHit hit = {.target = 0, .origin = 0, .id = 7, .damage = 12};
+    CHECK(swmp_lobby_send_horse_hit(&lobbies[1], &hit));
+    hit.target = 2;
+    CHECK(swmp_lobby_send_horse_hit(&lobbies[1], &hit));
+    hit.target = 1;
+    CHECK(!swmp_lobby_send_horse_hit(&lobbies[1], &hit));
+    for (unsigned i = 0; i < 3; i++) swmp_lobby_poll(&lobbies[i], 210);
+    CHECK(horse_hits[0].attacker == 1 && horse_hits[0].id == 7 && horse_hits[0].damage == 12);
+    CHECK(horse_hits[2].attacker == 1 && horse_hits[2].target == 2 && !horse_hits[1].id);
+    swmp_mock_destroy(mock);
+}
+
 static void pvp_test(void) {
     SwmpControl hit = {.player_hit = {.attacker = 1, .target = 2, .element = SWMP_PVP_ELEMENT_FIRE,
                                       .source = SWMP_PVP_SOURCE_ARROW, .damage = 9,
@@ -1461,6 +1553,7 @@ int main(void) {
     lobby_backpressure_test();
     enemy_test();
     pvp_test();
+    horse_test();
     mock_test();
     if (failures) {
         fprintf(stderr, "multiplayer core: %d failure(s)\n", failures);

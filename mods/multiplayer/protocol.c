@@ -1,5 +1,6 @@
 #include "lobby_protocol.h"
 
+#include <math.h>
 #include <string.h>
 
 static const uint32_t SWMP_MAGIC = 0x53574d50u;  // SWMP
@@ -46,6 +47,8 @@ static bool type_valid(uint8_t type) {
     case SWMP_MSG_DAMAGE_APPLIED:
     case SWMP_MSG_ACTOR_HEALTH:
     case SWMP_MSG_PLAYER_HIT:
+    case SWMP_MSG_HORSES:
+    case SWMP_MSG_HORSE_HIT:
     case SWMP_MSG_FLAG_TRANSACTION:
     case SWMP_MSG_CHEST_REWARD:
     case SWMP_MSG_WORLD_PHASE:
@@ -60,9 +63,11 @@ static bool type_valid(uint8_t type) {
 static bool type_channel_valid(uint8_t type, uint8_t channel) {
     if ((type >= SWMP_MSG_HELLO && type <= SWMP_MSG_PONG) ||
         type == SWMP_MSG_EQUIPMENT || type == SWMP_MSG_ITEM_PICKUP ||
-        type == SWMP_MSG_DAMAGE_REQUEST || type == SWMP_MSG_DAMAGE_APPLIED || type == SWMP_MSG_PLAYER_HIT)
+        type == SWMP_MSG_DAMAGE_REQUEST || type == SWMP_MSG_DAMAGE_APPLIED || type == SWMP_MSG_PLAYER_HIT ||
+        type == SWMP_MSG_HORSE_HIT)
         return channel == SWMP_CHANNEL_CONTROL;
-    if (type == SWMP_MSG_PLAYER_SNAPSHOT || type == SWMP_MSG_ACTOR_HEALTH) return channel == SWMP_CHANNEL_STATE;
+    if (type == SWMP_MSG_PLAYER_SNAPSHOT || type == SWMP_MSG_ACTOR_HEALTH || type == SWMP_MSG_HORSES)
+        return channel == SWMP_CHANNEL_STATE;
     return channel == SWMP_CHANNEL_EVENT;
 }
 
@@ -220,9 +225,51 @@ static bool ragdoll_component_valid(unsigned i, int16_t value) {
     return value >= -limit && value <= limit;
 }
 
+// The largest component is left out, and its sign is made positive. The others fit in 10 bits each.
+uint32_t swmp_pack_rotation(const float q[4]) {
+    unsigned largest = 0;
+    for (unsigned i = 1; i < 4; i++)
+        if (fabsf(q[i]) > fabsf(q[largest])) largest = i;
+    uint32_t packed = largest;
+    for (unsigned i = 0; i < 4; i++) {
+        if (i == largest) continue;
+        float value = (q[largest] < 0 ? -q[i] : q[i]) * 1.41421356f;
+        long unit = lroundf(fmaxf(-1, fminf(1, value)) * 511) + 512;
+        packed = packed << 10 | (uint32_t)unit;
+    }
+    return packed;
+}
+
+void swmp_unpack_rotation(uint32_t packed, float q[4]) {
+    unsigned largest = packed >> 30;
+    float rest = 1;
+    for (unsigned i = 4; i-- > 0;) {
+        if (i == largest) continue;
+        q[i] = ((int)(packed & 1023) - 512) / (511 * 1.41421356f);
+        rest -= q[i] * q[i];
+        packed >>= 10;
+    }
+    q[largest] = sqrtf(fmaxf(0, rest));
+}
+
+static size_t rider_size(const uint8_t mask[SWMP_RIDER_MASK_SIZE]) {
+    size_t size = SWMP_RIDER_MASK_SIZE + SWMP_POSE_ROOTS * 6u;
+    for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++) size += (mask[bone / 8] >> (bone % 8)) & 1 ? 4u : 0;
+    return size;
+}
+
+static bool rider_mask_valid(const uint8_t mask[SWMP_RIDER_MASK_SIZE]) {
+    return (mask[0] & 3) == 3 && !(mask[SWMP_RIDER_MASK_SIZE - 1] >> (SWMP_RAGDOLL_BONES % 8));
+}
+
+static size_t pose_size(uint8_t kind, const uint8_t *mask) {
+    return kind == SWMP_POSE_RAGDOLL ? 24u * SWMP_RAGDOLL_BONES : kind == SWMP_POSE_RIDER ? rider_size(mask) : 0;
+}
+
 size_t swmp_player_snapshot_encode(uint8_t *out, size_t capacity, const SwmpPlayerSnapshot *s) {
     if (!out || !s || s->peer_id >= SWMP_MAX_PEERS || (s->flags & ~SWMP_PLAYER_STATE_KNOWN)) return 0;
-    size_t size = s->ragdoll ? SWMP_PLAYER_SNAPSHOT_MAX_SIZE : SWMP_PLAYER_SNAPSHOT_SIZE;
+    if (s->ragdoll >= SWMP_POSE_COUNT || (s->ragdoll == SWMP_POSE_RIDER && !rider_mask_valid(s->rider.mask))) return 0;
+    size_t size = SWMP_PLAYER_SNAPSHOT_SIZE + pose_size(s->ragdoll, s->rider.mask);
     if (capacity < size || (s->ragdoll && !s->area_id) || (s->animation_phase && !s->animation_activation)) return 0;
     if (!gear_pose_valid(s) || s->held_materials > SWMP_HELD_MATERIAL_LIMIT) return 0;
     out[0] = s->peer_id;
@@ -257,7 +304,18 @@ size_t swmp_player_snapshot_encode(uint8_t *out, size_t capacity, const SwmpPlay
                                      (s->weapon_blur ? s->blur_length : 0) << 3);
     if (s->rune) put_gear_pose(out + RUNE_POSE_AT, &s->rune_pose);
     out[RAGDOLL_AT] = s->ragdoll;
-    if (s->ragdoll) {
+    if (s->ragdoll == SWMP_POSE_RIDER) {
+        uint8_t *p = out + SWMP_PLAYER_SNAPSHOT_SIZE;
+        memcpy(p, s->rider.mask, SWMP_RIDER_MASK_SIZE);
+        p += SWMP_RIDER_MASK_SIZE;
+        for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++, p += 2) put16(p, (uint16_t)s->rider.root_mm[i / 3][i % 3]);
+        for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++) {
+            if (!swmp_rider_bone(&s->rider, bone)) continue;
+            put32(p, s->rider.rotation[bone]);
+            p += 4;
+        }
+    }
+    if (s->ragdoll == SWMP_POSE_RAGDOLL) {
         uint8_t *p = out + SWMP_PLAYER_SNAPSHOT_SIZE;
         for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++)
             for (unsigned i = 0; i < 12; i++, p += 2) {
@@ -289,8 +347,11 @@ size_t swmp_player_snapshot_encode(uint8_t *out, size_t capacity, const SwmpPlay
 size_t swmp_player_snapshot_decode(SwmpPlayerSnapshot *s, const uint8_t *data, size_t size) {
     if (!s || !data || size < SWMP_PLAYER_SNAPSHOT_SIZE || data[0] >= SWMP_MAX_PEERS ||
         (data[1] & ~SWMP_PLAYER_STATE_KNOWN) || (data[ANIMATION_PHASE_AT] && !data[ANIMATION_ACTIVATION_AT]) ||
-        (data[WEAPON_STATE_AT] > 7 && !(data[WEAPON_STATE_AT] & 4)) || data[RAGDOLL_AT] > 1) return 0;
-    size_t used = data[RAGDOLL_AT] ? SWMP_PLAYER_SNAPSHOT_MAX_SIZE : SWMP_PLAYER_SNAPSHOT_SIZE;
+        (data[WEAPON_STATE_AT] > 7 && !(data[WEAPON_STATE_AT] & 4)) || data[RAGDOLL_AT] >= SWMP_POSE_COUNT) return 0;
+    const uint8_t *mask = data + SWMP_PLAYER_SNAPSHOT_SIZE;
+    if (data[RAGDOLL_AT] == SWMP_POSE_RIDER &&
+        (size < SWMP_PLAYER_SNAPSHOT_SIZE + SWMP_RIDER_MASK_SIZE || !rider_mask_valid(mask))) return 0;
+    size_t used = SWMP_PLAYER_SNAPSHOT_SIZE + pose_size(data[RAGDOLL_AT], mask);
     if (size < used) return 0;
     SwmpPlayerSnapshot decoded = {
         .peer_id = data[0],
@@ -316,7 +377,7 @@ size_t swmp_player_snapshot_decode(SwmpPlayerSnapshot *s, const uint8_t *data, s
         .weapon_in_hand = (data[WEAPON_STATE_AT] & 2) != 0,
         .weapon_blur = (data[WEAPON_STATE_AT] & 4) != 0,
         .blur_length = data[WEAPON_STATE_AT] >> 3,
-        .ragdoll = data[RAGDOLL_AT] != 0,
+        .ragdoll = data[RAGDOLL_AT],
     };
     for (int i = 0; i < 3; i++) decoded.position_mm[i] = (int32_t)get32(data + 12 + i * 4);
     for (int i = 0; i < 3; i++) decoded.rotation[i] = (int16_t)get16(data + 24 + i * 2);
@@ -328,8 +389,18 @@ size_t swmp_player_snapshot_decode(SwmpPlayerSnapshot *s, const uint8_t *data, s
     if (decoded.horse_gait) get_gear_pose(&decoded.horse_pose, data + HORSE_POSE_AT);
     if (decoded.rune) get_gear_pose(&decoded.rune_pose, data + RUNE_POSE_AT);
     if (!gear_pose_valid(&decoded) || decoded.held_materials > SWMP_HELD_MATERIAL_LIMIT) return 0;
-    if (decoded.ragdoll) {
-        if (!decoded.area_id) return 0;
+    if (decoded.ragdoll && !decoded.area_id) return 0;
+    if (decoded.ragdoll == SWMP_POSE_RIDER) {
+        memcpy(decoded.rider.mask, mask, SWMP_RIDER_MASK_SIZE);
+        const uint8_t *p = mask + SWMP_RIDER_MASK_SIZE;
+        for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++, p += 2) decoded.rider.root_mm[i / 3][i % 3] = (int16_t)get16(p);
+        for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++) {
+            if (!swmp_rider_bone(&decoded.rider, bone)) continue;
+            decoded.rider.rotation[bone] = get32(p);
+            p += 4;
+        }
+    }
+    if (decoded.ragdoll == SWMP_POSE_RAGDOLL) {
         const uint8_t *p = data + SWMP_PLAYER_SNAPSHOT_SIZE;
         for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++)
             for (unsigned i = 0; i < 12; i++, p += 2) {
@@ -457,6 +528,71 @@ static bool client_id_valid(uint8_t id) {
 
 // An action names an animation state, a spawn an actor, and a disarm or a taken weapon the weapon: printable ASCII,
 // NUL-terminated. Other reactions leave it empty.
+static bool horse_state_valid(const SwmpHorseState *h) {
+    return h->id && h->origin < SWMP_MAX_PEERS && h->registered <= SWMP_MAX_PEERS && h->actor &&
+        !(h->flags & ~SWMP_HORSE_FLAGS_KNOWN) && h->bone_count <= SWMP_HORSE_BONES &&
+        (!(h->id & SWMP_HORSE_OWN_ID) || h->registered == h->origin + 1);
+}
+
+static bool horse_ids_unique(const SwmpHorseTable *t) {
+    for (unsigned i = 0; i < t->count; i++)
+        for (unsigned j = 0; j < i; j++)
+            if (t->horses[i].id == t->horses[j].id && t->horses[i].origin == t->horses[j].origin) return false;
+    return true;
+}
+
+size_t swmp_horse_table_encode(uint8_t *out, size_t capacity, const SwmpHorseTable *t) {
+    if (!out || !t || !t->area_id || t->peer >= SWMP_MAX_PEERS || t->count > SWMP_HORSE_SLOTS ||
+        !horse_ids_unique(t) || capacity < SWMP_HORSE_TABLE_HEADER_SIZE) return 0;
+    out[0] = t->peer;
+    out[1] = t->count;
+    put32(out + 2, t->area_id);
+    put32(out + 6, t->sampled_ms);
+    size_t used = SWMP_HORSE_TABLE_HEADER_SIZE;
+    for (unsigned i = 0; i < t->count; i++) {
+        const SwmpHorseState *h = &t->horses[i];
+        if (!horse_state_valid(h) || capacity - used < SWMP_HORSE_STATE_SIZE + 4u * h->bone_count) return 0;
+        uint8_t *p = out + used;
+        put16(p, h->id);
+        const uint8_t bytes[] = {h->origin, h->claim, h->registered, h->flags, h->actor, h->mane, h->saddle, h->reins,
+                                 h->state, h->warp_amount, h->warps, h->health, h->bone_count};
+        memcpy(p + 2, bytes, sizeof bytes);
+        put32(p + 15, h->placement);
+        for (unsigned axis = 0; axis < 3; axis++) put32(p + 19 + axis * 4, (uint32_t)h->position_mm[axis]);
+        put32(p + 31, h->rotation);
+        for (unsigned k = 0; k < SWMP_POSE_ROOTS * 3; k++) put16(p + 35 + k * 2, (uint16_t)h->root_mm[k / 3][k % 3]);
+        for (unsigned bone = 0; bone < h->bone_count; bone++) put32(p + SWMP_HORSE_STATE_SIZE + bone * 4, h->bones[bone]);
+        used += SWMP_HORSE_STATE_SIZE + 4u * h->bone_count;
+    }
+    return used;
+}
+
+size_t swmp_horse_table_decode(SwmpHorseTable *table, const uint8_t *data, size_t size) {
+    if (!table || !data || size < SWMP_HORSE_TABLE_HEADER_SIZE || data[0] >= SWMP_MAX_PEERS ||
+        data[1] > SWMP_HORSE_SLOTS) return 0;
+    SwmpHorseTable t = {.peer = data[0], .count = data[1], .area_id = get32(data + 2), .sampled_ms = get32(data + 6)};
+    if (!t.area_id) return 0;
+    size_t used = SWMP_HORSE_TABLE_HEADER_SIZE;
+    for (unsigned i = 0; i < t.count; i++) {
+        if (size - used < SWMP_HORSE_STATE_SIZE) return 0;
+        const uint8_t *p = data + used;
+        SwmpHorseState *h = &t.horses[i];
+        *h = (SwmpHorseState){
+            .id = get16(p), .origin = p[2], .claim = p[3], .registered = p[4], .flags = p[5], .actor = p[6], .mane = p[7],
+            .saddle = p[8], .reins = p[9], .state = p[10], .warp_amount = p[11], .warps = p[12], .health = p[13],
+            .bone_count = p[14], .placement = get32(p + 15), .rotation = get32(p + 31),
+        };
+        for (unsigned axis = 0; axis < 3; axis++) h->position_mm[axis] = (int32_t)get32(p + 19 + axis * 4);
+        for (unsigned k = 0; k < SWMP_POSE_ROOTS * 3; k++) h->root_mm[k / 3][k % 3] = (int16_t)get16(p + 35 + k * 2);
+        if (!horse_state_valid(h) || size - used < SWMP_HORSE_STATE_SIZE + 4u * h->bone_count) return 0;
+        for (unsigned bone = 0; bone < h->bone_count; bone++) h->bones[bone] = get32(p + SWMP_HORSE_STATE_SIZE + bone * 4);
+        used += SWMP_HORSE_STATE_SIZE + 4u * h->bone_count;
+    }
+    if (!horse_ids_unique(&t)) return 0;
+    *table = t;
+    return used;
+}
+
 static size_t enemy_action_length(const char action[SWMP_ENEMY_ACTION_SIZE]) {
     const char *end = memchr(action, 0, SWMP_ENEMY_ACTION_SIZE);
     return end ? (size_t)(end - action) : SWMP_ENEMY_ACTION_SIZE;
@@ -489,6 +625,11 @@ static bool valid_player_hit(const SwmpPlayerHit *h) {
         h->element < SWMP_PVP_ELEMENT_COUNT && h->source < SWMP_PVP_SOURCE_COUNT && h->damage <= SWMP_PVP_DAMAGE_MAX &&
         (h->damage || h->element != SWMP_PVP_ELEMENT_NONE) &&
         (h->source != SWMP_PVP_SOURCE_SPLASH || (!h->damage && h->element != SWMP_PVP_ELEMENT_NONE));
+}
+
+static bool valid_horse_hit(const SwmpHorseHit *h) {
+    return h->attacker < SWMP_MAX_PEERS && h->target < SWMP_MAX_PEERS && h->attacker != h->target &&
+        h->origin < SWMP_MAX_PEERS && h->id && h->damage;
 }
 
 static bool enemy_state_valid(const SwmpEnemyState *e) {
@@ -661,6 +802,15 @@ bool swmp_control_encode(uint8_t *out, size_t capacity, size_t *size, SwmpMessag
         memcpy(out + 23, m->enemy_hit.action, enemy_action_length(m->enemy_hit.action));
         pos = SWMP_ENEMY_HIT_SIZE;
         break;
+    case SWMP_MSG_HORSE_HIT:
+        if (capacity < SWMP_HORSE_HIT_SIZE || !valid_horse_hit(&m->horse_hit)) return false;
+        out[0] = m->horse_hit.attacker;
+        out[1] = m->horse_hit.target;
+        out[2] = m->horse_hit.origin;
+        out[3] = m->horse_hit.damage;
+        put16(out + 4, m->horse_hit.id);
+        pos = SWMP_HORSE_HIT_SIZE;
+        break;
     case SWMP_MSG_PLAYER_HIT:
         if (capacity < SWMP_PLAYER_HIT_SIZE || !valid_player_hit(&m->player_hit)) return false;
         out[0] = m->player_hit.attacker;
@@ -763,6 +913,13 @@ bool swmp_control_decode(SwmpControl *msg, SwmpMessageType type, const uint8_t *
         for (unsigned axis = 0; axis < 3; axis++) m.enemy_hit.position_mm[axis] = (int32_t)get32(data + 11 + axis * 4);
         memcpy(m.enemy_hit.action, data + 23, SWMP_ENEMY_ACTION_SIZE);
         if (!valid_enemy_hit(&m.enemy_hit)) return false;
+        pos = size;
+        break;
+    case SWMP_MSG_HORSE_HIT:
+        if (size != SWMP_HORSE_HIT_SIZE) return false;
+        m.horse_hit = (SwmpHorseHit){.attacker = data[0], .target = data[1], .origin = data[2], .damage = data[3],
+                                     .id = get16(data + 4)};
+        if (!valid_horse_hit(&m.horse_hit)) return false;
         pos = size;
         break;
     case SWMP_MSG_PLAYER_HIT:

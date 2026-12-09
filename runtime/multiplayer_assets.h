@@ -458,6 +458,16 @@ bool swmp_magic_rod(uint16_t gear);
 // SWMP_PVP_ELEMENT_NONE.
 SwmpPvpElement swmp_blade_element(uint16_t gear);
 bool swmp_bomb_hold_action(SwmpProxyAction action);
+// The stock actors of a horse's body, mane, saddle and reins. Index 0 is none. Peers send the indices.
+typedef enum {
+    SWMP_HORSE_PART_ACTOR,
+    SWMP_HORSE_PART_MANE,
+    SWMP_HORSE_PART_SADDLE,
+    SWMP_HORSE_PART_REINS,
+    SWMP_HORSE_PART_STATE,  // a native animation state
+} SwmpHorsePart;
+const char *swmp_horse_part(SwmpHorsePart part, uint8_t index);  // "" for none or an unknown index
+uint8_t swmp_horse_part_index(SwmpHorsePart part, const char *name);
 const char *swmp_horse_gait_name(SwmpHorseGait gait);
 SwmpHorseGait swmp_horse_gait(const char *state);
 SwmpProxyAction swmp_horse_rider_action(SwmpHorseGait gait, const char *base, const char *lower, const char *upper,

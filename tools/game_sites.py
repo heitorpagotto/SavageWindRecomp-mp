@@ -86,12 +86,13 @@ MP_ENEMY_SITES = ('mp_actor_message', 'mp_enemy_target', 'mp_enemy_target_link',
 MP_LEVEL_SITES = ('mp_level_points',)
 MP_ENEMY_SLEEP_SITES = ('mp_enemy_sleep',)
 MP_ENEMY_SIGHT_SITES = ('mp_enemy_sight',)
+MP_HORSE_SITES = ('mp_actor_ai', 'mp_horse_manager', 'mp_effect_emit')
 MP_ENEMY_WEAPON_SITES = ('mp_enemy_drop_weapon', 'mp_enemy_drop_info')
 STRICT_SITES = set(OPT_TWO_SITES + MP_PRESENCE_SITES + MP_ANIMATION_SITES + MP_ARMOR_SITES +
                    MP_HEALTH_SITES + MP_ENVIRONMENT_PAUSE_SITES + MP_WEATHER_SITES + MP_ITEM_SITES + MP_PICKUP_SITES +
                    MP_THROW_PICKUP_SITES + MP_NATIVE_PICKUP_SITES + MP_TOOL_SITES + MP_WARP_SITES + MP_RAGDOLL_SITES +
                    MP_EFFECT_MATRIX_SITES + MP_ICEMAKER_SITES + MP_ENEMY_SITES + MP_LEVEL_SITES +
-                   MP_ENEMY_SLEEP_SITES + MP_ENEMY_SIGHT_SITES + MP_ENEMY_WEAPON_SITES)
+                   MP_ENEMY_SLEEP_SITES + MP_ENEMY_SIGHT_SITES + MP_ENEMY_WEAPON_SITES + MP_HORSE_SITES)
 MP_ANIMATION_PLAY = ('90000008/9f00001f 1e3e1001 1e204100 f9400108/ffc003ff 910003e1 aa1503e0 '
                      '2a1403e2 2a1303e3 52800024 91004108 a9005be8 94000000/fc000000')
 
@@ -174,6 +175,17 @@ SITES = [
     Site('mp_enemy_drop_info', 'got', 'bd400120 94000000/fc000000 90000008/9f00001f d10033a1 f9400108/ffc003ff '
          '910003e5 aa1303e0 52800023 2a1f03e4 2a1f03e6 91004108 f90003e8 f9403688 39400108 531f7908 390023e8 '
          'f9402688 b9400102', 4),
+    # An actor's root AI update (x0: the AI, its actor at +8). Another peer's game moves that peer's horse, so the
+    # copy's own AI is held.
+    Site('mp_actor_ai', 'code', 'a9bd7bfd f9000bf5 a9024ff4 910003fd aa0003f3 94000000/fc000000 7942da68 37400368 aa1303e0 '
+         '94000000/fc000000 f9400668 f942cd08', 0),
+    # The horse manager (the whistle asking it for Link's horse): his own horse's link is at +0x20, the last ridden one's
+    # at +0x30.
+    Site('mp_horse_manager', 'got', '90000008/9f00001f f9400108/ffc003ff f9400100 b40000a0 52a87f48 f9400661 1e270100 '
+         '94000000/fc000000', 1),
+    # Plays an effect and its sound by name on an actor (actor, name, 2 for both, no handle): the ancient saddle's warp.
+    Site('mp_effect_emit', 'call', '94000000/fc000000 f9400660 90000001/9f00001f 91000021/ffc003ff 52800042 aa1f03e3 '
+         '94000000/fc000000 39412268 12197908 39012268 aa1303e0 1e229009', 6),
     # The message receiver of a resolved actor link.
     Site('mp_link_receiver', 'code', 'a9be7bfd f9000bf3 910003fd f9400413 b5000013/ff00001f 90000000/9f00001f '
          '91000000/ffc003ff f9400bf3 a8c27bfd d65f03c0 94000000/fc000000 f9400268 aa0003e1 aa1303e0 f9400908 '
@@ -868,6 +880,7 @@ OPTIONAL_GROUPS = [
     MP_LEVEL_SITES,
     MP_ENEMY_SLEEP_SITES,
     MP_ENEMY_SIGHT_SITES,
+    MP_HORSE_SITES,
     MP_ENEMY_WEAPON_SITES,
     ('ui_layout_draw', 'ui_layout_native', 'ui_layout_pane'),
     ('replace_layout_calculate', 'pouch_can_receive', 'replace_toast_start', 'replace_pickup_status',
@@ -1070,6 +1083,9 @@ KNOWN = {
         'mp_enemy_sight': 0x70007a39fc,
         'mp_enemy_drop_weapon': 0x7000aa63f0,
         'mp_enemy_drop_info': 0x7001be41b0,
+        'mp_actor_ai': 0x70010c8814,
+        'mp_horse_manager': 0x7001e3c870,
+        'mp_effect_emit': 0x700159f00c,
         'quick_sort_enter': 0x7000e283fc,
         'quick_sort_menu': 0x7000e28744,
         'pouch_page_count': 0x7000d970a8,

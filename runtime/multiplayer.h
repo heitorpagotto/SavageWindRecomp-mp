@@ -39,6 +39,7 @@ typedef struct {
     SwmpHostEnvironment environment;
     SwmpHostEnemies enemies;  // client: the host's latest enemy table
     SwmpHostEnemies client_enemies[SWMP_MAX_PEERS];  // host: each client's table of the enemies it owns
+    SwmpPeerHorses horses[SWMP_MAX_PEERS];  // the horses each remote peer's game runs
     uint8_t local_peer;
     bool host;
     bool pvp;  // the host's PvP option: players can hurt each other
@@ -95,6 +96,11 @@ unsigned swmp_m1_take_enemy_hits(uint64_t generation, SwmpEnemyHit hits[SWMP_ENE
 #define SWMP_PLAYER_HIT_QUEUE 16u
 bool swmp_m1_send_player_hit(uint64_t generation, const SwmpPlayerHit *hit);
 unsigned swmp_m1_take_player_hits(uint64_t generation, SwmpPlayerHit hits[SWMP_PLAYER_HIT_QUEUE]);
+// The horses this game runs (NULL stops them), and damage to horses another game runs.
+#define SWMP_HORSE_HIT_QUEUE 16u
+void swmp_m1_publish_horses(uint64_t generation, const SwmpHorseTable *table);
+bool swmp_m1_send_horse_hit(uint64_t generation, const SwmpHorseHit *hit);
+unsigned swmp_m1_take_horse_hits(uint64_t generation, SwmpHorseHit hits[SWMP_HORSE_HIT_QUEUE]);
 SwmpIndicatorOverlay swmp_m1_indicator_overlay(const OutScale *output, const float world_to_clip[16]);
 bool swmp_m1_weather(SwmpEnvironment *state);
 // A null output checks whether the overlay needs to render.

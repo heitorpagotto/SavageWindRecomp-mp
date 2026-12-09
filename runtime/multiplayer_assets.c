@@ -1040,6 +1040,65 @@ static const ProxyAction horse_actions[] = {
 _Static_assert(sizeof horse_actions / sizeof *horse_actions == SWMP_HORSE_GAIT_COUNT - 1,
                "every horse gait needs a proxy clip");
 
+static const char *const horse_bodies[] = {
+    "", "GameRomHorse", "GameRomHorse01", "GameRomHorse02", "GameRomHorse03", "GameRomHorse04", "GameRomHorse05",
+    "GameRomHorse06", "GameRomHorse07", "GameRomHorse08", "GameRomHorse09", "GameRomHorse10", "GameRomHorse11",
+    "GameRomHorse12", "GameRomHorse13", "GameRomHorse14", "GameRomHorse15", "GameRomHorse16", "GameRomHorse17",
+    "GameRomHorse18", "GameRomHorse19", "GameRomHorse20", "GameRomHorse21", "GameRomHorse22", "GameRomHorse23",
+    "GameRomHorse00L", "GameRomHorse00S", "GameRomHorseEpona", "GameRomHorseZelda", "GameRomHorseNushi",
+    "GameRomHorseBone", "GameRomHorseBone_AllDay",
+};
+static const char *const horse_manes[] = {
+    "", "Horse_Link_Mane", "Horse_Link_Mane_01", "Horse_Link_Mane_02", "Horse_Link_Mane_03", "Horse_Link_Mane_04",
+    "Horse_Link_Mane_05", "Horse_Link_Mane_06", "Horse_Link_Mane_07", "Horse_Link_Mane_08", "Horse_Link_Mane_09",
+    "Horse_Link_Mane_00L",
+};
+static const char *const horse_saddles[] = {
+    "", "GameRomHorseSaddle_00", "GameRomHorseSaddle_01", "GameRomHorseSaddle_02", "GameRomHorseSaddle_03",
+    "GameRomHorseSaddle_04", "GameRomHorseSaddle_05", "GameRomHorseSaddle_06", "GameRomHorseSaddle_10",
+    "GameRomHorseSaddle_00L", "GameRomHorseSaddle_00S",
+};
+static const char *const horse_reins[] = {
+    "", "GameRomHorseReins_00", "GameRomHorseReins_01", "GameRomHorseReins_02", "GameRomHorseReins_03",
+    "GameRomHorseReins_04", "GameRomHorseReins_05", "GameRomHorseReins_06", "GameRomHorseReins_10",
+    "GameRomHorseReins_00L",
+};
+static const char *const horse_states[] = {
+    "", "Wait", "Move_Gear1", "Move_Gear2", "Move_Gear3", "Move_Gear4", "Move_Back", "Move_Shift", "Move_Shift_Brake",
+    "Jump_Gear3", "Jump_Gear3_S", "Jump_Gear4", "Jump_Gear4_S", "Courbette", "Courbette_For_Rodeo", "Rodeo", "Crash",
+    "Damage", "Dead", "Dislike", "Dislike_For_Charge", "Eat", "Eat_High", "Fall", "FallDown", "GotOff_From_Wild",
+    "KickBack", "KickBackWait", "AttackFront", "Shake", "Slip", "SlipPost", "Sprain_Gear1", "Stagger", "Surprised", "Swim",
+    "TurnBack", "Wait_Curve_L", "Wait_Curve_R", "Wait_Light", "Wait_Search", "Warp_In", "Crying", "Drown",
+};
+
+static const char *const *horse_parts(SwmpHorsePart part, unsigned *count) {
+#define PARTS(list) (*count = sizeof list / sizeof *list, list)
+    switch (part) {
+    case SWMP_HORSE_PART_ACTOR: return PARTS(horse_bodies);
+    case SWMP_HORSE_PART_MANE: return PARTS(horse_manes);
+    case SWMP_HORSE_PART_SADDLE: return PARTS(horse_saddles);
+    case SWMP_HORSE_PART_REINS: return PARTS(horse_reins);
+    case SWMP_HORSE_PART_STATE: return PARTS(horse_states);
+    }
+#undef PARTS
+    *count = 0;
+    return NULL;
+}
+
+const char *swmp_horse_part(SwmpHorsePart part, uint8_t index) {
+    unsigned count;
+    const char *const *names = horse_parts(part, &count);
+    return index < count ? names[index] : "";
+}
+
+uint8_t swmp_horse_part_index(SwmpHorsePart part, const char *name) {
+    unsigned count;
+    const char *const *names = horse_parts(part, &count);
+    for (unsigned i = 1; i < count; i++)
+        if (!strcmp(names[i], name)) return (uint8_t)i;
+    return 0;
+}
+
 const char *swmp_horse_gait_name(SwmpHorseGait gait) {
     return gait > SWMP_HORSE_NONE && gait < SWMP_HORSE_GAIT_COUNT ? horse_actions[gait - 1].state : NULL;
 }

@@ -174,7 +174,10 @@
     X(mp_enemy_sleep) \
     X(mp_enemy_sight) \
     X(mp_enemy_drop_weapon) \
-    X(mp_enemy_drop_info)
+    X(mp_enemy_drop_info) \
+    X(mp_actor_ai) \
+    X(mp_horse_manager) \
+    X(mp_effect_emit)
 
 typedef struct {
 #define GAME_SITE_FIELD(n) uint64_t n;

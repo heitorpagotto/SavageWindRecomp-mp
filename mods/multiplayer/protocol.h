@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 35u
+#define SWMP_PROTOCOL_VERSION 36u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -18,6 +18,7 @@
 #define SWMP_RAGDOLL_BASIS_LIMIT (4 * SWMP_RAGDOLL_BASIS_SCALE)
 #define SWMP_RAGDOLL_OFFSET_LIMIT_MM 8000
 #define SWMP_PLAYER_SNAPSHOT_MAX_SIZE (SWMP_PLAYER_SNAPSHOT_SIZE + 24u * SWMP_RAGDOLL_BONES)
+#define SWMP_RIDER_MASK_SIZE ((SWMP_RAGDOLL_BONES + 7u) / 8u)
 #define SWMP_GEAR_OFFSET_LIMIT_MM 3000
 #define SWMP_HELD_MATERIAL_LIMIT 5u
 #define SWMP_WEATHER_FORECAST_SLOTS 5u
@@ -54,6 +55,8 @@ typedef enum {
     SWMP_MSG_DAMAGE_APPLIED = 33,
     SWMP_MSG_ACTOR_HEALTH = 34,
     SWMP_MSG_PLAYER_HIT = 35,
+    SWMP_MSG_HORSES = 36,
+    SWMP_MSG_HORSE_HIT = 37,
 
     SWMP_MSG_FLAG_TRANSACTION = 48,
     SWMP_MSG_CHEST_REWARD = 49,
@@ -283,6 +286,32 @@ typedef struct {
     int16_t matrix[12];
 } SwmpRagdollBone;
 
+// A posed skeleton without its bone lengths: the world rotation of each sent bone (swmp_pack_rotation), and where the
+// first two bones (the root and the skeleton's root) are relative to the actor. The receiver's own copy of the
+// skeleton gives the other bones' offsets from their parents.
+#define SWMP_POSE_ROOTS 2u
+
+uint32_t swmp_pack_rotation(const float q[4]);  // x, y, z, w
+void swmp_unpack_rotation(uint32_t packed, float q[4]);
+
+enum {
+    SWMP_POSE_CLIP,     // the remote Link plays his action's clip
+    SWMP_POSE_RAGDOLL,  // SwmpPlayerSnapshot.bones
+    SWMP_POSE_RIDER,    // SwmpPlayerSnapshot.rider
+    SWMP_POSE_COUNT,
+};
+
+// Link on a horse, getting on or getting off. Bones outside the mask (face, fingers) keep the clip's pose.
+typedef struct {
+    uint8_t mask[SWMP_RIDER_MASK_SIZE];
+    int16_t root_mm[SWMP_POSE_ROOTS][3];
+    uint32_t rotation[SWMP_RAGDOLL_BONES];  // indexed by bone, valid for the bones in the mask
+} SwmpRiderPose;
+
+static inline bool swmp_rider_bone(const SwmpRiderPose *pose, unsigned bone) {
+    return (pose->mask[bone / 8] >> (bone % 8)) & 1;
+}
+
 // A compact, renderer-independent state sample. Area and phase identify which world instance can see the sample.
 // Equipment is sent separately and referenced by a monotonically increasing revision.
 typedef struct {
@@ -317,8 +346,9 @@ typedef struct {
     bool weapon_blur;             // the weapon's native swing trail is playing
     uint8_t blur_length;          // the trail's native length in SWMP_BLUR_LENGTH_UNIT steps, with weapon_blur
     SwmpGearPose rune_pose;       // native Slate actor relative to Link
-    bool ragdoll;
+    uint8_t ragdoll;              // SWMP_POSE_*: which of the two poses below drives the remote Link
     SwmpRagdollBone bones[SWMP_RAGDOLL_BONES];
+    SwmpRiderPose rider;
 } SwmpPlayerSnapshot;
 
 // Return the record size, or zero for an invalid or truncated record.
@@ -377,6 +407,55 @@ typedef struct {
 // Return the encoded size, or zero for an invalid table.
 size_t swmp_enemy_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyTable *table);
 bool swmp_enemy_table_decode(SwmpEnemyTable *table, const uint8_t *data, size_t size);
+
+// Synced horses, sent on the state channel as SWMP_MSG_HORSES. One game runs each horse: its rider's, or the one that
+// had it first. A client sends the host the horses it runs. The host sends every client its own table and each
+// client's, as it does with positions. The other games show the same horse and hold its AI.
+#define SWMP_HORSE_SLOTS 8u
+#define SWMP_HORSE_BONES 80u
+#define SWMP_HORSE_TABLE_HEADER_SIZE 10u
+#define SWMP_HORSE_STATE_SIZE 47u
+#define SWMP_HORSE_TABLE_MAX_SIZE \
+    (SWMP_HORSE_TABLE_HEADER_SIZE + SWMP_HORSE_SLOTS * (SWMP_HORSE_STATE_SIZE + 4u * SWMP_HORSE_BONES))
+#define SWMP_HORSE_OWN_ID 0x8000u  // the ID of a player's registered horse, with that player as the origin
+
+enum {
+    SWMP_HORSE_RIDDEN = 1u << 0,
+    SWMP_HORSE_REMOVED = 1u << 1,  // boarded, dead or warped away: the other games remove it
+    SWMP_HORSE_WARPED = 1u << 2,   // it just appeared: a game that makes its copy now plays the effect too
+    SWMP_HORSE_FLAGS_KNOWN = SWMP_HORSE_RIDDEN | SWMP_HORSE_REMOVED | SWMP_HORSE_WARPED
+};
+
+typedef struct {
+    uint16_t id;            // (origin, id) names the horse for as long as the lobby lasts
+    uint8_t origin;         // the peer that numbered it
+    uint8_t claim;          // raised (wrapping) each time another game takes the horse over: the newest claim runs it
+    uint8_t registered;     // peer + 1 of the player whose stable it is in, or 0 for a wild horse
+    uint8_t flags;
+    uint8_t actor, mane, saddle, reins;  // indices into the horse part lists (swmp_horse_part), 0 for none
+    uint8_t state;          // its native animation state (swmp_horse_state), for hoofbeats; 0 if unknown
+    uint8_t warp_amount;    // the ancient saddle's dissolve, from visible (0) to hidden (255)
+    uint8_t warps;          // counts the warp's effects: odd once it disappears, even once it appears
+    uint32_t placement;     // the map placement's HashId, or 0
+    int32_t position_mm[3];
+    uint32_t rotation;      // swmp_pack_rotation
+    uint8_t health;         // 1 to 255 maps to its life, 0 is dead
+    uint8_t bone_count;
+    int16_t root_mm[SWMP_POSE_ROOTS][3];
+    uint32_t bones[SWMP_HORSE_BONES];
+} SwmpHorseState;
+
+typedef struct {
+    uint8_t peer;         // whose game runs these horses
+    uint8_t count;
+    uint32_t area_id;
+    uint32_t sampled_ms;  // the same clock as that peer's snapshots
+    SwmpHorseState horses[SWMP_HORSE_SLOTS];
+} SwmpHorseTable;
+
+// Return the encoded size, or the bytes read; zero for an invalid or truncated table.
+size_t swmp_horse_table_encode(uint8_t *out, size_t capacity, const SwmpHorseTable *table);
+size_t swmp_horse_table_decode(SwmpHorseTable *table, const uint8_t *data, size_t size);
 
 // The native reaction a hit caused, replayed on the other peers' copies. Stasis, its release and a notice carry no
 // damage: the other peers stop or release their copy, or set an unaware copy on the player

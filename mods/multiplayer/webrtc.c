@@ -10,9 +10,11 @@
 #define PACKET_CAPACITY (SWMP_PACKET_HEADER_SIZE + SWMP_MAX_PAYLOAD_SIZE)
 #define BUFFER_LIMIT (4 * (int)PACKET_CAPACITY)
 #define RECEIVE_SLOTS 17u
+#define LATEST_TYPES 4u
 
 typedef struct {
     size_t size;
+    unsigned arrival;
     uint8_t data[];
 } ReceivedPacket;
 
@@ -20,7 +22,11 @@ typedef struct {
     int id;
     bool replaceable;
     atomic_bool failed;
-    _Atomic(ReceivedPacket *) latest;
+    // A replaceable channel keeps the newest packet of each message type, so an enemy or horse table sent right after a
+    // position batch does not replace it. They are read in the order they arrived.
+    atomic_flag latest_lock;
+    ReceivedPacket *latest[LATEST_TYPES];
+    unsigned arrivals;
     atomic_uint read_pos, write_pos;
     ReceivedPacket *queued[RECEIVE_SLOTS];
 } SwmpWebrtcChannel;
@@ -57,6 +63,17 @@ static SwmpWebrtcLink *find_link(SwmpWebrtc *rtc, SwmpConnection connection) {
     return NULL;
 }
 
+static unsigned latest_slot(const ReceivedPacket *packet) {
+    unsigned type = packet->size >= SWMP_PACKET_HEADER_SIZE ? packet->data[6] : 0;
+    return type == SWMP_MSG_PLAYER_SNAPSHOT ? 0 : type == SWMP_MSG_ACTOR_HEALTH ? 1 : type == SWMP_MSG_HORSES ? 2 : 3;
+}
+
+static void lock_latest(SwmpWebrtcChannel *ch) {
+    while (atomic_flag_test_and_set_explicit(&ch->latest_lock, memory_order_acquire)) {}
+}
+
+static void unlock_latest(SwmpWebrtcChannel *ch) { atomic_flag_clear_explicit(&ch->latest_lock, memory_order_release); }
+
 // libdatachannel serializes message callbacks per channel. The owner thread is the sole reader.
 static void RTC_API receive_message(int id, const char *data, int size, void *context) {
     (void)id;
@@ -82,7 +99,13 @@ static void RTC_API receive_message(int id, const char *data, int size, void *co
     packet->size = (size_t)size;
     memcpy(packet->data, data, packet->size);
     if (ch->replaceable) {
-        free(atomic_exchange(&ch->latest, packet));
+        unsigned slot = latest_slot(packet);
+        lock_latest(ch);
+        ReceivedPacket *old = ch->latest[slot];
+        packet->arrival = ch->arrivals++;
+        ch->latest[slot] = packet;
+        unlock_latest(ch);
+        free(old);
     } else {
         ch->queued[pos] = packet;
         atomic_store(&ch->write_pos, next);
@@ -90,7 +113,17 @@ static void RTC_API receive_message(int id, const char *data, int size, void *co
 }
 
 static ReceivedPacket *pop_packet(SwmpWebrtcChannel *ch) {
-    if (ch->replaceable) return atomic_exchange(&ch->latest, NULL);
+    if (ch->replaceable) {
+        int first = -1;
+        lock_latest(ch);
+        for (unsigned i = 0; i < LATEST_TYPES; i++)
+            if (ch->latest[i] && (first < 0 || (int)(ch->latest[i]->arrival - ch->latest[first]->arrival) < 0))
+                first = (int)i;
+        ReceivedPacket *packet = first >= 0 ? ch->latest[first] : NULL;
+        if (packet) ch->latest[first] = NULL;
+        unlock_latest(ch);
+        return packet;
+    }
     unsigned pos = atomic_load(&ch->read_pos);
     if (pos == atomic_load(&ch->write_pos)) return NULL;
     ReceivedPacket *packet = ch->queued[pos];
@@ -200,7 +233,8 @@ SwmpConnection swmp_webrtc_open(SwmpWebrtc *rtc, const uint8_t binding[SWMP_BIND
         SwmpWebrtcChannel *ch = &link->channels[i];
         bool state = ch->replaceable = i == SWMP_CHANNEL_STATE;
         atomic_init(&ch->failed, false);
-        atomic_init(&ch->latest, NULL);
+        atomic_flag_clear(&ch->latest_lock);
+        memset(ch->latest, 0, sizeof ch->latest);
         atomic_init(&ch->read_pos, 0);
         atomic_init(&ch->write_pos, 0);
         const rtcDataChannelInit init = {

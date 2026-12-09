@@ -27,6 +27,11 @@ typedef struct {
 } SwmpHostEnemies;
 
 typedef struct {
+    SwmpHorseTable table;
+    uint64_t received_at;  // zero until one arrives
+} SwmpPeerHorses;
+
+typedef struct {
     SwmpConnection connection;
     uint64_t connected_at;
     uint8_t binding[SWMP_BINDING_SIZE];
@@ -48,12 +53,16 @@ typedef struct {
     SwmpHostEnemies enemies;  // client: the host's latest enemy table
     SwmpHostEnemies client_enemies[SWMP_MAX_PEERS];  // host: each client's latest table of the enemies it owns
     uint64_t next_enemies_at;
+    SwmpPeerHorses horses[SWMP_MAX_PEERS];  // each remote peer's latest table of the horses its game runs
+    uint64_t next_horses_at;
     void (*peer_changed)(const char *name, bool joined, uint64_t now_ms);
     void (*pickup_received)(const SwmpPickup *pickup);
     // Host: a client's hit request. Client: a hit the host applied.
     void (*enemy_hit_received)(const SwmpEnemyHit *hit);
     // A PvP hit from another peer: on the host, a client's; on a client, one the host passed on.
     void (*player_hit_received)(const SwmpPlayerHit *hit);
+    // Damage to a horse this game runs.
+    void (*horse_hit_received)(const SwmpHorseHit *hit);
     uint32_t features;  // client: negotiated features; host: supported features
     bool pvp;           // host: its PvP option (set by the caller); client: the option in the host's latest batch
     // Host: its level sensor's points (set by the caller); client: the ones in the host's latest batch.
@@ -86,6 +95,9 @@ void swmp_lobby_send_enemies(SwmpLobby *lobby, const SwmpEnemyTable *table, uint
 bool swmp_lobby_send_enemy_hit(SwmpLobby *lobby, const SwmpEnemyHit *hit);
 // PvP, while the host allows it: the hit this game found on another player.
 bool swmp_lobby_send_player_hit(SwmpLobby *lobby, const SwmpPlayerHit *hit);
+// The horses this game runs, at most every SWMP_POSITION_INTERVAL_MS. The host's message also has each client's table.
+void swmp_lobby_send_horses(SwmpLobby *lobby, const SwmpHorseTable *table, uint64_t now_ms);
+bool swmp_lobby_send_horse_hit(SwmpLobby *lobby, const SwmpHorseHit *hit);
 // Consumes control, position and lifecycle events.
 void swmp_lobby_poll(SwmpLobby *lobby, uint64_t now_ms);
 bool swmp_lobby_start(SwmpLobby *lobby);

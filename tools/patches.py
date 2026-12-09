@@ -192,6 +192,12 @@ def _mp_enemy_sight(gen, a):
             'if (rt_mp_enemy_sees_target(c->x[0])) { c->x[0] = 1; return; } c->sp -= 0xa0; }')
 
 
+def _mp_actor_ai(gen, a):
+    assert _word(gen, a) == 0xa9bd7bfd, hex(_word(gen, a))  # stp x29, x30, [sp, #-0x30]!
+    return ('{ extern int rt_mp_actor_ai_held(uint64_t); if (rt_mp_actor_ai_held(LD64(c->x[0] + 8))) return; '
+            'c->sp -= 0x30; ST64(c->sp, c->x[29]); ST64(c->sp + 8, c->x[30]); }')
+
+
 def _mp_take_material(gen, a):
     assert _word(gen, a) == 0xd100c3ff
     return ('{ extern int rt_mp_take(uint64_t, unsigned, unsigned); '
@@ -1737,6 +1743,7 @@ PATCHES = {
     'mp_level_points': _mp_level_points,
     'mp_enemy_sleep': _mp_enemy_sleep,
     'mp_enemy_sight': _mp_enemy_sight,
+    'mp_actor_ai': _mp_actor_ai,
     'mp_take_weapon': _mp_take_weapon,
     'mp_take_event': _mp_take_event,
     'mp_take_discovery': _mp_take_discovery,

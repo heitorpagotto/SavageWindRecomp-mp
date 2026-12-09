@@ -1,5 +1,31 @@
 # Current multiplayer handoff
 
+## Horse sync: real horses, riders, wild herds, ownership, PvP (committed, Linux)
+
+- **Protocol is now 36, and the gamelib changed to `a94df85075823928`** (sites `mp_actor_ai`, `mp_horse_manager`, `mp_effect_emit`).
+  Run `make gen` and rebuild every peer.
+- **Horses.** Every peer has the same native horse, with its body, mane, saddle and reins. One game runs it (its rider's, or
+  the first that had it) and streams its place and bones. The others hold its AI and show that pose.
+- **Riders.** A mounted Link streams his posed skeleton, which has the gait, lean, swings and bow aim in it.
+- **Ownership.** Anyone can ride a parked horse, but not one that is being ridden. A friend's registered horse obeys, can't be
+  registered and can't be called. Its own player's whistle takes it back.
+- **Wild herds.** The first game's herd is everyone's. A peer's own random herd there is removed.
+- **PvP.** Hits on another player's horse count only with PvP on. A killed one dies natively for its owner (Horse God).
+- **Transport fix.** The state channel kept only its newest packet, so an enemy table could replace the position batch sent just
+  before it. It now keeps the newest of each message type.
+- **Checked** with two and three peers at 30 FPS; see the verification link.
+- **Not done or not checked:**
+  - Windows, 60 FPS, packet loss, and a person watching a ride.
+  - The stable's registration dialog itself (the link it reads is empty after riding a friend's horse).
+  - Jumps, steep slopes, ragdoll falls, and the Giant Horse, Epona, Lord of the Mountain and Stalhorses.
+  - Horses that enemies or NPCs ride stay per game. The Master Cycle Zero isn't synced.
+  - If Link's own horse is unloaded in his game while a friend's game runs it beside him, he gets a plain copy of it.
+  - A parked horse that a peer hits bolts about 6 m (its `Damage` clip without the native reaction).
+  - The old horse alias (`SWMP_HORSE_ASSET`, `SwmpHorseAnimation`, `horse_pose`) is built but no longer shown. Remove it.
+  [Implementation](handoff/horses.md) | [Verification](testing/horses.md)
+- **Harness** (`build/esync/`): `hduo.py` (helpers), `h3run.py` (call, ride, hand over, leave), `h4run.py` (wild), `h5run.py` to
+  `h8run.py` (`PVP=1`: damage, death, three peers, gallop), `tests.sh` (the four multiplayer test targets).
+
 ## Enemy sync follow-up 5: smoother copies, masks in a fight, travelers (committed, Linux)
 
 - **No rebuild of the game library** (`22a8b4d5e72b9b6c`), and the protocol stays 35.

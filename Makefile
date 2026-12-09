@@ -1132,14 +1132,14 @@ MP_CORE := mods/multiplayer/protocol.c mods/multiplayer/session.c mods/multiplay
 MP_HEADERS := $(wildcard mods/multiplayer/*.h)
 $(B)/test_multiplayer: tests/test_multiplayer.c $(MP_CORE) $(MP_HEADERS)
 	@mkdir -p $(dir $@)
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer -o $@ $< $(MP_CORE)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer -o $@ $< $(MP_CORE) -lm
 
 test-multiplayer: $(B)/test_multiplayer
 	$(B)/test_multiplayer
 
 $(B)/multiplayer_demo: mods/multiplayer/demo.c $(MP_CORE) $(MP_HEADERS)
 	@mkdir -p $(dir $@)
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer -o $@ $< $(MP_CORE)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer -o $@ $< $(MP_CORE) -lm
 
 multiplayer-demo: $(B)/multiplayer_demo
 	$(B)/multiplayer_demo
@@ -1162,7 +1162,7 @@ ifneq ($(filter windows linux,$(PLATFORM)),)
 MP_RTC_TEST := $(B)/test_multiplayer_webrtc$(if $(filter windows,$(PLATFORM)),.exe)
 $(MP_RTC_TEST): tests/test_multiplayer_webrtc.c mods/multiplayer/webrtc.c $(filter-out %/mock_transport.c,$(MP_CORE)) $(MP_HEADERS)
 	@mkdir -p $(dir $@)
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer $(MP_RTC_CFLAGS) -o $@ $(filter %.c,$^) $(MP_RTC_LIBS)
+	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer $(MP_RTC_CFLAGS) -o $@ $(filter %.c,$^) $(MP_RTC_LIBS) -lm
 
 test-multiplayer-webrtc: $(MP_RTC_TEST)
 	$(MP_RTC_TEST)
@@ -1172,7 +1172,7 @@ $(MP_DIRECT_TEST): tests/test_multiplayer_direct.c mods/multiplayer/direct.c mod
                    $(filter-out %/mock_transport.c,$(MP_CORE)) $(MP_HEADERS)
 	@mkdir -p $(dir $@)
 	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer $(MP_RTC_CFLAGS) \
-	      -o $@ $(filter %.c,$^) $(MP_RTC_LIBS) $(MP_RNG_LIBS)
+	      -o $@ $(filter %.c,$^) $(MP_RTC_LIBS) $(MP_RNG_LIBS) -lm
 
 test-multiplayer-direct: $(MP_DIRECT_TEST)
 	$(MP_DIRECT_TEST)
@@ -1182,7 +1182,7 @@ $(MP_RENDEZVOUS_TEST): tests/test_multiplayer_rendezvous.c mods/multiplayer/rend
                        $(filter-out %/mock_transport.c,$(MP_CORE)) $(MP_HEADERS)
 	@mkdir -p $(dir $@)
 	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -Imods/multiplayer $(MP_RTC_CFLAGS) $(MP_CURL_CFLAGS) \
-	      -o $@ $(filter %.c,$^) $(MP_RTC_LIBS) $(MP_CURL_LIBS) $(MP_RNG_LIBS)
+	      -o $@ $(filter %.c,$^) $(MP_RTC_LIBS) $(MP_CURL_LIBS) $(MP_RNG_LIBS) -lm
 
 test-multiplayer-rendezvous: $(MP_RENDEZVOUS_TEST)
 	python3 tools/test_multiplayer_rendezvous.py $<

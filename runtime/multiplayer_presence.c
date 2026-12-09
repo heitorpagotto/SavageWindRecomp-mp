@@ -530,7 +530,7 @@ static void sample_ragdoll(uint64_t actor, uint64_t heap_size, SwmpPlayerSnapsho
             }
         }
     }
-    sample->ragdoll = true;
+    sample->ragdoll = SWMP_POSE_RAGDOLL;
 }
 
 static bool same_item(ItemRef a, ItemRef b) { return a.unit == b.unit && a.id == b.id; }
@@ -1443,6 +1443,11 @@ static SwmpArrow sample_arrow(uint64_t bow, uint64_t heap_size, const float pos[
     return SWMP_ARROW_NONE;
 }
 
+static void sample_rider(uint64_t actor, uint64_t heap_size, uint64_t now, SwmpPlayerSnapshot *sample);
+static void interpolate_rider(const SwmpRiderPose *a, const SwmpRiderPose *b, float t, SwmpRiderPose *out);
+static bool update_rider(uint64_t actor, const Pose *pose, const SwmpPlayerSnapshot *sample, float (*out)[16]);
+static void apply_horse_palette(uint64_t skeleton);
+
 static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player, SwmpGearSet *gear,
                                         ItemRef equipped[SWMP_GEAR_SLOTS]) {
     SwmpPlayerSnapshot sample = {0};
@@ -1612,6 +1617,7 @@ static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player
     *player = actor;
     sample.area_id = area;
     sample_ragdoll(actor, heap_size, &sample);
+    sample_rider(actor, heap_size, now, &sample);
     sample.sampled_ms = (uint32_t)(now / UINT64_C(1000000));
     return sample;
 }
@@ -2076,7 +2082,7 @@ static SwmpPlayerSnapshot sample_playback(RemotePlayback *slot, uint64_t now_ms,
     pose->pitch += t * (target.pitch - pose->pitch);
     pose->roll += t * (target.roll - pose->roll);
     // Enter a sampled one-shot and its first gear pose together at the snapshot boundary.
-    bool starting_clip = b->animation_phase && equipment_sync_frames(b->action) &&
+    bool starting_clip = b->ragdoll != SWMP_POSE_RIDER && b->animation_phase && equipment_sync_frames(b->action) &&
         (!looping_action(b->action) || grounded_melee(b->action)) &&
         (a->action != b->action || a->animation_activation != b->animation_activation);
     if (!starting_clip && a->equipment_revision == b->equipment_revision) {
@@ -2096,7 +2102,9 @@ static SwmpPlayerSnapshot sample_playback(RemotePlayback *slot, uint64_t now_ms,
     }
     if (a->rune && a->rune == b->rune)
         result.rune_pose = interpolate_gear(&a->rune_pose, &b->rune_pose, t);
-    if (a->ragdoll && b->ragdoll) {
+    if (a->ragdoll == SWMP_POSE_RIDER && b->ragdoll == SWMP_POSE_RIDER)
+        interpolate_rider(&a->rider, &b->rider, t, &result.rider);
+    if (a->ragdoll == SWMP_POSE_RAGDOLL && b->ragdoll == SWMP_POSE_RAGDOLL) {
         for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++)
             for (unsigned i = 0; i < 12; i++) {
                 int16_t from = a->bones[bone].matrix[i], to = b->bones[bone].matrix[i];
@@ -2470,6 +2478,69 @@ static bool request_actor(Cpu *source, uint64_t addr, uint64_t context, const Po
     cpu.x[6] = 1;
     cpu.v[0] = UINT32_C(0x3f800000);  // unit scale in s0
     guest_call(&cpu, g_site.mp_presence_create);
+    return (cpu.x[0] & 1) != 0;
+}
+
+// Horses take their mane, saddle and reins as instance parameters, like the ones the stable's horse manager makes.
+// Their keys and the actor name stay in the parameter list as pointers, so they are resident.
+typedef struct {
+    char actor[32], mane[32], saddle[32], reins[32];
+} HorseLook;
+
+enum { HORSE_KEY_COUNT = 5, HORSE_KEY_SIZE = 0x30 };
+static uint64_t horse_keys;
+
+static bool request_horse(Cpu *source, uint64_t addr, uint64_t context, const float position[3], float yaw,
+                          const HorseLook *look) {
+    if (!g_site.actor_create || !g_site.actor_creator || !g_site.inst_params_vt || !g_site.inst_params_init ||
+        !g_site.inst_params_add || !g_site.inst_params_add_string || !g_site.mp_anim_string) return false;
+    uint64_t creator = LD64(g_site.actor_creator);
+    if (!guest_range(creator, 8)) return false;
+    if (!horse_keys) {
+        static const char *const names[HORSE_KEY_COUNT] = {"@P", "@R", "HorseManeName", "HorseSaddleName", "HorseReinsName"};
+        horse_keys = (uintptr_t)hle_alloc(HORSE_KEY_COUNT * HORSE_KEY_SIZE);
+        if (!horse_keys) return false;
+        for (unsigned i = 0; i < HORSE_KEY_COUNT; i++) {
+            uint64_t key = horse_keys + i * HORSE_KEY_SIZE;
+            ST64(key, g_site.mp_anim_string + 0x10);  // SafeString vtable address point
+            ST64(key + 8, key + 16);
+            strcpy((char *)(uintptr_t)(key + 16), names[i]);
+        }
+    }
+    Cpu cpu = *source;
+    cpu.sp -= 0x300;
+    uint64_t pack = cpu.sp + 0x20, value = cpu.sp + 0x200, string = cpu.sp + 0x220, text = cpu.sp + 0x240;
+    memset((void *)(uintptr_t)cpu.sp, 0, 0x300);
+    ST64(pack, g_site.inst_params_vt + 0x10);
+    call(&cpu, g_site.inst_params_init, pack + 0x10, 0, 0);
+    const float placement[2][3] = {{position[0], position[1], position[2]}, {0, yaw, 0}};
+    for (unsigned i = 0; i < 2; i++) {
+        memcpy((void *)(uintptr_t)value, placement[i], sizeof placement[i]);
+        Cpu add = cpu;
+        add.x[0] = pack + 0x10;
+        add.x[1] = value;
+        add.x[2] = horse_keys + i * HORSE_KEY_SIZE;
+        add.x[3] = sizeof placement[i];
+        add.x[4] = 4;  // a vector
+        guest_call(&add, g_site.inst_params_add);
+    }
+    const char *const parts[] = {look->mane, look->saddle, look->reins};
+    ST64(string, g_site.mp_anim_string + 0x10);
+    ST64(string + 8, text);
+    for (unsigned i = 0; i < 3; i++) {
+        if (!*parts[i]) continue;
+        snprintf((char *)(uintptr_t)text, sizeof look->mane, "%s", parts[i]);
+        call(&cpu, g_site.inst_params_add_string, pack + 0x10, string, horse_keys + (2 + i) * HORSE_KEY_SIZE);
+    }
+    snprintf((char *)(uintptr_t)text, sizeof look->actor, "%s", look->actor);
+    cpu.x[0] = creator;
+    cpu.x[1] = text;
+    cpu.x[2] = context;
+    cpu.x[3] = addr;
+    cpu.x[4] = pack;
+    cpu.x[5] = 0;
+    cpu.x[6] = 1;
+    guest_call(&cpu, g_site.actor_create);
     return (cpu.x[0] & 1) != 0;
 }
 
@@ -3094,12 +3165,19 @@ static void update_ragdoll(uint8_t peer, uint64_t actor, const Pose *pose, const
         clear_ragdoll(peer);
         return;
     }
+    static float rider[SWMP_RAGDOLL_BONES][16];  // the menu update thread's
+    bool riding = sample->ragdoll == SWMP_POSE_RIDER;
+    if (riding && !update_rider(actor, pose, sample, rider)) {
+        clear_ragdoll(peer);
+        return;
+    }
     pthread_mutex_lock(&ragdoll_lock);
     RagdollPlayback *play = &ragdolls[peer];
     if (play->body.resource != rig.resource)
         memset(play->armor, 0, sizeof play->armor);
     play->body = rig;
-    for (unsigned bone = 0; bone < rig.count; bone++) {
+    if (riding) memcpy(play->bones, rider, sizeof play->bones);
+    for (unsigned bone = 0; !riding && bone < rig.count; bone++) {
         const int16_t *src = sample->bones[bone].matrix;
         float *dst = play->bones[bone];
         for (unsigned column = 0; column < 3; column++)
@@ -3489,11 +3567,6 @@ static void update_gear(Cpu *cpu, uint8_t peer, uint64_t now, uint64_t context,
     update_visual(cpu, peer, SWMP_NOCKED_ARROW_SLOT, now, context,
                   nocked ? SWMP_ARROW_ASSET_BASE + sample->nocked_arrow : SWMP_GEAR_NONE,
                   nocked ? &sample->arrow_pose : NULL, NULL, 0, -1, false, NULL);
-    update_visual(cpu, peer, SWMP_HORSE_SLOT, now, context,
-                  sample->horse_gait ? SWMP_HORSE_ASSET : SWMP_GEAR_NONE, &sample->horse_pose,
-                  swmp_horse_gait_name(sample->horse_gait), 0,
-                  sample->horse_phase ? (sample->horse_phase - 1) / 254.0f : -1.0f,
-                  interpolating && horse_loop(sample->horse_gait) && sample->horse_gait != SWMP_HORSE_WAIT, NULL);
     static const char *const rune_effects[SWMP_RUNE_COUNT] = {
         [SWMP_RUNE_MAGNESIS] = "Item_Magne", [SWMP_RUNE_STASIS] = "Item_BitaLock",
         [SWMP_RUNE_CRYONIS] = "Item_IceMaker", [SWMP_RUNE_AMIIBO] = "Item_Amiibo",
@@ -3855,10 +3928,23 @@ static void apply_hand_palette(HandPlayback *play, uint64_t skeleton) {
     for (unsigned bone = 0; bone < play->weapon.count; bone++) affine_multiply(matrix[bone], correction, matrix[bone]);
 }
 
+// Horses another peer's game moves. Their AI does not run here. Read on the actor update threads.
+enum { HORSE_COPIES = 16 };
+static _Atomic uint64_t held_horses[HORSE_COPIES];
+static atomic_uint held_horse_count;
+
+int rt_mp_actor_ai_held(uint64_t actor) {
+    if (!atomic_load_explicit(&held_horse_count, memory_order_relaxed)) return 0;
+    for (unsigned i = 0; i < HORSE_COPIES; i++)
+        if (atomic_load_explicit(&held_horses[i], memory_order_relaxed) == actor) return 1;
+    return 0;
+}
+
 void rt_mp_ragdoll_palette(uint64_t skeleton) {
 #ifdef SW_MULTIPLAYER
-    if (!posed_peers() && !atomic_load(&hand_peers)) return;
+    if (!posed_peers() && !atomic_load(&hand_peers) && !atomic_load(&held_horse_count)) return;
     pthread_mutex_lock(&ragdoll_lock);
+    apply_horse_palette(skeleton);
     unsigned ragdoll = atomic_load(&ragdoll_peers), aim = atomic_load(&aim_peers);
     for (unsigned peer = 0; (ragdoll | aim) && peer < SWMP_MAX_PEERS; peer++) {
         if (!((ragdoll | aim) & (1u << peer))) continue;
@@ -5738,6 +5824,902 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
 }
 
 
+// ---- Horses (1.9.0). Every horse near the players is one horse: the game of its rider, or else the one that had it
+// first, runs it and publishes its place and its pose. The other games show the same native horse (their own one, or a
+// copy they make with its mane, saddle and reins), hold its AI and put it where the running game has it. Link can get
+// on any of them, and then his game runs it. A horse another player registered stays theirs: this game forgets it as
+// the last ridden horse, so it can't be registered here, and the whistle only ever calls Link's own.
+enum { HORSE_HISTORY = 8, HORSE_LIFE = 0xb80, HORSE_UNIT = 0xb10, HORSE_OWN_LINK = 0x20, HORSE_LAST_LINK = 0x30,
+       HORSE_LARGE_LINK = 0x40, HORSE_ROYAL_LINK = 0x50,
+       HORSE_MAX_LIFE_SLOT = 0xf0, HORSE_BOND_SLOT = 0xe8 };
+static const float horse_scan_radius = 150.0f, horse_show_radius = 60.0f, horse_keep_radius = 80.0f,
+    horse_wild_radius = 60.0f, horse_near_radius = 60.0f, horse_teleport = 6.0f,
+    horse_take_radius = 25.0f, horse_away_radius = 35.0f;
+// A wild horse that appears here waits this long for a peer that already has the herd, the lowest peer the least. A
+// horse whose game stopped sending it (its player left the area) is taken over after horse_lost_ns by the same order.
+static const uint64_t horse_claim_ns = UINT64_C(1000000000), horse_lost_ns = UINT64_C(1500000000),
+    horse_order_ns = UINT64_C(700000000), horse_removed_ns = UINT64_C(3000000000), horse_attack_ns = UINT64_C(1500000000),
+    horse_dismount_ns = UINT64_C(600000000), horse_warped_ns = UINT64_C(1500000000);
+
+typedef struct {
+    bool used, keyed, held, copy, removed;
+    ItemRef ref;
+    SwmpHorseState state;       // what this game publishes, or the running game's latest
+    uint8_t runner;             // the peer whose game runs it
+    uint64_t found_at, seen_at, entry_at, removed_at, warped_at;
+    uint8_t played, warps;      // the animation state and warp effect shown here
+    bool warping, closed;       // closed: a peer rides it or it is dead, so Link can't get on (the attentions in open_mask are off)
+    uint32_t open_mask;
+    int32_t life;               // the life this game last set or saw
+    float pos[3];
+    // The pose the skinning hook gives this game's copy (ragdoll_lock).
+    uint64_t skeleton, resource;
+    uint16_t bone_count;
+    float bones[SWMP_HORSE_BONES][16];
+} SyncedHorse;
+
+typedef struct {
+    bool requested, live;
+    uint16_t id;
+    uint8_t origin;
+    uint64_t deadline;
+} HorseCopy;
+
+static SyncedHorse synced_horses[HORSE_COPIES];
+static HorseCopy horse_copies[SWMP_MAX_PEERS];
+static uint64_t horse_storage, horse_attacked_at, horse_rider_until;
+static SwmpHorseTable horse_tables[SWMP_MAX_PEERS][HORSE_HISTORY];
+static unsigned horse_table_count[SWMP_MAX_PEERS];
+static uint16_t next_horse_id;
+static uint8_t own_horse_claim;
+static atomic_uint posed_horses;
+
+static void hold_horse(SyncedHorse *h, uint64_t actor, bool hold) {
+    unsigned i = (unsigned)(h - synced_horses);
+    atomic_store(&held_horses[i], hold ? actor : 0);
+    unsigned count = 0;
+    for (unsigned k = 0; k < HORSE_COPIES; k++) count += atomic_load(&held_horses[k]) != 0;
+    atomic_store(&held_horse_count, count);
+    h->held = hold;
+    if (hold) return;
+    pthread_mutex_lock(&ragdoll_lock);
+    h->skeleton = 0;
+    atomic_fetch_and(&posed_horses, ~(1u << i));
+    pthread_mutex_unlock(&ragdoll_lock);
+}
+
+static void forget_horse(SyncedHorse *h) {
+    hold_horse(h, 0, false);
+    memset(h, 0, sizeof *h);
+}
+
+RT_ON_RESET(multiplayer_horses_reset) {
+    for (unsigned i = 0; i < HORSE_COPIES; i++) atomic_store(&held_horses[i], 0);
+    atomic_store(&held_horse_count, 0);
+    atomic_store(&posed_horses, 0);
+    memset(synced_horses, 0, sizeof synced_horses);
+    memset(horse_copies, 0, sizeof horse_copies);
+    memset(horse_table_count, 0, sizeof horse_table_count);
+    horse_storage = horse_keys = horse_attacked_at = horse_rider_until = 0;
+}
+
+static bool horse_name(const char *name) {
+    return name && !strncmp(name, "GameRomHorse", 12) && strncmp(name + 12, "Saddle", 6) && strncmp(name + 12, "Reins", 5);
+}
+
+// The horse Link is on, getting on, or getting off.
+static uint64_t ridden_horse(uint64_t player, uint64_t heap_size) {
+    uint64_t horse = heap_object(player, heap_size, 0x88) ? LD64(player + 0x80) : 0;
+    return heap_object(horse, heap_size, 0xc18) && horse_name(actor_name(horse, heap_size)) ? horse : 0;
+}
+
+static void matrix_rotation(const float *m, float q[4]) {
+    // Column-major 4x4. Bones can carry a scale, so use the unit axes.
+    float a[3][3];
+    for (unsigned column = 0; column < 3; column++) {
+        const float *v = m + column * 4;
+        float length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        for (unsigned row = 0; row < 3; row++) a[row][column] = length > 1e-6f ? v[row] / length : row == column;
+    }
+    float trace = a[0][0] + a[1][1] + a[2][2];
+    if (trace > 0) {
+        float s = 2 * sqrtf(trace + 1);
+        q[3] = s / 4, q[0] = (a[2][1] - a[1][2]) / s, q[1] = (a[0][2] - a[2][0]) / s, q[2] = (a[1][0] - a[0][1]) / s;
+        return;
+    }
+    unsigned i = a[1][1] > a[0][0] ? 1 : 0;
+    if (a[2][2] > a[i][i]) i = 2;
+    unsigned j = (i + 1) % 3, k = (i + 2) % 3;
+    float s = 2 * sqrtf(fmaxf(1e-9f, 1 + a[i][i] - a[j][j] - a[k][k]));
+    q[i] = s / 4, q[3] = (a[k][j] - a[j][k]) / s, q[j] = (a[j][i] + a[i][j]) / s, q[k] = (a[k][i] + a[i][k]) / s;
+}
+
+static void rotation_matrix(const float q[4], float *m) {
+    float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float a[9] = {
+        1 - 2 * (y*y + z*z), 2 * (x*y + z*w), 2 * (x*z - y*w),
+        2 * (x*y - z*w), 1 - 2 * (x*x + z*z), 2 * (y*z + x*w),
+        2 * (x*z + y*w), 2 * (y*z - x*w), 1 - 2 * (x*x + y*y),
+    };
+    for (unsigned i = 0; i < 9; i++) m[i / 3 * 4 + i % 3] = a[i];
+}
+
+static uint32_t interpolate_rotation(uint32_t from, uint32_t to, float t) {
+    float a[4], b[4], dot = 0, length = 0;
+    swmp_unpack_rotation(from, a);
+    swmp_unpack_rotation(to, b);
+    for (unsigned i = 0; i < 4; i++) dot += a[i] * b[i];
+    for (unsigned i = 0; i < 4; i++) {
+        a[i] += t * ((dot < 0 ? -b[i] : b[i]) - a[i]);
+        length += a[i] * a[i];
+    }
+    length = sqrtf(length);
+    for (unsigned i = 0; i < 4; i++) a[i] /= length;
+    return swmp_pack_rotation(a);
+}
+
+static void interpolate_rider(const SwmpRiderPose *a, const SwmpRiderPose *b, float t, SwmpRiderPose *out) {
+    if (memcmp(a->mask, b->mask, sizeof a->mask)) return;
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++) {
+        int16_t from = a->root_mm[i / 3][i % 3], to = b->root_mm[i / 3][i % 3];
+        out->root_mm[i / 3][i % 3] = (int16_t)lroundf(from + t * (to - from));
+    }
+    for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++)
+        if (swmp_rider_bone(a, bone)) out->rotation[bone] = interpolate_rotation(a->rotation[bone], b->rotation[bone], t);
+}
+
+static bool pose_root(const float *world, const float pos[3], int16_t out[3]) {
+    for (unsigned axis = 0; axis < 3; axis++) {
+        float mm = (world[12 + axis] - pos[axis]) * 1000;
+        if (!(fabsf(mm) <= INT16_MAX)) return false;
+        out[axis] = (int16_t)lroundf(mm);
+    }
+    return true;
+}
+
+// The face and the fingers keep the remote Link's own clip.
+static bool rider_bone_sent(const char *name) {
+    static const char *const left[] = {"Finger", "Thumb", "Index", "Middle", "Ring", "Pinky", "Eye", "Lip", "Cheek", "Chin",
+        "Nose", "Teeth", "Tooth", "Tongue", "Mouth", "Ear", "Brow", "Face", "Jaw", "Hair"};
+    for (unsigned i = 0; i < sizeof left / sizeof *left; i++)
+        if (strstr(name, left[i])) return false;
+    return true;
+}
+
+// Link on a horse plays blends of several clips at once (the gait, leaning into a turn, a swing, aiming). His posed
+// skeleton has all of them, and it follows the horse's back on a slope and in a jump.
+static void sample_rider(uint64_t actor, uint64_t heap_size, uint64_t now, SwmpPlayerSnapshot *sample) {
+    static uint64_t mask_resource;
+    static uint8_t mask[SWMP_RIDER_MASK_SIZE];
+    if (!g_site.mp_ragdoll_palette || !g_site.mp_actor_ai || sample->ragdoll) return;
+    if (ridden_horse(actor, heap_size)) horse_rider_until = now + horse_dismount_ns;
+    else if (now >= horse_rider_until) return;
+    RagdollRig rig = ragdoll_rig(actor, heap_size);
+    if (rig.count != SWMP_RAGDOLL_BONES) return;
+    uint64_t world = LD64(rig.skeleton + 0x20), bones = LD64(rig.resource + 0x18);
+    if (!heap_object(world, heap_size, rig.count * 64) || !guest_range(bones, rig.count * 0x50)) return;
+    if (mask_resource != rig.resource) {
+        memset(mask, 0, sizeof mask);
+        for (unsigned bone = 0; bone < rig.count; bone++)
+            if (bone < SWMP_POSE_ROOTS || rider_bone_sent(ragdoll_bone_name(bones, bone))) mask[bone / 8] |= 1u << (bone % 8);
+        mask_resource = rig.resource;
+    }
+    const float (*m)[16] = (const void *)(uintptr_t)world;
+    float pos[3];
+    for (unsigned i = 0; i < 3; i++) pos[i] = sample->position_mm[i] / 1000.0f;
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS; i++)
+        if (!pose_root(m[i], pos, sample->rider.root_mm[i])) return;
+    memcpy(sample->rider.mask, mask, sizeof mask);
+    for (unsigned bone = 0; bone < rig.count; bone++) {
+        if (!swmp_rider_bone(&sample->rider, bone)) continue;
+        float q[4];
+        matrix_rotation(m[bone], q);
+        sample->rider.rotation[bone] = swmp_pack_rotation(q);
+    }
+    sample->ragdoll = SWMP_POSE_RIDER;
+}
+
+// Pose a copy of a skeleton from sent rotations. Its own latest pose gives each bone's offset from its parent, and the
+// whole local transform of a bone that wasn't sent (a null rotation).
+static void pose_skeleton(const float (*own)[16], uint64_t bones, unsigned count, const float root[SWMP_POSE_ROOTS][3],
+                          const uint32_t *const *rotation, float (*out)[16]) {
+    for (unsigned bone = 0; bone < count; bone++) {
+        unsigned parent = LD16(bones + bone * 0x50 + 0x1a);
+        memcpy(out[bone], own[bone], sizeof out[bone]);
+        if (bone >= SWMP_POSE_ROOTS && parent < bone) {
+            float inverse[16], local[16];
+            if (affine_inverse(inverse, own[parent])) {
+                affine_multiply(local, inverse, own[bone]);
+                affine_multiply(out[bone], out[parent], local);
+            }
+        }
+        if (rotation[bone]) {
+            float q[4];
+            swmp_unpack_rotation(*rotation[bone], q);
+            rotation_matrix(q, out[bone]);
+            out[bone][3] = out[bone][7] = out[bone][11] = 0;
+            out[bone][15] = 1;
+        }
+        if (bone < SWMP_POSE_ROOTS) memcpy(out[bone] + 12, root[bone], 3 * sizeof(float));
+    }
+}
+
+static bool update_rider(uint64_t actor, const Pose *pose, const SwmpPlayerSnapshot *sample, float (*out)[16]) {
+    uint64_t heap_size = kernel_heap_size();
+    RagdollRig rig = ragdoll_rig(actor, heap_size);
+    uint64_t world = rig.count == SWMP_RAGDOLL_BONES ? LD64(rig.skeleton + 0x20) : 0;
+    uint64_t bones = world ? LD64(rig.resource + 0x18) : 0;
+    if (!heap_object(world, heap_size, rig.count * 64) || !guest_range(bones, rig.count * 0x50)) return false;
+    const uint32_t *rotation[SWMP_RAGDOLL_BONES];
+    float root[SWMP_POSE_ROOTS][3];
+    for (unsigned bone = 0; bone < SWMP_RAGDOLL_BONES; bone++)
+        rotation[bone] = swmp_rider_bone(&sample->rider, bone) ? &sample->rider.rotation[bone] : NULL;
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++)
+        root[i / 3][i % 3] = pose->position[i % 3] + sample->rider.root_mm[i / 3][i % 3] / 1000.0f;
+    pose_skeleton((const void *)(uintptr_t)world, bones, rig.count, root, rotation, out);
+    return true;
+}
+
+// A horse's skeleton. Unlike Link's it has no fixed size.
+static bool horse_rig(uint64_t actor, uint64_t heap_size, uint64_t *skeleton, uint64_t *resource, unsigned *count) {
+    RagdollRig rig = ragdoll_rig(actor, heap_size);
+    *skeleton = rig.skeleton;
+    *resource = rig.resource;
+    *count = rig.count;
+    return rig.count > SWMP_POSE_ROOTS && rig.count <= SWMP_HORSE_BONES &&
+        heap_object(LD64(rig.skeleton + 0x20), heap_size, rig.count * 64) && guest_range(LD64(rig.resource + 0x18), rig.count * 0x50);
+}
+
+static int32_t horse_max_life(Cpu *cpu, uint64_t actor) {
+    uint64_t table = LD64(actor), get = guest_range(table, HORSE_MAX_LIFE_SLOT + 8) ? LD64(table + HORSE_MAX_LIFE_SLOT) : 0;
+    int32_t life = guest_range(get, 4) ? (int32_t)call(cpu, get, actor, 0, 0) : 0;
+    return life > 0 && life < 1000000 ? life : 0;
+}
+
+static uint8_t horse_part(SwmpHorsePart part, uint64_t string) {
+    uint64_t text = LD64(string + 8);
+    return guest_range(text, 48) && memchr((const void *)(uintptr_t)text, 0, 48) ?
+        swmp_horse_part_index(part, (const char *)(uintptr_t)text) : 0;
+}
+
+static void sample_horse(Cpu *cpu, SyncedHorse *h, uint64_t actor, const char *name, bool ridden, uint64_t heap_size) {
+    SwmpHorseState *s = &h->state;
+    s->actor = swmp_horse_part_index(SWMP_HORSE_PART_ACTOR, name);
+    s->mane = horse_part(SWMP_HORSE_PART_MANE, actor + 0x910);
+    s->reins = horse_part(SWMP_HORSE_PART_REINS, actor + 0x9c0);
+    s->saddle = horse_part(SWMP_HORSE_PART_SADDLE, actor + 0xa18);
+    s->flags = ridden ? SWMP_HORSE_RIDDEN : 0;
+    s->placement = actor_placement(actor, heap_size);
+    uint64_t controller = animation_controller(actor, heap_size);
+    s->state = controller ? swmp_horse_part_index(SWMP_HORSE_PART_STATE, animation_state(cpu, controller, 0, 0)) : 0;
+    const float *a = (const float *)(uintptr_t)(actor + 0x398);
+    float m[16] = {a[0], a[4], a[8], 0, a[1], a[5], a[9], 0, a[2], a[6], a[10], 0}, q[4];
+    matrix_rotation(m, q);
+    s->rotation = swmp_pack_rotation(q);
+    for (unsigned i = 0; i < 3; i++) s->position_mm[i] = (int32_t)lround((double)h->pos[i] * 1000);
+    int32_t life = (int32_t)LD32(actor + HORSE_LIFE), max = horse_max_life(cpu, actor);
+    s->health = life <= 0 ? 0 : !max || life >= max ? 255 : (uint8_t)(1 + (int64_t)life * 254 / max);
+    h->life = life;
+    float warp;
+    memcpy(&warp, (const void *)(uintptr_t)(actor + 0x4f4), sizeof warp);
+    s->warp_amount = warp > 0 && warp <= 1 ? (uint8_t)lroundf(warp * 255) : 0;
+    uint64_t skeleton, resource;
+    unsigned count;
+    s->bone_count = 0;
+    if (!horse_rig(actor, heap_size, &skeleton, &resource, &count)) return;
+    const float (*world)[16] = (const void *)(uintptr_t)LD64(skeleton + 0x20);
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS; i++)
+        if (!pose_root(world[i], h->pos, s->root_mm[i])) return;
+    for (unsigned bone = 0; bone < count; bone++) {
+        matrix_rotation(world[bone], q);
+        s->bones[bone] = swmp_pack_rotation(q);
+    }
+    s->bone_count = (uint8_t)count;
+}
+
+static const SwmpHorseState *table_horse(const SwmpHorseTable *t, uint8_t origin, uint16_t id) {
+    for (unsigned i = 0; i < t->count; i++)
+        if (t->horses[i].origin == origin && t->horses[i].id == id) return &t->horses[i];
+    return NULL;
+}
+
+static bool horse_table_fresh(const SwmpM1Roster *roster, uint8_t peer, uint32_t area, uint64_t now_ms) {
+    const SwmpPeerHorses *t = &roster->horses[peer];
+    return peer != roster->local_peer && roster->remotes.generation[peer] && t->received_at &&
+        now_ms - t->received_at < SWMP_POSITION_TIMEOUT_MS && t->table.area_id == area;
+}
+
+// The newest claim on a horse among the peers' tables, and the peer that has it.
+static const SwmpHorseState *find_horse(const SwmpM1Roster *roster, uint32_t area, uint64_t now_ms, uint8_t origin,
+                                        uint16_t id, uint8_t *runner) {
+    const SwmpHorseState *best = NULL;
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        const SwmpHorseState *s = horse_table_fresh(roster, peer, area, now_ms) ?
+            table_horse(&roster->horses[peer].table, origin, id) : NULL;
+        if (!s || (best && (int8_t)(s->claim - best->claim) <= 0)) continue;
+        best = s;
+        *runner = peer;
+    }
+    return best;
+}
+
+static void queue_horse_tables(const SwmpM1Roster *roster, uint32_t area, uint64_t now_ms) {
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        if (!horse_table_fresh(roster, peer, area, now_ms)) {
+            horse_table_count[peer] = 0;
+            continue;
+        }
+        SwmpHorseTable *list = horse_tables[peer];
+        unsigned *count = &horse_table_count[peer];
+        const SwmpHorseTable *t = &roster->horses[peer].table;
+        if (*count && (int32_t)(t->sampled_ms - list[*count - 1].sampled_ms) <= 0) {
+            if (t->sampled_ms == list[*count - 1].sampled_ms) continue;
+            *count = 0;  // that peer's clock started again
+        }
+        if (*count == HORSE_HISTORY) memmove(list, list + 1, --*count * sizeof *list);
+        list[(*count)++] = *t;
+    }
+}
+
+// The horse as its runner had it at the moment that peer's remote Link is shown at, so a rider and his horse match.
+static bool horse_playback(uint8_t peer, uint8_t origin, uint16_t id, uint64_t now_ms, SwmpHorseState *out) {
+    const SwmpHorseTable *list = horse_tables[peer];
+    unsigned count = horse_table_count[peer];
+    if (!count) return false;
+    const RemotePlayback *track = &playback[peer];
+    float at = (float)(int32_t)(list[count - 1].sampled_ms - list[0].sampled_ms);  // without a remote Link: the newest
+    if (track->count) {
+        const PlaybackSample *s = track->samples;
+        at = (float)(int32_t)(s[0].snapshot.sampled_ms - list[0].sampled_ms);
+        if (track->count > 1 && now_ms > s[0].play_at)
+            at += fminf(1, (float)(now_ms - s[0].play_at) / (float)(s[1].play_at - s[0].play_at)) *
+                (float)(int32_t)(s[1].snapshot.sampled_ms - s[0].snapshot.sampled_ms);
+    }
+    unsigned first = 0;
+    while (first + 1 < count && (float)(int32_t)(list[first + 1].sampled_ms - list[0].sampled_ms) <= at) first++;
+    const SwmpHorseState *a = table_horse(&list[first], origin, id);
+    const SwmpHorseState *b = first + 1 < count ? table_horse(&list[first + 1], origin, id) : NULL;
+    if (!a) a = b;
+    if (!a) return false;
+    *out = *a;
+    if (!b || a == b) return true;
+    float start = (float)(int32_t)(list[first].sampled_ms - list[0].sampled_ms);
+    float t = (at - start) / (float)(int32_t)(list[first + 1].sampled_ms - list[first].sampled_ms), distance_sq = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        float d = (b->position_mm[i] - a->position_mm[i]) / 1000.0f;
+        distance_sq += d * d;
+    }
+    // The ancient saddle's warp is shown at its sample.
+    if (!(t > 0) || distance_sq > horse_teleport * horse_teleport) return true;
+    for (unsigned i = 0; i < 3; i++)
+        out->position_mm[i] = (int32_t)lround(a->position_mm[i] + (double)t * (b->position_mm[i] - a->position_mm[i]));
+    out->rotation = interpolate_rotation(a->rotation, b->rotation, t);
+    out->warp_amount = (uint8_t)lroundf(a->warp_amount + t * (b->warp_amount - a->warp_amount));
+    if (a->bone_count != b->bone_count) return true;
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++) {
+        int16_t from = a->root_mm[i / 3][i % 3], to = b->root_mm[i / 3][i % 3];
+        out->root_mm[i / 3][i % 3] = (int16_t)lroundf(from + t * (to - from));
+    }
+    for (unsigned bone = 0; bone < a->bone_count; bone++) out->bones[bone] = interpolate_rotation(a->bones[bone], b->bones[bone], t);
+    return true;
+}
+
+static void show_horse(Cpu *source, SyncedHorse *h, uint64_t actor, const SwmpHorseState *s, uint64_t heap_size) {
+    float q[4], m[16] = {0}, pos[3];
+    for (unsigned i = 0; i < 3; i++) pos[i] = s->position_mm[i] / 1000.0f;
+    swmp_unpack_rotation(s->rotation, q);
+    rotation_matrix(q, m);
+    Cpu cpu = *source;
+    cpu.sp -= 0x40;
+    float matrix[12];
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned column = 0; column < 3; column++) matrix[row * 4 + column] = m[column * 4 + row];
+        matrix[row * 4 + 3] = pos[row];
+    }
+    memcpy((void *)(uintptr_t)(cpu.sp + 0x10), matrix, sizeof matrix);
+    publish_matrix(&cpu, actor, true);
+    // Its own clip plays the hoofbeats and the mane's motion. The skeleton below replaces the pose.
+    if (s->state && s->state != h->played && play_animation(source, actor, swmp_horse_part(SWMP_HORSE_PART_STATE, s->state), -1, -1))
+        h->played = s->state;
+    if (g_site.mp_warp_amount && (s->warp_amount || h->warping)) {
+        set_warp_amount(source, actor, s->warp_amount);
+        h->warping = s->warp_amount != 0;
+    }
+    if (s->warps != h->warps && g_site.mp_effect_emit) {
+        Cpu emit = *source;
+        emit.sp -= 0x40;
+        uint64_t name = emit.sp + 0x10;
+        strcpy((char *)(uintptr_t)name, s->warps & 1 ? "DLC_Horse_WarpDisappear" : "DLC_Horse_WarpAppear");
+        emit.x[0] = actor;
+        emit.x[1] = name;
+        emit.x[2] = 2;
+        emit.x[3] = 0;
+        guest_call(&emit, g_site.mp_effect_emit);
+    }
+    h->warps = s->warps;
+
+    uint64_t skeleton, resource;
+    unsigned count, index = (unsigned)(h - synced_horses);
+    if (!s->bone_count || !horse_rig(actor, heap_size, &skeleton, &resource, &count) || count != s->bone_count) return;
+    const uint32_t *rotation[SWMP_HORSE_BONES];
+    float root[SWMP_POSE_ROOTS][3], bones[SWMP_HORSE_BONES][16];
+    for (unsigned bone = 0; bone < count; bone++) rotation[bone] = &s->bones[bone];
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++) root[i / 3][i % 3] = pos[i % 3] + s->root_mm[i / 3][i % 3] / 1000.0f;
+    pose_skeleton((const void *)(uintptr_t)LD64(skeleton + 0x20), LD64(resource + 0x18), count, root, rotation, bones);
+    pthread_mutex_lock(&ragdoll_lock);
+    h->skeleton = skeleton;
+    h->resource = resource;
+    h->bone_count = (uint16_t)count;
+    memcpy(h->bones, bones, count * sizeof *bones);
+    atomic_fetch_or(&posed_horses, 1u << index);
+    pthread_mutex_unlock(&ragdoll_lock);
+}
+
+// Called by the skinning hook with ragdoll_lock held.
+static void apply_horse_palette(uint64_t skeleton) {
+    unsigned posed = atomic_load(&posed_horses);
+    for (unsigned i = 0; posed && i < HORSE_COPIES; i++) {
+        const SyncedHorse *h = &synced_horses[i];
+        if (!(posed & (1u << i)) || h->skeleton != skeleton || LD64(skeleton) != h->resource) continue;
+        uint64_t world = LD64(skeleton + 0x20);
+        if (heap_object(world, kernel_heap_size(), h->bone_count * 64))
+            memcpy((void *)(uintptr_t)world, h->bones, h->bone_count * sizeof *h->bones);
+        return;
+    }
+}
+
+static SyncedHorse *synced_horse(uint8_t origin, uint16_t id) {
+    for (unsigned i = 0; i < HORSE_COPIES; i++) {
+        SyncedHorse *h = &synced_horses[i];
+        if (h->used && h->keyed && h->state.origin == origin && h->state.id == id) return h;
+    }
+    return NULL;
+}
+
+static int horse_copy(uint8_t origin, uint16_t id) {
+    for (int i = 0; i < (int)SWMP_MAX_PEERS; i++)
+        if (horse_copies[i].requested && horse_copies[i].origin == origin && horse_copies[i].id == id) return i;
+    return -1;
+}
+
+static void release_horse_copy(Cpu *cpu, unsigned i) {
+    release_actor(cpu, horse_storage + i * SLOT_SIZE, horse_copies[i].live);
+    horse_copies[i] = (HorseCopy){0};
+}
+
+static void remove_horse(Cpu *cpu, SyncedHorse *h, uint64_t actor, const char *reason) {
+    LOG("[multiplayer] removing horse %u/%04x here (%s)\n", h->state.origin, h->state.id, reason);
+    int copy = h->keyed ? horse_copy(h->state.origin, h->state.id) : -1;
+    if (copy >= 0) release_horse_copy(cpu, (unsigned)copy);
+    else if (actor) call(cpu, g_site.mp_presence_delete, actor, 2, 0);
+    forget_horse(h);
+}
+
+// Another player's registered horse obeys at once here, as one with a name does: its riding unit is tamed (1 at +0x18c),
+// which takes away bit 10 of its state (bucking), and it has the full bond.
+static void tame_horse(Cpu *source, uint64_t actor, uint64_t heap_size) {
+    uint64_t unit = LD64(actor + HORSE_UNIT);
+    if (!heap_object(unit, heap_size, 0x198)) return;
+    if (LD32(unit + 0x18c) == 1 && !(LD32(unit + 0x188) & 0x400)) return;
+    ST32(unit + 0x18c, 1);
+    ST32(unit + 0x188, LD32(unit + 0x188) & ~0x400u);
+    uint64_t table = LD64(unit), set = guest_range(table, HORSE_BOND_SLOT + 8) ? LD64(table + HORSE_BOND_SLOT) : 0;
+    if (!guest_range(set, 4)) return;
+    Cpu cpu = *source;
+    cpu.x[0] = unit;
+    cpu.v[0] = UINT32_C(0x3f800000);
+    guest_call(&cpu, set);
+}
+
+// The prompts an actor offers (getting on, soothing) are its attention clients: a list at +0x5d8 with their switches.
+static void close_horse(SyncedHorse *h, uint64_t actor, bool close, uint64_t heap_size) {
+    uint64_t list = LD64(actor + 0x5d8);
+    unsigned count = heap_object(list, heap_size, 0x20) ? LD32(list + 0x10) : 0;
+    uint64_t clients = count && count <= 32 ? LD64(list + 0x18) : 0;
+    if (!heap_object(clients, heap_size, count * 0x68) || (!close && !h->closed)) return;
+    for (unsigned i = 0; i < count; i++) {
+        uint64_t enabled = clients + i * 0x68 + 0x60;
+        if (close && LD8(enabled)) {
+            h->open_mask |= 1u << i;
+            ST8(enabled, 0);
+        } else if (!close && (h->open_mask & (1u << i))) {
+            ST8(enabled, 1);
+        }
+    }
+    if (!close) h->open_mask = 0;
+    h->closed = close;
+}
+
+static void poll_horse_copies(Cpu *cpu, uint64_t now, uint64_t heap_size) {
+    for (unsigned i = 0; i < SWMP_MAX_PEERS; i++) {
+        HorseCopy *copy = &horse_copies[i];
+        if (!copy->requested) continue;
+        uint64_t addr = horse_storage + i * SLOT_SIZE;
+        if (copy->live) {
+            uint64_t actor = resolve(cpu, addr);
+            bool gone = !actor || LD8(actor + 0x64) == 3;
+            call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+            if (!gone) continue;
+            LOG("[multiplayer] the copy of horse %u/%04x is gone\n", copy->origin, copy->id);
+            SyncedHorse *h = synced_horse(copy->origin, copy->id);
+            if (h) forget_horse(h);
+            release_horse_copy(cpu, i);
+        } else if (call(cpu, g_site.mp_presence_ready, addr, 0, 0) & 1) {
+            copy->live = retain_actor(cpu, addr);
+            uint64_t actor = copy->live ? resolve(cpu, addr) : 0;
+            SyncedHorse *h = NULL;
+            for (unsigned k = 0; actor && !h && k < HORSE_COPIES; k++) if (!synced_horses[k].used) h = &synced_horses[k];
+            if (h) {
+                *h = (SyncedHorse){.used = true, .keyed = true, .copy = true, .ref = item_ref(actor, heap_size),
+                                   .found_at = now, .seen_at = now, .entry_at = now, .runner = SWMP_UNASSIGNED_PEER};
+                h->state.origin = copy->origin;
+                h->state.id = copy->id;
+                h->life = (int32_t)LD32(actor + HORSE_LIFE);
+                hold_horse(h, actor, true);
+            }
+            if (actor) call(cpu, g_site.actor_link_release, addr + LINK_OFFSET, 0, 0);
+            if (!h) release_horse_copy(cpu, i);
+        } else if (now >= copy->deadline || (call(cpu, g_site.mp_presence_failed, addr, 0, 0) & 1)) {
+            LOG("[multiplayer] horse %u/%04x could not be created\n", copy->origin, copy->id);
+            release_horse_copy(cpu, i);
+        }
+    }
+}
+
+typedef struct {
+    struct { uint64_t actor; const char *name; ItemRef ref; float pos[3]; bool other_rider; } found[HORSE_COPIES];
+    unsigned count;
+    uint64_t player, heap_size;
+    float origin[3];
+} HorseScan;
+
+static void scan_horse(uint64_t actor, const char *name, void *context) {
+    HorseScan *scan = context;
+    if (!horse_name(name) || scan->count == HORSE_COPIES || !heap_object(actor, scan->heap_size, 0xc18) ||
+        !swmp_horse_part_index(SWMP_HORSE_PART_ACTOR, name)) return;
+    float pos[3];
+    actor_position(actor, pos);
+    if (!(distance_sq3(pos, scan->origin) < horse_scan_radius * horse_scan_radius)) return;
+    // An enemy or an NPC on a horse is attached to it like Link: it stays their native horse.
+    uint64_t rider = LD64(actor + 0x88);
+    unsigned i = scan->count++;
+    scan->found[i].actor = actor;
+    scan->found[i].name = name;
+    scan->found[i].ref = item_ref(actor, scan->heap_size);
+    memcpy(scan->found[i].pos, pos, sizeof pos);
+    const char *rider_name = rider && rider != scan->player ? actor_name(rider, scan->heap_size) : NULL;
+    scan->found[i].other_rider = rider_name && (!strncmp(rider_name, "Enemy_", 6) || !strncmp(rider_name, "Npc_", 4));
+}
+
+static uint64_t linked_actor(uint64_t link, uint64_t heap_size) {
+    uint64_t unit = LD64(link);
+    uint64_t actor = heap_object(unit, heap_size, 0x50) && LD32(unit + 0x40) == LD32(link + 8) ? LD64(unit + 0x48) : 0;
+    return heap_object(actor, heap_size, 0x7c) ? actor : 0;
+}
+
+static bool whistling(uint16_t action) {
+    return action == SWMP_PROXY_WHISTLE || action == SWMP_PROXY_WHISTLE_CROUCH || action == SWMP_PROXY_WHISTLE_MOVE ||
+        action == SWMP_PROXY_WHISTLE_CROUCH_MOVE;
+}
+
+static void run_horse(SyncedHorse *h, uint64_t actor, uint8_t local_peer, uint8_t claim, const char *reason) {
+    close_horse(h, actor, false, kernel_heap_size());
+    LOG("[multiplayer] this game runs horse %u/%04x (%s)\n", h->state.origin, h->state.id, reason);
+    hold_horse(h, actor, false);
+    h->runner = local_peer;
+    h->state.claim = claim;
+    h->played = 0;
+}
+
+// The game stops horses that are far from its player, from about 35 m. Then a closer player's game runs them.
+static bool horse_runner_away(const SwmpM1Roster *roster, uint8_t runner, const SwmpPlayerSnapshot *local,
+                              const float pos[3], uint64_t now_ms) {
+    const SwmpPosition *p = &roster->positions[runner];
+    if (!swmp_position_fresh(p, now_ms) || p->snapshot.area_id != local->area_id) return false;
+    return distance_sq3(snapshot_pose(&p->snapshot).position, pos) > horse_away_radius * horse_away_radius;
+}
+
+static void update_horses(Cpu *cpu, uint64_t player, uint64_t context, const SwmpM1Roster *roster,
+                          const SwmpPlayerSnapshot *local, uint64_t now, bool reset) {
+    if (!g_site.mp_actor_ai || !g_site.mp_horse_manager || strcmp(g_game_version, "1.9.0")) return;
+    uint64_t heap_size = kernel_heap_size(), now_ms = now / UINT64_C(1000000);
+    if (reset || !player || !context) {
+        for (unsigned i = 0; i < SWMP_MAX_PEERS; i++)
+            if (horse_copies[i].requested) release_horse_copy(cpu, i);
+        for (unsigned i = 0; i < HORSE_COPIES; i++)
+            if (synced_horses[i].used) forget_horse(&synced_horses[i]);
+        memset(horse_table_count, 0, sizeof horse_table_count);
+        swmp_m1_publish_horses(roster->lobby_generation, NULL);
+        return;
+    }
+    if (!horse_storage && !(horse_storage = actor_slots_alloc())) return;
+    uint8_t me = roster->local_peer;
+    queue_horse_tables(roster, local->area_id, now_ms);
+    poll_horse_copies(cpu, now, heap_size);
+    bool attacking = local->weapon_blur || (local_detonated_at && now - local_detonated_at < horse_attack_ns);
+    for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++) attacking |= local_items[i].arrow != SWMP_ARROW_NONE && !local_items[i].landed;
+    if (attacking) horse_attacked_at = now;
+
+    HorseScan scan = {.player = player, .heap_size = heap_size};
+    for (unsigned i = 0; i < 3; i++) scan.origin[i] = local->position_mm[i] / 1000.0f;
+    each_actor(player, heap_size, scan_horse, &scan);
+    uint64_t manager = LD64(g_site.mp_horse_manager), mount = ridden_horse(player, heap_size);
+    if (!heap_object(manager, heap_size, 0x280)) manager = 0;
+    uint64_t own = manager ? linked_actor(manager + HORSE_OWN_LINK, heap_size) : 0;
+    uint64_t last = manager ? linked_actor(manager + HORSE_LAST_LINK, heap_size) : 0;
+    // The manager keeps one Giant Horse and one royal white horse, and removes the one it knows as another is made.
+    // Two players can each have theirs, so it forgets them.
+    for (unsigned link = HORSE_LARGE_LINK; manager && link <= HORSE_ROYAL_LINK; link += HORSE_ROYAL_LINK - HORSE_LARGE_LINK)
+        if (linked_actor(manager + link, heap_size)) call(cpu, g_site.actor_index_release, manager + link, 0, 0);
+
+    for (unsigned n = 0; n < scan.count; n++) {
+        uint64_t actor = scan.found[n].actor;
+        SyncedHorse *h = NULL, *available = NULL;
+        for (unsigned i = 0; i < HORSE_COPIES; i++) {
+            if (synced_horses[i].used && same_item(synced_horses[i].ref, scan.found[n].ref)) h = &synced_horses[i];
+            else if (!synced_horses[i].used && !available) available = &synced_horses[i];
+        }
+        if (scan.found[n].other_rider) {
+            if (h) forget_horse(h);
+            continue;
+        }
+        if (!h) {
+            if (!available) continue;
+            // The copies made here are added as they become ready.
+            bool pending = false;
+            for (unsigned i = 0; i < SWMP_MAX_PEERS; i++) pending |= horse_copies[i].requested && !horse_copies[i].live;
+            if (pending && actor != own && actor != mount) continue;
+            h = available;
+            *h = (SyncedHorse){.used = true, .ref = scan.found[n].ref, .found_at = now, .runner = SWMP_UNASSIGNED_PEER};
+        }
+        h->seen_at = now;
+        memcpy(h->pos, scan.found[n].pos, sizeof h->pos);
+        uint8_t runner = SWMP_UNASSIGNED_PEER;
+        if (!h->keyed) {
+            uint32_t placement = actor_placement(actor, heap_size);
+            const SwmpHorseState *match = NULL;
+            bool herd = false;
+            for (uint8_t peer = 0; peer < SWMP_MAX_PEERS && actor != own; peer++) {
+                if (!horse_table_fresh(roster, peer, local->area_id, now_ms)) continue;
+                const SwmpHorseTable *t = &roster->horses[peer].table;
+                for (unsigned i = 0; i < t->count; i++) {
+                    float at[3];
+                    for (unsigned k = 0; k < 3; k++) at[k] = t->horses[i].position_mm[k] / 1000.0f;
+                    if (placement && t->horses[i].placement == placement) match = &t->horses[i];
+                    herd |= !t->horses[i].registered && distance_sq3(at, h->pos) < horse_wild_radius * horse_wild_radius;
+                }
+            }
+            if (actor == own) {
+                h->keyed = true;
+                h->state.origin = me;
+                h->state.id = SWMP_HORSE_OWN_ID;
+                h->state.registered = me + 1;
+                if (!find_horse(roster, local->area_id, now_ms, me, SWMP_HORSE_OWN_ID, &runner))
+                    run_horse(h, actor, me, ++own_horse_claim, "registered here");
+            } else if (match) {
+                h->keyed = true;
+                h->state = *match;
+            } else if (framepace_in_event()) {
+                continue;
+            } else if (herd && actor != mount && !placement) {
+                // Each game makes its own random herd. Everyone uses the one that was here first.
+                remove_horse(cpu, h, actor, "a peer has this herd");
+                continue;
+            } else if (actor == mount || now - h->found_at >= horse_claim_ns + me * horse_order_ns) {
+                h->keyed = true;
+                h->state.origin = me;
+                if (!++next_horse_id || (next_horse_id & SWMP_HORSE_OWN_ID)) next_horse_id = 1;
+                h->state.id = next_horse_id;
+                run_horse(h, actor, me, 0, "wild");
+            } else {
+                continue;
+            }
+        } else if (actor == own && h->state.id != SWMP_HORSE_OWN_ID) {
+            // A wild horse that Link just registered.
+            h->state.origin = me;
+            h->state.id = SWMP_HORSE_OWN_ID;
+            h->state.registered = me + 1;
+            run_horse(h, actor, me, ++own_horse_claim, "registered here");
+        }
+
+        const SwmpHorseState *entry = find_horse(roster, local->area_id, now_ms, h->state.origin, h->state.id, &runner);
+        if (entry) h->entry_at = now;
+        bool running = h->runner == me;
+        if (running && entry) {
+            int newer = (int8_t)(entry->claim - h->state.claim);
+            if (actor != mount && (newer > 0 || (!newer && runner < me))) {
+                LOG("[multiplayer] peer %u runs horse %u/%04x\n", runner, h->state.origin, h->state.id);
+                running = false;
+            }
+        } else if (!running) {
+            uint8_t claim = (uint8_t)((entry ? entry->claim : h->state.claim) + 1);
+            bool calls = h->state.id == SWMP_HORSE_OWN_ID && h->state.origin == me && whistling(local->action) &&
+                !(entry && (entry->flags & SWMP_HORSE_RIDDEN));
+            if (actor == mount && !(entry && (entry->flags & SWMP_HORSE_RIDDEN)))
+                running = true, run_horse(h, actor, me, claim, "Link rides it");
+            else if (calls)
+                running = true, run_horse(h, actor, me, claim, "Link calls it");
+            else if (entry && !(entry->flags & (SWMP_HORSE_RIDDEN | SWMP_HORSE_REMOVED)) && entry->health &&
+                     horse_runner_away(roster, runner, local, h->pos, now_ms) &&
+                     distance_sq3(h->pos, scan.origin) < horse_take_radius * horse_take_radius)
+                running = true, run_horse(h, actor, me, claim, "Link is closer");
+            else if (!entry && now - h->entry_at >= horse_lost_ns + me * horse_order_ns) {
+                uint8_t owner = h->state.registered ? (uint8_t)(h->state.registered - 1) : me;
+                if (owner != me && !roster->remotes.generation[owner]) {
+                    if (actor != mount) remove_horse(cpu, h, actor, "its player left");
+                    continue;
+                }
+                running = true, run_horse(h, actor, me, claim, "its game left the area");
+            }
+        }
+        if (h->state.id == SWMP_HORSE_OWN_ID && h->state.origin == me) own_horse_claim = h->state.claim;
+
+        bool foreign = h->state.registered && h->state.registered != me + 1;
+        if (foreign && actor == last) {
+            call(cpu, g_site.actor_index_release, manager + HORSE_LAST_LINK, 0, 0);
+            last = 0;
+        }
+        if (foreign) tame_horse(cpu, actor, heap_size);
+        if (running) {
+            h->runner = me;
+            // Without PvP, Link can't hurt another player's horse while his game runs it either.
+            if (foreign && !pvp_on && now - horse_attacked_at < horse_attack_ns && (int32_t)LD32(actor + HORSE_LIFE) < h->life)
+                ST32(actor + HORSE_LIFE, (uint32_t)h->life);
+            // The native warp fades it out from visible, moves it, and fades it in from hidden.
+            uint8_t amount = h->state.warp_amount;
+            sample_horse(cpu, h, actor, scan.found[n].name, actor == mount, heap_size);
+            if (!amount && h->state.warp_amount && h->state.warp_amount < 200) {
+                h->state.warps = (uint8_t)((h->state.warps | 1) + (h->state.warps & 1) * 2);
+            } else if (amount >= 200 && h->state.warp_amount < amount) {
+                h->state.warps = (uint8_t)((h->state.warps | 1) + 1);
+                h->warped_at = now;
+            }
+            if (h->warped_at && now - h->warped_at < horse_warped_ns) h->state.flags |= SWMP_HORSE_WARPED;
+            continue;
+        }
+        if (!entry) {
+            if (!h->held) hold_horse(h, actor, true);
+            continue;
+        }
+        if (entry->flags & SWMP_HORSE_REMOVED) {
+            if (actor != own && actor != mount) remove_horse(cpu, h, actor, "its game removed it");
+            continue;
+        }
+        bool same_look = !h->copy || h->runner == SWMP_UNASSIGNED_PEER ||
+            (entry->actor == h->state.actor && entry->mane == h->state.mane && entry->saddle == h->state.saddle &&
+             entry->reins == h->state.reins);
+        if (!same_look && actor != mount) {
+            remove_horse(cpu, h, actor, "its look changed");
+            continue;
+        }
+        if (h->runner == SWMP_UNASSIGNED_PEER) {
+            h->warps = entry->warps;
+            if ((entry->flags & SWMP_HORSE_WARPED) && h->copy) h->warps--;
+            h->life = (int32_t)LD32(actor + HORSE_LIFE);
+        }
+        close_horse(h, actor, (entry->flags & SWMP_HORSE_RIDDEN) || !entry->health, heap_size);
+        if (!h->held) hold_horse(h, actor, true);
+        h->runner = runner;
+        h->state = *entry;
+
+        // What Link does to it here goes to its game. Anything else that hurts this copy did not happen.
+        int32_t life = (int32_t)LD32(actor + HORSE_LIFE), max = horse_max_life(cpu, actor);
+        if (life < h->life && max && now - horse_attacked_at < horse_attack_ns && (!foreign || pvp_on)) {
+            long damage = lroundf((h->life - life) * 255.0f / max);
+            SwmpHorseHit hit = {.target = runner, .origin = entry->origin, .id = entry->id,
+                                .damage = (uint8_t)(damage < 1 ? 1 : damage > 255 ? 255 : damage)};
+            swmp_m1_send_horse_hit(roster->lobby_generation, &hit);
+            LOG("[multiplayer] hit horse %u/%04x of peer %u for %u\n", hit.origin, hit.id, runner, hit.damage);
+        }
+        if (max) {
+            h->life = entry->health ? (int32_t)(((int64_t)entry->health * max + 254) / 255) : 1;
+            if (life != h->life) ST32(actor + HORSE_LIFE, (uint32_t)h->life);
+        }
+        SwmpHorseState shown;
+        if (horse_playback(runner, entry->origin, entry->id, now_ms, &shown)) show_horse(cpu, h, actor, &shown, heap_size);
+    }
+
+    SwmpHorseHit hits[SWMP_HORSE_HIT_QUEUE];
+    unsigned hit_count = swmp_m1_take_horse_hits(roster->lobby_generation, hits);
+    for (unsigned i = 0; i < hit_count; i++) {
+        SyncedHorse *h = synced_horse(hits[i].origin, hits[i].id);
+        if (!h || h->runner != me || h->seen_at != now ||
+            (h->state.registered && h->state.registered != hits[i].attacker + 1 && !pvp_on)) continue;
+        uint64_t actor = item_actor(h->ref, heap_size);
+        int32_t max = actor ? horse_max_life(cpu, actor) : 0, life = max ? (int32_t)LD32(actor + HORSE_LIFE) : 0;
+        if (life <= 0) continue;
+        int32_t damage = (int32_t)(((int64_t)hits[i].damage * max + 254) / 255);
+        ST32(actor + HORSE_LIFE, (uint32_t)(damage < life ? life - damage : 0));
+        // At no life left the native AI kills it (the manager notes it for the Horse God). Without a native hit to look
+        // at, that death has no animation of its own.
+        if (damage >= life) play_animation(cpu, actor, "Dead", -1, -1);
+        else if (actor != mount) play_animation(cpu, actor, "Damage", -1, -1);
+        LOG("[multiplayer] peer %u hit horse %u/%04x: life %d to %d\n", hits[i].attacker, hits[i].origin, hits[i].id, life,
+            (int32_t)LD32(actor + HORSE_LIFE));
+    }
+
+    SwmpHorseTable table = {.peer = me, .area_id = local->area_id, .sampled_ms = local->sampled_ms};
+    for (unsigned i = 0; i < HORSE_COPIES; i++) {
+        SyncedHorse *h = &synced_horses[i];
+        if (!h->used) continue;
+        if (h->seen_at != now && !h->removed) {
+            // It went away beside Link: boarded, dead or warped. Farther off, the game only unloaded it.
+            if (h->keyed && h->runner == me && distance_sq3(h->pos, scan.origin) < horse_near_radius * horse_near_radius) {
+                LOG("[multiplayer] horse %u/%04x is gone here\n", h->state.origin, h->state.id);
+                h->removed = true;
+                h->removed_at = now;
+                h->state.flags = SWMP_HORSE_REMOVED;
+                h->state.bone_count = 0;
+                h->ref = (ItemRef){0};
+            } else if (now - h->seen_at >= horse_lost_ns || h->runner == me) {
+                if (h->keyed) LOG("[multiplayer] horse %u/%04x unloaded here\n", h->state.origin, h->state.id);
+                forget_horse(h);
+                continue;
+            }
+        }
+        if (h->removed && (now - h->removed_at >= horse_removed_ns || (own && h->state.id == SWMP_HORSE_OWN_ID))) {
+            forget_horse(h);
+            continue;
+        }
+        if (!h->keyed || h->runner != me || table.count == SWMP_HORSE_SLOTS) continue;
+        bool watched = false;
+        for (uint8_t peer = 0; peer < SWMP_MAX_PEERS && !watched; peer++) {
+            const SwmpPosition *p = &roster->positions[peer];
+            if (peer == me || !roster->remotes.generation[peer] || p->snapshot.area_id != local->area_id ||
+                !swmp_position_fresh(p, now_ms)) continue;
+            Pose at = snapshot_pose(&p->snapshot);
+            watched = distance_sq3(at.position, h->pos) < horse_keep_radius * horse_keep_radius;
+        }
+        SwmpHorseState *out = &table.horses[table.count++];
+        *out = h->state;
+        if (!watched) out->bone_count = 0;  // nobody sees its pose
+    }
+    swmp_m1_publish_horses(roster->lobby_generation, &table);
+
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        if (!horse_table_fresh(roster, peer, local->area_id, now_ms)) continue;
+        for (unsigned i = 0; i < roster->horses[peer].table.count; i++) {
+            const SwmpHorseState *s = &roster->horses[peer].table.horses[i];
+            uint8_t runner;
+            if (s->flags & SWMP_HORSE_REMOVED || (s->origin == me && s->id == SWMP_HORSE_OWN_ID && own) ||
+                find_horse(roster, local->area_id, now_ms, s->origin, s->id, &runner) != s) continue;
+            float at[3];
+            for (unsigned k = 0; k < 3; k++) at[k] = s->position_mm[k] / 1000.0f;
+            float distance_sq = distance_sq3(at, scan.origin);
+            SyncedHorse *h = synced_horse(s->origin, s->id);
+            int copy = horse_copy(s->origin, s->id);
+            if (copy >= 0 && distance_sq > horse_keep_radius * horse_keep_radius) {
+                uint64_t actor = h ? item_actor(h->ref, heap_size) : 0;
+                if (actor && actor == mount) continue;
+                if (h) forget_horse(h);
+                release_horse_copy(cpu, (unsigned)copy);
+                continue;
+            }
+            if (h || copy >= 0 || distance_sq > horse_show_radius * horse_show_radius || framepace_in_event() ||
+                framepace_paused()) continue;
+            int slot = -1;
+            for (int k = 0; k < (int)SWMP_MAX_PEERS; k++) if (!horse_copies[k].requested) slot = k;
+            // A placed one loads here by itself.
+            bool placed_here = false;
+            for (unsigned k = 0; k < HORSE_COPIES && s->placement; k++)
+                placed_here |= synced_horses[k].used && synced_horses[k].state.placement == s->placement;
+            HorseLook look;
+            snprintf(look.actor, sizeof look.actor, "%s", swmp_horse_part(SWMP_HORSE_PART_ACTOR, s->actor));
+            snprintf(look.mane, sizeof look.mane, "%s", swmp_horse_part(SWMP_HORSE_PART_MANE, s->mane));
+            snprintf(look.saddle, sizeof look.saddle, "%s", swmp_horse_part(SWMP_HORSE_PART_SADDLE, s->saddle));
+            snprintf(look.reins, sizeof look.reins, "%s", swmp_horse_part(SWMP_HORSE_PART_REINS, s->reins));
+            if (slot < 0 || placed_here || !*look.actor) continue;
+            float q[4], m[16];
+            swmp_unpack_rotation(s->rotation, q);
+            rotation_matrix(q, m);
+            if (!request_horse(cpu, horse_storage + slot * SLOT_SIZE, context, at, atan2f(m[8], m[10]), &look)) continue;
+            horse_copies[slot] = (HorseCopy){.requested = true, .id = s->id, .origin = s->origin, .deadline = now + request_ns};
+            LOG("[multiplayer] making horse %u/%04x of peer %u: %s %s %s %s\n", s->origin, s->id, peer, look.actor, look.mane,
+                look.saddle, look.reins);
+        }
+    }
+}
+
 // ---- PvP (1.9.0, the host's "Players can damage each other"). The attacker's game finds its hits on the other
 // players' remote Links: a weapon swing (while its native trail plays), an arrow it shot, a magic rod's bullet. It
 // sends each hit through the host, and the target's own game applies it to its Link natively: the damage and flinch
@@ -6428,6 +7410,7 @@ void rt_mp_presence_tick(Cpu *cpu) {
         }
     }
     swmp_m1_publish_name_anchors(roster.lobby_generation, anchors);
+    update_horses(cpu, player, context, &roster, &local, now, changed || world_changed);
     update_pvp(cpu, player, context, &roster, &local, &gear, now);
     update_level(&roster);
 #else

@@ -10,6 +10,7 @@
 #define SWMP_ENEMY_ACTION_SIZE 40u
 #define SWMP_ENEMY_HIT_SIZE 63u
 #define SWMP_PLAYER_HIT_SIZE 18u
+#define SWMP_HORSE_HIT_SIZE 6u
 
 typedef struct {
     uint16_t protocol;
@@ -55,6 +56,15 @@ typedef struct {
     char action[SWMP_ENEMY_ACTION_SIZE];  // NUL-terminated, only on an action or a spawn
 } SwmpEnemyHit;
 
+// Damage this player did to a horse that another game runs (SWMP_MSG_HORSE_HIT, passed on by the host). That game
+// takes it off the horse's life. Another player's registered horse can only be hurt with PvP.
+typedef struct {
+    uint8_t attacker, target;  // target: the peer whose game runs the horse
+    uint8_t origin;            // the horse's (origin, id)
+    uint16_t id;
+    uint8_t damage;            // in the units of SwmpHorseState.health
+} SwmpHorseHit;
+
 // A PvP hit (SWMP_MSG_PLAYER_HIT): a client sends its own hit to the host, and the host sends its own and the ones
 // it accepted to every client but the attacker. Damage is in quarter hearts; the position is where the hit landed.
 typedef struct {
@@ -90,6 +100,7 @@ typedef union {
     SwmpPickup pickup;
     SwmpEnemyHit enemy_hit;
     SwmpPlayerHit player_hit;
+    SwmpHorseHit horse_hit;
     uint64_t ping_token;
 } SwmpControl;
 
