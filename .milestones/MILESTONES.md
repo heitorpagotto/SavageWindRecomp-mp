@@ -219,6 +219,72 @@ Acceptance criteria:
 - PvP works in both directions with consistent health and death state.
 - High latency, packet loss, and simultaneous-hit cases are reproducible in tests.
 
+## M3.5 — Main boss encounters
+
+Status: **not started**. Starts after M3's entity and enemy sync is polished.
+
+Goal: players fight the Divine Beast Blights and Calamity Ganon together. Each participant's world runs its own
+native boss and completion, while one player owns the boss's health. Decisions are in
+[D016](DECISIONS.md#d016--main-boss-encounters).
+
+Scope: the four Blights, Calamity Ganon, the Blights that appear in Hyrule Castle, and Dark Beast Ganon. Master
+Kohga and the DLC bosses (Monk Maz Koshia, the Champions' Ballad fights) are still to be decided. Overworld bosses
+(Hinox, Stalnox, Talus, Molduga, Lynel) stay in M3 enemy sync.
+
+Divine Beast rules:
+
+- Terminals are not synced. Each player activates their own. Only a player whose own world has all terminals can
+  take part in that beast's fight. Shared terminal progress belongs to story sync (M4).
+- When an eligible player activates the main control unit, every other eligible player inside that beast is
+  teleported to the arena. The teleport is forced, but it waits until the player is in a safe state: grounded,
+  not in a cutscene, menu, or loading, and not falling, swimming, or climbing. A timeout ends the wait.
+- Players without all terminals stay where they are and do not fight. They must not see a remote Link fighting an
+  empty arena.
+- A player who completes the terminals while a fight is running joins that fight on activating the main control
+  unit, at the owner's current health and phase. If the boss dies first, they get a normal solo fight later.
+
+Hyrule Castle rules:
+
+- When a player enters the Sanctum, nearby players are teleported in with them under the same safe-state rule.
+- Players who enter mid-fight join it at the owner's health and phase, even if they freed fewer Divine Beasts.
+  The owner's health overrides the joiner's starting health.
+- A player who enters after the others defeated Ganon gets a normal fight. The game does not save Ganon as
+  defeated, so the boss is always alive in that player's world.
+
+Planned deliverables:
+
+- Encounter ownership: the player who starts the fight owns the boss's health and death, and ownership moves to
+  another participant if the owner leaves.
+- Joining mid-fight: the joiner's copy takes the owner's health and crosses the native phase thresholds itself.
+- An intro barrier that holds the boss until every participant's intro cutscene ends.
+- Health scaling by the number of participants, as a host option.
+- Boss-specific object sync: Waterblight's Cryonis blocks, the bomb in Fireblight's phase 2, and Windblight's drones.
+- Death and rejoin in a running fight.
+- Dark Beast Ganon on horseback, and a policy for the ending, which returns every participant to their pre-fight save.
+
+Health scaling:
+
+- Scale maximum health by the number of participants when the fight starts.
+- When a participant dies or leaves, keep the health percentage and lower the maximum.
+- Do not scale back up when a participant rejoins.
+
+Death and rejoin:
+
+- A participant who dies reloads their own save. If their save still has all terminals, activating the main control
+  unit (or entering the Sanctum) while the fight is running joins it as a mid-fight joiner.
+- If the remaining players defeat the boss first, the player who died gets a fresh fight in their own world and
+  owns it.
+- To check in game: which autosaves a Divine Beast makes at terminals and at the start of the fight.
+
+Acceptance criteria:
+
+- Two and three eligible players are teleported into each Blight fight and see one health and phase.
+- An ineligible player in the same beast is neither teleported nor shown the fight.
+- Joining mid-fight, dying and rejoining, the owner leaving, and the lone-winner case have documented outcomes.
+- Every participant gets their own native completion and reward, and non-participants do not.
+- Calamity Ganon works with players who freed different numbers of Divine Beasts.
+- Game version, FPS, GPU/driver, settings, and peer count are recorded.
+
 ## M4 — Shared world, story, and chests
 
 Status: **not started**.
@@ -248,7 +314,8 @@ Goal: complete the supported main campaign from a clean save with up to eight pl
 
 Planned deliverables:
 
-- Area, dungeon, shrine, boss, cutscene, warp, death/revival, and quest compatibility work.
+- Area, dungeon, shrine, cutscene, warp, death/revival, and quest compatibility work. Main boss encounters
+  are in M3.5.
 - Recovery/resync tools for disconnects and divergent clients.
 - A documented support matrix and known limitations.
 
@@ -300,5 +367,5 @@ build and loopback results.
 
 ## Dependency order
 
-The implementation order is M0 → M1 → M2 → M2.5 → M3 → M4 → M5 → M6. Story work follows stable actor
+The implementation order is M0 → M1 → M2 → M2.5 → M3 → M3.5 → M4 → M5 → M6. Story work follows stable actor
 identity, resync, and transaction semantics. M7 tracks independent manual validation.

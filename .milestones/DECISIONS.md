@@ -145,3 +145,17 @@ Compare the local lobby generation and the remote slot generation when reconcili
 and peer ID can return between two guest polls. A generation change still retires the previous placeholder.
 These generations stay local to the runtime. Gameplay replication will need its own wire identity and resync
 contract. [Implementation](IMPLEMENTATION.md#m1-guest-presence)
+
+## D016 — Main boss encounters
+
+Status: accepted on 2026-12-10. Implementation is M3.5, after M3.
+
+The Divine Beast Blights and Calamity Ganon do not use D007's host-owned enemy health. The host is often not in
+the fight, so the player who starts an encounter owns its health and death, and ownership moves to another
+participant if the owner leaves. This is not host migration (D008). Each participant's world runs its own native
+boss, phases, and completion, so rewards go only to players who fought.
+
+Terminals stay per player until story sync. Teleports into a fight are forced for eligible players but wait for a
+safe state. Health scales with the participants at the start, and drops while keeping its percentage when one dies
+or leaves. A player who dies reloads and rejoins the running fight, or fights alone as owner if the boss is already
+dead. [Rules](MILESTONES.md#m35--main-boss-encounters)

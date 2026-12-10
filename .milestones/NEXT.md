@@ -83,6 +83,8 @@ Appearance. The owner will validate Linux manually and report issues.
   [Acceptance criteria](MILESTONES.md#m7--deferred-manual-validation), [M2 evidence](testing/m2.md#m2-acceptance-follow-up)
 - M3 covers authoritative enemy positions, health, targeting, attacks, and reactions to every player,
   plus networked damage and PvP. [M3 acceptance criteria](MILESTONES.md#m3--combat-enemies-and-pvp)
+- M3.5 (main boss encounters: Divine Beast Blights and Ganon) starts after M3's entity and enemy sync is
+  polished. [M3.5 rules](MILESTONES.md#m35--main-boss-encounters), [D016](DECISIONS.md#d016--main-boss-encounters)
 - For distribution and the unresolved host direction, see the
   [dependency findings](DIRECT_MULTIPLAYER_HANDOFF.md#security-findings) and
   [build compatibility notes](handoff/builds.md).
