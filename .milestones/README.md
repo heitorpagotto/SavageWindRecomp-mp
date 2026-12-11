@@ -13,8 +13,8 @@ or test evidence.
 | Melee weapons, held materials, and item releases | [Equipment](handoff/equipment.md) | [Equipment tests](testing/equipment.md) |
 | Shields, bows, and arrows | [Shield and bow](handoff/shield-bow.md) | [Shield and bow tests](testing/shield-bow.md) |
 | Swimming, climbing, gliding, dodges, and hits | [Traversal and reactions](handoff/traversal.md) | [Traversal tests](testing/traversal.md) |
-| Enemy health, reactions, deaths, and drops | [Enemies](handoff/enemies.md) | [Enemy tests](testing/enemies.md) |
-| Horses, riders and wild herds | [Horses](handoff/horses.md) | [Horse tests](testing/horses.md) |
+| Enemy health, reactions, poses, deaths, and drops | [Enemies](handoff/enemies.md) | [Enemy tests](testing/enemies.md) |
+| Horses, riders, wild herds and gear | [Horses](handoff/horses.md) | [Horse tests](testing/horses.md) |
 | PvP damage and fired arrows | [PvP](handoff/pvp.md) | [PvP tests](testing/pvp.md) |
 | Host clock, weather, and join/leave notices | [Environment](handoff/environment.md) | [Environment tests](testing/environment.md) |
 | Presence, range, shrines, and travel | [M2 checkpoints](handoff/m2.md), [Plateau research](M2_POSITION_HANDOFF.md) | [M2 tests](testing/m2.md) |

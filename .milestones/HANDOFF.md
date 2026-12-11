@@ -1,5 +1,42 @@
 # Current multiplayer handoff
 
+## Enemy poses, and horse manes and gear on the pose (committed, Linux)
+
+- **Protocol is now 37** (`SWMP_MSG_ENEMY_POSES`). No site change: the gamelib stays `a94df85075823928`. Rebuild every peer.
+- **Enemy poses.** A copy that fights its own Link, or that Link hurt within 2 s, leads that enemy. It streams its place and
+  bones (like a horse) while a remote player is within 60 m. A copy whose own Link isn't fighting it holds its AI and shows
+  the leader's pose, at the time the leader's player is shown at. Swings, flinches, staggers, falls and the start of the
+  death match that player's fight, so a copy no longer slides, freezes in the air or flinches at nothing.
+  - The AI comes back when Link swings within 6 m or shoots or detonates within 40 m (for 1.2 s), when it fights him, at
+    Stasis, at death, or when the poses stop. Link's own hit therefore plays at once and counts (`hit here`).
+  - A copy that Link keeps hitting may never notice him. Before, nobody led then, and the other games only replayed
+    `SmallDamage` (the frozen Bokoblin from the playtest). Now the hits make it lead.
+- **Attached actors follow the shown pose** (one mechanism for horses and enemies, in the skinning hook):
+  - A **mane** is an actor of its own (`Horse_Link_Mane*`, 33 to 75 bones). It shares the horse's bone names (`Spine_*`,
+    `Neck_*`, `Head`) and plays its own clip, which is why it moved while the horse stood still. It now takes the sent bones
+    by name: on the client, every mane's `Head` was where its horse's `Head` was drawn, to the millimetre.
+  - **Enemy weapons, shields, bows and horns** move rigidly with the nearest bone (`Weapon_R`/`Weapon_L`). Drawn sword
+    roots were within 1.5 cm of the shown hand bones.
+  - **Saddles and reins** use the same code (by name if they share three bone names, rigid otherwise) but **are not checked**:
+    wild horses have none, and this machine has no save with a registered horse.
+- **Checked** (Linux, RTX 4050 Laptop, driver 620.73.04, 30 FPS, fixture, god mode): spawned blue Bokoblins and the
+  four-Bokoblin camp at (-1436, 194, 1600), with the host watching the client's fight and the host joining in. The wild herd
+  at (-812, 1170). See the verification link.
+- **Not done or not checked:**
+  - A ridden horse with a saddle and reins, which is what the playtest reported. Check this first with a real save.
+  - Windows, 60 FPS, packet loss, three peers, Lynels and other large enemies (up to 160 bones are sent), a person watching.
+  - Local Stasis aimed at a copy that shows a pose: its AI is held, so it may not take the stop. It isn't released for Stasis.
+  - A copy that shows a pose ignores this game's Link until he attacks or the poses stop.
+  - Bandwidth: up to 6 enemies of about 0.3 to 0.5 KB each, 20 times a second, per leading peer, relayed by the host.
+  - **World objects** (the bomb barrels from the playtest) are still per game: an explosion in one game hurts its enemies,
+    and the other games only see the damage. That is a separate task.
+  [Implementation](handoff/enemies.md#enemy-poses) | [Horse gear](handoff/horses.md#gear-on-the-pose) |
+  [Verification](testing/enemies.md#enemy-poses)
+- **Harness** (`build/m28-bombs/`, not committed): `enemy_duo.py` steps with `ENEMY=Enemy_Bokoblin_Middle SAVEDIR=save_sword`
+  (`f3`-`f8`, `camp2`, `camp3`), `mp2/herd.py`, `mp2/herd2.py` and `mp2/probe_rigs.py`. `fx rigs <name>` logs every model and
+  bone of nearby actors, with `Head`/`Weapon_R`/`Weapon_L` positions. `tp x y z hour=12` sets noon (the synthetic save is at
+  05:15, when camps sleep). The fixture builds again against the current source.
+
 ## Horse sync: real horses, riders, wild herds, ownership, PvP (committed, Linux)
 
 - **Protocol is now 36, and the gamelib changed to `a94df85075823928`** (sites `mp_actor_ai`, `mp_horse_manager`, `mp_effect_emit`).

@@ -1,5 +1,23 @@
 # Enemies
 
+## Enemy poses
+
+- Setup (2026-12-11): Linux, Fedora 45, RTX 4050 Laptop (driver 620.73.04), 30 FPS, fixture, god mode, `save_sword`, both
+  peers on one machine. Gamelib `a94df85075823928`, protocol 37.
+- `probe_rigs`: Bokoblin 75 bones, Lizalfos 67, Lynel 115, horse 47. Enemy weapons are one-bone actors (bows 10, the quiver 7).
+- `f3` (blue Bokoblin; the client fights, the host watches from 11 m): the host's copy showed the client's flinches and
+  staggers frame by frame, and stayed with the client's remote Link. Health matched (32, 27, ... 7).
+- `f6` (before the hurt rule): the client's hits kept the Bokoblin flinching, it never noticed the client, and the host only
+  got replayed reactions. `f7` (after): the host showed the client's pose from the first hit to the death.
+- `f5`, `f8` (the host locks on and swings at a copy that shows the client's pose): `plays its own pose again (Link attacks
+  it)`, then `hit here for 5`, and the copy showed the client's pose again afterwards.
+- `f4`: death while shadowed: `plays its own pose again (dead)`, then the native death.
+- `camp2`, `camp3` (four camp Bokoblins at noon, the client fights): all four copies on the host showed the client's poses.
+  Swords, the shield, bows and a horn attached rigidly. Each drawn sword root was within 1.5 cm of its enemy's shown
+  `Weapon_R`.
+- `test-multiplayer` (pose table codec, relay), `-animations`, `-direct`, `-webrtc`, `test_game_sites.py`, `git diff --check`.
+
+
 ## Enemy sync follow-up 5
 
 - Setup (2026-12-08): as follow-up 4.

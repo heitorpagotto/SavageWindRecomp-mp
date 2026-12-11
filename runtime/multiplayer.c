@@ -46,6 +46,8 @@ static SwmpPlayerHit incoming_player_hits[SWMP_PLAYER_HIT_QUEUE], outgoing_playe
 static unsigned incoming_player_hit_count, outgoing_player_hit_count;
 static SwmpHorseTable local_horses;
 static bool horses_valid;
+static SwmpEnemyPoseTable local_enemy_poses;
+static bool enemy_poses_valid;
 static SwmpHorseHit incoming_horse_hits[SWMP_HORSE_HIT_QUEUE], outgoing_horse_hits[SWMP_HORSE_HIT_QUEUE];
 static unsigned incoming_horse_hit_count, outgoing_horse_hit_count;
 static struct {
@@ -127,6 +129,15 @@ unsigned swmp_m1_take_horse_hits(uint64_t generation, SwmpHorseHit hits[SWMP_HOR
     if (count) incoming_horse_hit_count = 0;
     pthread_mutex_unlock(&view_lock);
     return count;
+}
+
+void swmp_m1_publish_enemy_poses(uint64_t generation, const SwmpEnemyPoseTable *table) {
+    pthread_mutex_lock(&view_lock);
+    if (generation && generation == roster.lobby_generation) {
+        enemy_poses_valid = table != NULL;
+        if (table) local_enemy_poses = *table;
+    }
+    pthread_mutex_unlock(&view_lock);
 }
 
 void swmp_m1_publish_horses(uint64_t generation, const SwmpHorseTable *table) {
@@ -327,7 +338,7 @@ void swmp_m1_set_enabled(bool enabled) {
         incoming_hit_count = outgoing_hit_count = 0;
         incoming_player_hit_count = outgoing_player_hit_count = 0;
         incoming_horse_hit_count = outgoing_horse_hit_count = 0;
-        enemies_valid = horses_valid = false;
+        enemies_valid = horses_valid = enemy_poses_valid = false;
         local_position = (SwmpPosition){0};
         memset(name_anchors, 0, sizeof name_anchors);
         local_gear = (SwmpGearSet){0};
@@ -541,6 +552,9 @@ void swmp_m1_update(void) {
     outgoing_player_hit_count = 0;
     SwmpHorseTable horses = local_horses;
     bool send_horses = horses_valid;
+    static SwmpEnemyPoseTable enemy_poses;  // the lobby thread's
+    enemy_poses = local_enemy_poses;
+    bool send_enemy_poses = enemy_poses_valid;
     SwmpHorseHit horse_hits[SWMP_HORSE_HIT_QUEUE];
     unsigned horse_hit_count = outgoing_horse_hit_count;
     memcpy(horse_hits, outgoing_horse_hits, horse_hit_count * sizeof *horse_hits);
@@ -625,6 +639,7 @@ void swmp_m1_update(void) {
             for (unsigned i = 0; i < horse_hit_count; i++) swmp_lobby_send_horse_hit(&lobby, &horse_hits[i]);
         }
         swmp_lobby_send_horses(&lobby, send_horses && sample_lobby == lobby_generation ? &horses : NULL, now);
+        swmp_lobby_send_enemy_poses(&lobby, send_enemy_poses && sample_lobby == lobby_generation ? &enemy_poses : NULL, now);
         if (lobby.joining && lobby.waiting_welcome && !waiting_welcome)
             LOG("[multiplayer] lobby handshake sent, waiting for host\n");
         if (reply_connection && !swmp_webrtc_has_link(rtc, reply_connection)) {
@@ -651,6 +666,7 @@ void swmp_m1_update(void) {
         admitted.level_valid = lobby.level_valid && lobby.session.role != SWMP_ROLE_HOST;
         memcpy(admitted.level, lobby.level, sizeof admitted.level);
         memcpy(admitted.horses, lobby.horses, sizeof admitted.horses);
+        memcpy(admitted.enemy_poses, lobby.enemy_poses, sizeof admitted.enemy_poses);
         memcpy(admitted.positions, lobby.positions, sizeof admitted.positions);
         memcpy(admitted.equipment, lobby.equipment, sizeof admitted.equipment);
     }
@@ -691,7 +707,7 @@ void swmp_m1_update(void) {
         incoming_hit_count = outgoing_hit_count = 0;
         incoming_player_hit_count = outgoing_player_hit_count = 0;
         incoming_horse_hit_count = outgoing_horse_hit_count = 0;
-        enemies_valid = horses_valid = false;
+        enemies_valid = horses_valid = enemy_poses_valid = false;
     }
     roster = admitted;
     pthread_mutex_unlock(&view_lock);

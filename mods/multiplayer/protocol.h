@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SWMP_PROTOCOL_VERSION 36u
+#define SWMP_PROTOCOL_VERSION 37u
 #define SWMP_MAX_PEERS 8u
 #define SWMP_PLAYER_NAME_SIZE 32u
 #define SWMP_HOST_PEER 0u
@@ -57,6 +57,7 @@ typedef enum {
     SWMP_MSG_PLAYER_HIT = 35,
     SWMP_MSG_HORSES = 36,
     SWMP_MSG_HORSE_HIT = 37,
+    SWMP_MSG_ENEMY_POSES = 38,
 
     SWMP_MSG_FLAG_TRANSACTION = 48,
     SWMP_MSG_CHEST_REWARD = 49,
@@ -456,6 +457,40 @@ typedef struct {
 // Return the encoded size, or the bytes read; zero for an invalid or truncated table.
 size_t swmp_horse_table_encode(uint8_t *out, size_t capacity, const SwmpHorseTable *table);
 size_t swmp_horse_table_decode(SwmpHorseTable *table, const uint8_t *data, size_t size);
+
+// Enemy poses, sent on the state channel as SWMP_MSG_ENEMY_POSES. The game whose copy of an enemy fights its own Link
+// leads that enemy and sends its place and bones. A game whose copy fights that player too holds its copy's AI and
+// shows the pose, so every game sees the same swings, flinches and falls. Routed like horse tables.
+#define SWMP_ENEMY_POSE_SLOTS 6u
+#define SWMP_ENEMY_POSE_BONES 160u
+#define SWMP_ENEMY_POSE_HEADER_SIZE 10u
+#define SWMP_ENEMY_POSE_STATE_SIZE 37u
+#define SWMP_ENEMY_POSE_TABLE_MAX_SIZE \
+    (SWMP_ENEMY_POSE_HEADER_SIZE + SWMP_ENEMY_POSE_SLOTS * (SWMP_ENEMY_POSE_STATE_SIZE + 4u * SWMP_ENEMY_POSE_BONES))
+
+typedef struct {
+    uint16_t id;            // the owner's number for it (SwmpEnemyState.id)
+    uint8_t owner;
+    uint8_t flags;          // reserved, zero
+    uint32_t family;
+    int32_t position_mm[3];
+    uint32_t rotation;      // swmp_pack_rotation
+    uint8_t bone_count;
+    int16_t root_mm[SWMP_POSE_ROOTS][3];
+    uint32_t bones[SWMP_ENEMY_POSE_BONES];
+} SwmpEnemyPose;
+
+typedef struct {
+    uint8_t peer;         // whose copies lead these enemies
+    uint8_t count;
+    uint32_t area_id;
+    uint32_t sampled_ms;  // the same clock as that peer's snapshots
+    SwmpEnemyPose enemies[SWMP_ENEMY_POSE_SLOTS];
+} SwmpEnemyPoseTable;
+
+// Return the encoded size, or the bytes read; zero for an invalid or truncated table.
+size_t swmp_enemy_pose_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyPoseTable *table);
+size_t swmp_enemy_pose_table_decode(SwmpEnemyPoseTable *table, const uint8_t *data, size_t size);
 
 // The native reaction a hit caused, replayed on the other peers' copies. Stasis, its release and a notice carry no
 // damage: the other peers stop or release their copy, or set an unaware copy on the player

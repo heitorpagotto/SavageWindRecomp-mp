@@ -15,3 +15,12 @@ ancient saddle.
 - **Three peers** (`h7`): two royal horses stayed, the third peer rode one, and it stayed for the others when that peer left.
 - **Found and fixed:** a crash when the client first rode a friend's horse (wrong link release).
 - `test-multiplayer` (rotations, rider pose, horse table, relay, hits), `-animations`, `-direct`, `-webrtc`, `test_game_sites.py`.
+
+## Gear on the pose
+
+- Linux, RTX 4050 Laptop, 30 FPS, fixture, the wild herd at (-812, 136, 1170), host running the herd (2026-12-11).
+- `h1`: no gear attached (the owner check compared a part with its own horse). `h4`: the 75-bone mane was over the part
+  limit. `h6`: it attached rigidly, because its root is 0.17 to 0.25 m from the horse's own root. Matching by name only fixed it.
+- `herd2`: on the client, each held horse's `Head` and its mane's `Head` were the same to 1 mm. The host's own horses were
+  within 0.2 m (one grazing head 1 m), as expected at about 125 ms of playback delay.
+- Not checked: saddles and reins (wild horses have none), a ridden horse.

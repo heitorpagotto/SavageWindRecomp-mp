@@ -440,7 +440,14 @@ static bool heap_object(uint64_t addr, uint64_t heap_size, size_t size) {
     return !(addr & 7) && addr >= HEAP_BASE && heap_size >= size && addr - HEAP_BASE <= heap_size - size;
 }
 
+static RagdollRig model_rig(uint64_t actor, uint64_t heap_size, unsigned max_bones);
+
 static RagdollRig ragdoll_rig(uint64_t actor, uint64_t heap_size) {
+    return model_rig(actor, heap_size, SWMP_RAGDOLL_BONES);
+}
+
+// The skeleton of an actor's first model, with at most max_bones bones.
+static RagdollRig model_rig(uint64_t actor, uint64_t heap_size, unsigned max_bones) {
     if (!heap_object(actor, heap_size, 0x4e8)) return (RagdollRig){0};
     // The actor model's first model entry is the body or the armor piece.
     uint64_t model = LD64(actor + 0x4e0);
@@ -452,7 +459,7 @@ static RagdollRig ragdoll_rig(uint64_t actor, uint64_t heap_size) {
     if (!heap_object(skeleton, heap_size, 0x52)) return (RagdollRig){0};
     uint64_t resource = LD64(skeleton);
     unsigned count = LD16(skeleton + 0x50);
-    if (!count || count > SWMP_RAGDOLL_BONES || !guest_range(resource, 0x42) ||
+    if (!count || count > max_bones || !guest_range(resource, 0x42) ||
         LD32(resource) != 0x4c4b5346 || LD16(resource + 0x3c) != count) return (RagdollRig){0};
     return (RagdollRig){.skeleton = skeleton, .resource = resource, .count = count};
 }
@@ -1446,7 +1453,6 @@ static SwmpArrow sample_arrow(uint64_t bow, uint64_t heap_size, const float pos[
 static void sample_rider(uint64_t actor, uint64_t heap_size, uint64_t now, SwmpPlayerSnapshot *sample);
 static void interpolate_rider(const SwmpRiderPose *a, const SwmpRiderPose *b, float t, SwmpRiderPose *out);
 static bool update_rider(uint64_t actor, const Pose *pose, const SwmpPlayerSnapshot *sample, float (*out)[16]);
-static void apply_horse_palette(uint64_t skeleton);
 
 static SwmpPlayerSnapshot sample_player(Cpu *cpu, uint64_t now, uint64_t *player, SwmpGearSet *gear,
                                         ItemRef equipped[SWMP_GEAR_SLOTS]) {
@@ -3928,23 +3934,209 @@ static void apply_hand_palette(HandPlayback *play, uint64_t skeleton) {
     for (unsigned bone = 0; bone < play->weapon.count; bone++) affine_multiply(matrix[bone], correction, matrix[bone]);
 }
 
-// Horses another peer's game moves. Their AI does not run here. Read on the actor update threads.
-enum { HORSE_COPIES = 16 };
-static _Atomic uint64_t held_horses[HORSE_COPIES];
-static atomic_uint held_horse_count;
+// Horses another peer's game moves, and enemy copies that show another game's pose. Their AI does not run here. Read on
+// the actor update threads.
+enum { HORSE_COPIES = 16, ENEMY_SHADOWS = 8, HELD_ACTORS = HORSE_COPIES + ENEMY_SHADOWS };
+static _Atomic uint64_t held_actors[HELD_ACTORS];
+static atomic_uint held_actor_count;
 
 int rt_mp_actor_ai_held(uint64_t actor) {
-    if (!atomic_load_explicit(&held_horse_count, memory_order_relaxed)) return 0;
-    for (unsigned i = 0; i < HORSE_COPIES; i++)
-        if (atomic_load_explicit(&held_horses[i], memory_order_relaxed) == actor) return 1;
+    if (!atomic_load_explicit(&held_actor_count, memory_order_relaxed)) return 0;
+    for (unsigned i = 0; i < HELD_ACTORS; i++)
+        if (atomic_load_explicit(&held_actors[i], memory_order_relaxed) == actor) return 1;
     return 0;
+}
+
+static void hold_actor(unsigned slot, uint64_t actor) {
+    atomic_store(&held_actors[slot], actor);
+    unsigned count = 0;
+    for (unsigned k = 0; k < HELD_ACTORS; k++) count += atomic_load(&held_actors[k]) != 0;
+    atomic_store(&held_actor_count, count);
+}
+
+// ---- Posed bodies: a held horse or enemy copy shows the skeleton another game sent. The skinning hook writes that pose
+// over the one its own clip made. The actors that hang on it (a horse's mane, saddle and reins, an enemy's weapons) are
+// placed by the game from that clip, so the hook moves them along: a part with the body's bone names (the mane, skinned
+// to the neck) takes the sent bones by name, and anything else moves rigidly with the body bone it sits on.
+enum { POSE_BONES = 160, POSED_PARTS = 48, POSED_PART_BONES = 128 };
+typedef struct {
+    uint64_t skeleton, resource;
+    uint16_t count;
+    bool native_valid;            // native holds the pose the game made, from the last palette
+    float bones[POSE_BONES][16];  // the pose written over it
+    float native[POSE_BONES][16];
+} PosedBody;
+
+typedef struct {
+    uint64_t skeleton, resource;
+    uint8_t body;
+    bool by_name;
+    int16_t rigid;                // the body bone it moves with, -1 until known
+    uint16_t count;
+    int16_t source[POSED_PART_BONES], ancestor[POSED_PART_BONES];
+} PosedPart;
+
+static PosedBody posed_bodies[HELD_ACTORS];  // horse i, then enemy shadow k at HORSE_COPIES + k
+static PosedPart posed_parts[POSED_PARTS];
+static _Atomic uint32_t posed_mask;
+static _Atomic uint64_t posed_part_mask;
+
+RT_ON_RESET(multiplayer_posed_reset) {
+    for (unsigned i = 0; i < HELD_ACTORS; i++) atomic_store(&held_actors[i], 0);
+    atomic_store(&held_actor_count, 0);
+    atomic_store(&posed_mask, 0);
+    atomic_store(&posed_part_mask, 0);
+}
+
+static const char *ragdoll_bone_name(uint64_t bones, unsigned i);
+static void move_ragdoll_child(float *bone, const float *old_parent, const float *new_parent);
+
+// The pose a body shows here from now on (count zero: its own clip again).
+static void set_posed_body(unsigned index, uint64_t skeleton, uint64_t resource, unsigned count, const float (*bones)[16]) {
+    pthread_mutex_lock(&ragdoll_lock);
+    PosedBody *b = &posed_bodies[index];
+    if (!count || count > POSE_BONES) {
+        atomic_fetch_and(&posed_mask, ~(UINT32_C(1) << index));
+        uint64_t parts = atomic_load(&posed_part_mask);
+        for (unsigned k = 0; k < POSED_PARTS; k++)
+            if ((parts & (UINT64_C(1) << k)) && posed_parts[k].body == index) parts &= ~(UINT64_C(1) << k);
+        atomic_store(&posed_part_mask, parts);
+        b->skeleton = 0;
+    } else {
+        if (b->skeleton != skeleton || b->resource != resource) b->native_valid = false;
+        b->skeleton = skeleton;
+        b->resource = resource;
+        b->count = (uint16_t)count;
+        memcpy(b->bones, bones, count * sizeof *bones);
+        atomic_fetch_or(&posed_mask, UINT32_C(1) << index);
+    }
+    pthread_mutex_unlock(&ragdoll_lock);
+}
+
+// The actors that hang on a body this update. A part keeps its matching while it stays; others are dropped.
+static void set_posed_parts(unsigned index, const uint64_t *actors, unsigned count, uint64_t heap_size) {
+    const PosedBody *b = &posed_bodies[index];
+    pthread_mutex_lock(&ragdoll_lock);
+    uint64_t parts = atomic_load(&posed_part_mask), keep = 0;
+    uint64_t body_bones = (atomic_load(&posed_mask) & (UINT32_C(1) << index)) ? LD64(b->resource + 0x18) : 0;
+    for (unsigned n = 0; n < count && body_bones; n++) {
+        RagdollRig rig = model_rig(actors[n], heap_size, POSED_PART_BONES);
+        if (!rig.count) continue;
+        int slot = -1, free_slot = -1;
+        for (unsigned k = 0; k < POSED_PARTS; k++) {
+            bool used = parts & (UINT64_C(1) << k);
+            if (used && posed_parts[k].skeleton == rig.skeleton && posed_parts[k].resource == rig.resource) slot = (int)k;
+            else if (!used && free_slot < 0) free_slot = (int)k;
+        }
+        // A new part waits for the body's first palette, which keeps the pose the game made.
+        if (slot < 0 && free_slot >= 0 && b->native_valid) {
+            // A part with the body's bone names is skinned to it (the mane on the neck) and takes the sent bones by name.
+            // A weapon shares only Root.
+            PosedPart *part = &posed_parts[free_slot];
+            uint64_t target = LD64(rig.resource + 0x18), world = LD64(rig.skeleton + 0x20);
+            if (!guest_range(target, rig.count * 0x50) || !heap_object(world, heap_size, rig.count * 64) ||
+                !guest_range(body_bones, b->count * 0x50)) continue;
+            *part = (PosedPart){.skeleton = rig.skeleton, .resource = rig.resource, .body = (uint8_t)index,
+                                .rigid = -1, .count = rig.count, .by_name = true};
+            unsigned matched = 0;
+            for (unsigned bone = 0; bone < rig.count; bone++) {
+                int16_t match = -1;
+                const char *name = ragdoll_bone_name(target, bone);
+                for (unsigned i = 0; *name && i < b->count; i++) {
+                    if (!strcmp(name, ragdoll_bone_name(body_bones, i))) {
+                        match = (int16_t)i;
+                        break;
+                    }
+                }
+                matched += match >= 0;
+                part->source[bone] = match;
+                unsigned parent = LD16(target + bone * 0x50 + 0x1a);
+                part->ancestor[bone] = match >= 0 ? (int16_t)bone : parent < bone ? part->ancestor[parent] : -1;
+            }
+            if (matched < 3) part->by_name = false;
+            if (!part->by_name)
+                for (unsigned bone = 0; bone < rig.count; bone++) part->source[bone] = part->ancestor[bone] = -1;
+            const char *label = actor_name(actors[n], heap_size);
+            if (part->by_name)
+                LOG("[multiplayer] %s moves with posed body %u (%u of its %u bones by name)\n", label ? label : "part",
+                    index, matched, rig.count);
+            else
+                LOG("[multiplayer] %s moves rigidly with posed body %u\n", label ? label : "part", index);
+            slot = free_slot;
+        }
+        if (slot >= 0) keep |= UINT64_C(1) << slot;
+    }
+    for (unsigned k = 0; k < POSED_PARTS; k++)
+        if ((parts & (UINT64_C(1) << k)) && posed_parts[k].body == index && !(keep & (UINT64_C(1) << k)))
+            parts &= ~(UINT64_C(1) << k);
+    atomic_store(&posed_part_mask, parts | keep);
+    pthread_mutex_unlock(&ragdoll_lock);
+}
+
+static void apply_posed_part(PosedPart *part, float (*matrix)[16]) {
+    const PosedBody *b = &posed_bodies[part->body];
+    for (int bone = part->count - 1; bone >= 0; bone--) {
+        int source = part->source[bone], ancestor = part->ancestor[bone];
+        if (source >= 0 && source < b->count) {
+            memcpy(matrix[bone], b->bones[source], sizeof matrix[bone]);
+            continue;
+        }
+        if (ancestor >= 0 && part->source[ancestor] >= 0) {
+            move_ragdoll_child(matrix[bone], matrix[ancestor], b->bones[part->source[ancestor]]);
+            continue;
+        }
+        if (!b->native_valid) continue;
+        if (part->rigid < 0) {
+            // The body bone nearest to the part's root, in the pose the game made.
+            float best = INFINITY;
+            for (unsigned i = 0; i < b->count; i++) {
+                float dx = b->native[i][12] - matrix[0][12], dy = b->native[i][13] - matrix[0][13],
+                    dz = b->native[i][14] - matrix[0][14], d = dx * dx + dy * dy + dz * dz;
+                if (d < best) best = d, part->rigid = (int16_t)i;
+            }
+            if (!(best < 1.0f)) part->rigid = -1;
+            if (part->rigid < 0) return;
+        }
+        float inverse[16], correction[16];
+        if (!affine_inverse(inverse, b->native[part->rigid])) return;
+        affine_multiply(correction, b->bones[part->rigid], inverse);
+        affine_multiply(matrix[bone], correction, matrix[bone]);
+    }
+}
+
+// Called by the skinning hook with ragdoll_lock held. True when the skeleton was a posed body or part.
+static bool apply_posed_palette(uint64_t skeleton) {
+    uint32_t posed = atomic_load(&posed_mask);
+    if (!posed) return false;
+    uint64_t heap_size = kernel_heap_size(), world = LD64(skeleton + 0x20);
+    for (unsigned i = 0; i < HELD_ACTORS; i++) {
+        PosedBody *b = &posed_bodies[i];
+        if (!(posed & (UINT32_C(1) << i)) || b->skeleton != skeleton || LD64(skeleton) != b->resource) continue;
+        if (!heap_object(world, heap_size, b->count * 64)) return true;
+        memcpy(b->native, (const void *)(uintptr_t)world, b->count * sizeof *b->native);
+        b->native_valid = true;
+        memcpy((void *)(uintptr_t)world, b->bones, b->count * sizeof *b->bones);
+        return true;
+    }
+    uint64_t parts = atomic_load(&posed_part_mask);
+    for (unsigned k = 0; parts && k < POSED_PARTS; k++) {
+        PosedPart *part = &posed_parts[k];
+        if (!(parts & (UINT64_C(1) << k)) || part->skeleton != skeleton || LD64(skeleton) != part->resource) continue;
+        if (!(posed & (UINT32_C(1) << part->body)) || !heap_object(world, heap_size, part->count * 64)) return true;
+        apply_posed_part(part, (void *)(uintptr_t)world);
+        return true;
+    }
+    return false;
 }
 
 void rt_mp_ragdoll_palette(uint64_t skeleton) {
 #ifdef SW_MULTIPLAYER
-    if (!posed_peers() && !atomic_load(&hand_peers) && !atomic_load(&held_horse_count)) return;
+    if (!posed_peers() && !atomic_load(&hand_peers) && !atomic_load(&posed_mask)) return;
     pthread_mutex_lock(&ragdoll_lock);
-    apply_horse_palette(skeleton);
+    if (apply_posed_palette(skeleton)) {
+        pthread_mutex_unlock(&ragdoll_lock);
+        return;
+    }
     unsigned ragdoll = atomic_load(&ragdoll_peers), aim = atomic_load(&aim_peers);
     for (unsigned peer = 0; (ragdoll | aim) && peer < SWMP_MAX_PEERS; peer++) {
         if (!((ragdoll | aim) & (1u << peer))) continue;
@@ -4067,6 +4259,8 @@ typedef struct {
     bool own_player_only;
     bool fooled_by_mask;  // a monster's mask can fool it
     bool revives;         // it comes back without a Blood Moon, so its kill is not remembered
+    bool follows;         // it fights a remote player whose own copy leads it
+    uint8_t shadow;       // its ENEMY_SHADOWS slot plus one, while it shows the leader's pose
 } TrackedEnemy;
 
 typedef struct {
@@ -4928,14 +5122,16 @@ static void update_enemy_targets(Cpu *cpu, uint64_t player, const float origin[3
         bool standing = false;
         for (unsigned k = 0; k < sizeof standing_states / sizeof *standing_states && state && !e->senses_only; k++)
             standing |= !strcmp(state, standing_states[k]);
-        if (follow) follow_enemy(cpu, e, actor, standing, now);
-        else if (e->following) {
+        e->follows = follow;
+        if (follow && !e->shadow) follow_enemy(cpu, e, actor, standing, now);
+        else if (e->following && !follow) {
             LOG("[multiplayer] enemy %u stopped following peer %u's copy (%s)\n", e->id, owner - 1,
                 noticed ? "noticed this player" : !on_owner ? "other target" :
                 now - e->owner_at >= enemy_follow_stale_ns ? "no recent notice" : "stopped");
             e->following = false;
         }
-        if (!follow) e->followed_at = e->apart_since = 0;
+        if (!follow || e->shadow) e->followed_at = e->apart_since = 0;
+        if (e->replay[0] && e->shadow) e->replay[0] = 0;  // the leader's pose shows it
         if (e->replay[0]) {
             // Close enough for the attack to land in the same place. A sleeping copy wakes up first.
             bool in_reach = distance_sq3(e->pos, e->owner_pos) <= enemy_action_radius * enemy_action_radius;
@@ -5408,6 +5604,261 @@ static void update_enemy_spawns(Cpu *cpu, const SwmpEnemyState *entries, unsigne
     }
 }
 
+// ---- Enemy poses. A copy that fights this game's Link leads it: its place and bones go to the other games while a
+// remote player is near enough to see it. A copy here that follows a leader holds its AI and shows that pose at the
+// moment the leader's player is shown at, so a swing, a flinch, a fall and a death throw line up with that player's own
+// moves. Its AI takes over again when Link attacks it, when it fights him, or when the poses stop.
+enum { ENEMY_POSE_HISTORY = 8 };
+static const float enemy_pose_radius = 60.0f, enemy_pose_melee_radius = 6.0f, enemy_pose_ranged_radius = 40.0f,
+    enemy_pose_teleport = 6.0f;
+// A copy that Link hurt within 2 s leads too: one he keeps hitting may never get to notice him.
+static const uint64_t enemy_pose_attack_ns = UINT64_C(1200000000), enemy_pose_hurt_ns = UINT64_C(2000000000);
+static SwmpEnemyPoseTable enemy_pose_tables[SWMP_MAX_PEERS][ENEMY_POSE_HISTORY];
+static unsigned enemy_pose_count[SWMP_MAX_PEERS];
+static SwmpEnemyPoseTable local_enemy_pose_table;  // the presence thread's (too large for its stack)
+static uint64_t enemy_melee_at, enemy_ranged_at;
+static bool enemy_poses_published;
+
+RT_ON_RESET(multiplayer_enemy_poses_reset) {
+    memset(enemy_pose_count, 0, sizeof enemy_pose_count);
+    enemy_melee_at = enemy_ranged_at = 0;
+    enemy_poses_published = false;
+}
+
+static uint32_t interpolate_rotation(uint32_t from, uint32_t to, float t);
+static bool pose_root(const float *world, const float pos[3], int16_t out[3]);
+static void pose_skeleton(const float (*own)[16], uint64_t bones, unsigned count, const float root[SWMP_POSE_ROOTS][3],
+                          const uint32_t *const *rotation, float (*out)[16]);
+static void matrix_rotation(const float *m, float q[4]);
+static void rotation_matrix(const float q[4], float *m);
+
+static void release_shadow(TrackedEnemy *e, const char *reason) {
+    if (!e->shadow) return;
+    unsigned body = HORSE_COPIES + e->shadow - 1u;
+    hold_actor(body, 0);
+    set_posed_body(body, 0, 0, 0, NULL);
+    e->shadow = 0;
+    LOG("[multiplayer] enemy %u plays its own pose again (%s)\n", e->id, reason);
+}
+
+static void release_shadows(void) {
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) release_shadow(&tracked_enemies[i], "enemy sync reset");
+}
+
+static bool sample_enemy_pose(const TrackedEnemy *e, uint64_t actor, uint64_t heap_size, SwmpEnemyPose *out) {
+    RagdollRig rig = model_rig(actor, heap_size, SWMP_ENEMY_POSE_BONES);
+    uint64_t world = rig.count > SWMP_POSE_ROOTS ? LD64(rig.skeleton + 0x20) : 0;
+    if (!heap_object(world, heap_size, rig.count * 64)) return false;
+    const float (*m)[16] = (const void *)(uintptr_t)world;
+    float pos[3], q[4];
+    actor_position(actor, pos);
+    *out = (SwmpEnemyPose){.id = e->id, .owner = e->authority, .family = e->family, .bone_count = (uint8_t)rig.count};
+    for (unsigned axis = 0; axis < 3; axis++) out->position_mm[axis] = (int32_t)lroundf(pos[axis] * 1000);
+    const float *a = (const float *)(uintptr_t)(actor + 0x398);
+    float r[16] = {a[0], a[4], a[8], 0, a[1], a[5], a[9], 0, a[2], a[6], a[10], 0};
+    matrix_rotation(r, q);
+    out->rotation = swmp_pack_rotation(q);
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS; i++)
+        if (!pose_root(m[i], pos, out->root_mm[i])) return false;
+    for (unsigned bone = 0; bone < rig.count; bone++) {
+        matrix_rotation(m[bone], q);
+        out->bones[bone] = swmp_pack_rotation(q);
+    }
+    return true;
+}
+
+static bool enemy_pose_table_fresh(const SwmpM1Roster *roster, uint8_t peer, uint32_t area, uint64_t now_ms) {
+    const SwmpPeerEnemyPoses *t = &roster->enemy_poses[peer];
+    return peer != roster->local_peer && roster->remotes.generation[peer] && t->received_at &&
+        now_ms - t->received_at < SWMP_POSITION_TIMEOUT_MS && t->table.area_id == area;
+}
+
+static void queue_enemy_poses(const SwmpM1Roster *roster, uint32_t area, uint64_t now_ms) {
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        if (!enemy_pose_table_fresh(roster, peer, area, now_ms)) {
+            enemy_pose_count[peer] = 0;
+            continue;
+        }
+        SwmpEnemyPoseTable *list = enemy_pose_tables[peer];
+        unsigned *count = &enemy_pose_count[peer];
+        const SwmpEnemyPoseTable *t = &roster->enemy_poses[peer].table;
+        if (*count && (int32_t)(t->sampled_ms - list[*count - 1].sampled_ms) <= 0) {
+            if (t->sampled_ms == list[*count - 1].sampled_ms) continue;
+            *count = 0;  // that peer's clock started again
+        }
+        if (*count == ENEMY_POSE_HISTORY) memmove(list, list + 1, --*count * sizeof *list);
+        list[(*count)++] = *t;
+    }
+}
+
+static const SwmpEnemyPose *table_enemy_pose(const SwmpEnemyPoseTable *t, const TrackedEnemy *e) {
+    for (unsigned i = 0; i < t->count; i++) {
+        const SwmpEnemyPose *p = &t->enemies[i];
+        if (p->owner == e->authority && p->id == e->id && p->family == e->family) return p;
+    }
+    return NULL;
+}
+
+// The peer whose copy leads this one: the one it follows, or else the first that sends its pose. Zero for none.
+static uint8_t enemy_pose_leader(const TrackedEnemy *e) {
+    for (unsigned pass = 0; pass < 2; pass++)
+        for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+            unsigned count = enemy_pose_count[peer];
+            if ((!pass && (!e->follows || e->owner_peer != peer + 1)) || !count) continue;
+            if (table_enemy_pose(&enemy_pose_tables[peer][count - 1], e)) return (uint8_t)(peer + 1);
+        }
+    return 0;
+}
+
+// The leader's pose at the moment that peer's remote Link is shown at (as horse_playback).
+static bool enemy_pose_playback(uint8_t peer, const TrackedEnemy *e, uint64_t now_ms, SwmpEnemyPose *out) {
+    const SwmpEnemyPoseTable *list = enemy_pose_tables[peer];
+    unsigned count = enemy_pose_count[peer];
+    // A leader that stopped sending it no longer fights that player.
+    if (!count || !table_enemy_pose(&list[count - 1], e)) return false;
+    const RemotePlayback *track = &playback[peer];
+    float at = (float)(int32_t)(list[count - 1].sampled_ms - list[0].sampled_ms);
+    if (track->count) {
+        const PlaybackSample *s = track->samples;
+        at = (float)(int32_t)(s[0].snapshot.sampled_ms - list[0].sampled_ms);
+        if (track->count > 1 && now_ms > s[0].play_at)
+            at += fminf(1, (float)(now_ms - s[0].play_at) / (float)(s[1].play_at - s[0].play_at)) *
+                (float)(int32_t)(s[1].snapshot.sampled_ms - s[0].snapshot.sampled_ms);
+    }
+    unsigned first = 0;
+    while (first + 1 < count && (float)(int32_t)(list[first + 1].sampled_ms - list[0].sampled_ms) <= at) first++;
+    const SwmpEnemyPose *a = table_enemy_pose(&list[first], e);
+    const SwmpEnemyPose *b = first + 1 < count ? table_enemy_pose(&list[first + 1], e) : NULL;
+    if (!a) a = b;
+    if (!a) return false;
+    *out = *a;
+    if (!b || a == b || a->bone_count != b->bone_count) return true;
+    float start = (float)(int32_t)(list[first].sampled_ms - list[0].sampled_ms);
+    float t = (at - start) / (float)(int32_t)(list[first + 1].sampled_ms - list[first].sampled_ms), distance_sq = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        float d = (b->position_mm[i] - a->position_mm[i]) / 1000.0f;
+        distance_sq += d * d;
+    }
+    if (!(t > 0) || distance_sq > enemy_pose_teleport * enemy_pose_teleport) return true;
+    if (t > 1) t = 1;
+    for (unsigned i = 0; i < 3; i++)
+        out->position_mm[i] = (int32_t)lround(a->position_mm[i] + (double)t * (b->position_mm[i] - a->position_mm[i]));
+    out->rotation = interpolate_rotation(a->rotation, b->rotation, t);
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++) {
+        int16_t from = a->root_mm[i / 3][i % 3], to = b->root_mm[i / 3][i % 3];
+        out->root_mm[i / 3][i % 3] = (int16_t)lroundf(from + t * (to - from));
+    }
+    for (unsigned bone = 0; bone < a->bone_count; bone++) out->bones[bone] = interpolate_rotation(a->bones[bone], b->bones[bone], t);
+    return true;
+}
+
+static bool show_enemy_pose(Cpu *source, TrackedEnemy *e, uint64_t actor, const SwmpEnemyPose *p, uint64_t heap_size) {
+    RagdollRig rig = model_rig(actor, heap_size, SWMP_ENEMY_POSE_BONES);
+    uint64_t world = rig.count == p->bone_count ? LD64(rig.skeleton + 0x20) : 0, bones = world ? LD64(rig.resource + 0x18) : 0;
+    if (!heap_object(world, heap_size, rig.count * 64) || !guest_range(bones, rig.count * 0x50)) return false;
+    float q[4], m[16] = {0}, pos[3], matrix[12];
+    for (unsigned i = 0; i < 3; i++) pos[i] = p->position_mm[i] / 1000.0f;
+    swmp_unpack_rotation(p->rotation, q);
+    rotation_matrix(q, m);
+    Cpu cpu = *source;
+    cpu.sp -= 0x40;
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned column = 0; column < 3; column++) matrix[row * 4 + column] = m[column * 4 + row];
+        matrix[row * 4 + 3] = pos[row];
+    }
+    memcpy((void *)(uintptr_t)(cpu.sp + 0x10), matrix, sizeof matrix);
+    publish_matrix(&cpu, actor, true);
+    memcpy(e->pos, pos, sizeof pos);
+
+    static float posed[POSE_BONES][16];  // the presence thread's
+    const uint32_t *rotation[POSE_BONES];
+    float root[SWMP_POSE_ROOTS][3];
+    for (unsigned bone = 0; bone < rig.count; bone++) rotation[bone] = &p->bones[bone];
+    for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++) root[i / 3][i % 3] = pos[i % 3] + p->root_mm[i / 3][i % 3] / 1000.0f;
+    pose_skeleton((const void *)(uintptr_t)world, bones, rig.count, root, rotation, posed);
+    unsigned body = HORSE_COPIES + e->shadow - 1u;
+    set_posed_body(body, rig.skeleton, rig.resource, rig.count, posed);
+    // Its weapons hang on its hands.
+    ItemRef held[ENEMY_WEAPONS];
+    uint64_t parts[ENEMY_WEAPONS];
+    unsigned part_count = 0;
+    if (enemy_weapons(source, actor, heap_size, held))
+        for (unsigned k = 0; k < ENEMY_WEAPONS; k++) {
+            uint64_t weapon = held[k].unit ? item_actor(held[k], heap_size) : 0;
+            if (weapon) parts[part_count++] = weapon;
+        }
+    set_posed_parts(body, parts, part_count, heap_size);
+    return true;
+}
+
+static void update_enemy_poses(Cpu *cpu, const SwmpM1Roster *roster, const SwmpPlayerSnapshot *local, uint64_t now) {
+    uint64_t heap_size = kernel_heap_size(), now_ms = now / UINT64_C(1000000);
+    uint8_t me = roster->local_peer;
+    bool posing = g_site.mp_ragdoll_palette && g_site.mp_actor_ai;
+    queue_enemy_poses(roster, local->area_id, now_ms);
+    // Link's own attack goes to his copy's AI, so it reacts at once.
+    if (local->weapon_blur) enemy_melee_at = now;
+    bool ranged = local_detonated_at && now - local_detonated_at < enemy_pose_attack_ns;
+    for (unsigned i = 0; i < SWMP_ITEM_SLOTS; i++) ranged |= local_items[i].arrow != SWMP_ARROW_NONE && !local_items[i].landed;
+    if (ranged) enemy_ranged_at = now;
+    float origin[3], remote[SWMP_MAX_PEERS][3];
+    bool seen[SWMP_MAX_PEERS] = {0};
+    for (unsigned axis = 0; axis < 3; axis++) origin[axis] = local->position_mm[axis] / 1000.0f;
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        const SwmpPosition *p = &roster->positions[peer];
+        if (peer == me || !roster->remotes.generation[peer] || p->snapshot.area_id != local->area_id ||
+            !swmp_position_fresh(p, now_ms)) continue;
+        Pose at = snapshot_pose(&p->snapshot);
+        memcpy(remote[peer], at.position, sizeof remote[peer]);
+        seen[peer] = true;
+    }
+
+    SwmpEnemyPoseTable *table = &local_enemy_pose_table;
+    *table = (SwmpEnemyPoseTable){.peer = me, .area_id = local->area_id, .sampled_ms = local->sampled_ms};
+    for (unsigned i = 0; i < ENEMY_TRACKED; i++) {
+        TrackedEnemy *e = &tracked_enemies[i];
+        uint64_t actor = enemy_actors[i];
+        if (!e->ref.unit || !actor) continue;
+        bool alive = posing && e->id && e->health > 0 && !e->senses_only && !e->own_player_only;
+        bool hurt = e->hurt_at && now - e->hurt_at < enemy_pose_hurt_ns;
+        if (alive && (e->noticed_here || hurt) && !e->shadow && table->count < SWMP_ENEMY_POSE_SLOTS) {
+            bool watched = false;
+            for (uint8_t peer = 0; peer < SWMP_MAX_PEERS && !watched; peer++)
+                watched = seen[peer] && distance_sq3(remote[peer], e->pos) < enemy_pose_radius * enemy_pose_radius;
+            if (watched && sample_enemy_pose(e, actor, heap_size, &table->enemies[table->count])) table->count++;
+        }
+        float d = distance_sq3(e->pos, origin);
+        bool attacked = (enemy_melee_at && now - enemy_melee_at < enemy_pose_attack_ns &&
+                         d < enemy_pose_melee_radius * enemy_pose_melee_radius) ||
+            (enemy_ranged_at && now - enemy_ranged_at < enemy_pose_attack_ns &&
+             d < enemy_pose_ranged_radius * enemy_pose_ranged_radius);
+        // Link's own fight with it comes first.
+        uint8_t leader = alive && !e->noticed_here && !hurt ? enemy_pose_leader(e) : 0;
+        bool want = leader && !attacked && !e->stasis_remote && !e->stasis_here && !enemy_stopped(actor);
+        SwmpEnemyPose shown;
+        const char *reason = !alive ? (e->health > 0 ? "unmatched" : "dead") : e->noticed_here || hurt ?
+            "it fights this player" : attacked ? "Link attacks it" : !leader ? "no pose from a leader" : "Stasis";
+        if (want && enemy_pose_playback((uint8_t)(leader - 1), e, now_ms, &shown)) {
+            if (!e->shadow) {
+                bool used[ENEMY_SHADOWS] = {0};
+                for (unsigned k = 0; k < ENEMY_TRACKED; k++)
+                    if (tracked_enemies[k].shadow) used[tracked_enemies[k].shadow - 1] = true;
+                for (unsigned k = 0; k < ENEMY_SHADOWS && !e->shadow; k++)
+                    if (!used[k]) e->shadow = (uint8_t)(k + 1);
+                if (e->shadow) {
+                    hold_actor(HORSE_COPIES + e->shadow - 1u, actor);
+                    LOG("[multiplayer] enemy %u shows peer %u's pose\n", e->id, leader - 1);
+                }
+            }
+            if (e->shadow && show_enemy_pose(cpu, e, actor, &shown, heap_size)) continue;
+            reason = "its skeleton differs";
+        }
+        release_shadow(e, reason);
+    }
+    if (table->count || enemy_poses_published) swmp_m1_publish_enemy_poses(roster->lobby_generation, table);
+    enemy_poses_published = table->count != 0;
+}
+
 static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWMP_GEAR_SLOTS],
                            const SwmpM1Roster *roster, const SwmpPlayerSnapshot *local, uint64_t now, bool reset) {
     bool host = roster->host;
@@ -5426,6 +5877,10 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
     if (reset || !enabled) {
         remove_enemy_spawns(cpu);
         clear_enemy_redirects();
+        release_shadows();
+        memset(enemy_pose_count, 0, sizeof enemy_pose_count);
+        if (enemy_poses_published) swmp_m1_publish_enemy_poses(roster->lobby_generation, NULL);
+        enemy_poses_published = false;
         memset(tracked_enemies, 0, sizeof tracked_enemies);
         memset(enemy_deaths, 0, sizeof enemy_deaths);
         if (enemies_published) swmp_m1_publish_enemies(roster->lobby_generation, NULL);
@@ -5496,6 +5951,7 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
         if (!e->ref.unit) continue;
         uint64_t actor = enemy_actors[i];
         if (!actor) {
+            release_shadow(e, "unloaded");
             if (now - e->seen_at >= enemy_lost_ns) *e = (TrackedEnemy){0};
             continue;
         }
@@ -5653,11 +6109,12 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
             damage -= absorbed;
         }
         if (owned) set_enemy_health(e, actor, e->health - (int32_t)damage);
-        if (e->health > 0 && !enemy_stopped(actor)) play_enemy_reaction(cpu, actor, reaction);
+        if (e->health > 0 && !enemy_stopped(actor) && !e->shadow) play_enemy_reaction(cpu, actor, reaction);
         LOG("[multiplayer] enemy %u hit by peer %u for %u (health %d)\n", e->id, hits[k].attacker, hits[k].damage,
             e->health);
     }
     update_enemy_targets(cpu, player, scan.origin, roster, now);
+    update_enemy_poses(cpu, roster, local, now);
 
     // Copies of the enemies other peers own. A match the owner no longer lists is dropped, so the copy can be matched
     // again or owned here.
@@ -5829,12 +6286,12 @@ static void update_enemies(Cpu *cpu, uint64_t player, const ItemRef equipped[SWM
 // copy they make with its mane, saddle and reins), hold its AI and put it where the running game has it. Link can get
 // on any of them, and then his game runs it. A horse another player registered stays theirs: this game forgets it as
 // the last ridden horse, so it can't be registered here, and the whistle only ever calls Link's own.
-enum { HORSE_HISTORY = 8, HORSE_LIFE = 0xb80, HORSE_UNIT = 0xb10, HORSE_OWN_LINK = 0x20, HORSE_LAST_LINK = 0x30,
+enum { HORSE_HISTORY = 8, HORSE_GEAR = 48, HORSE_LIFE = 0xb80, HORSE_UNIT = 0xb10, HORSE_OWN_LINK = 0x20, HORSE_LAST_LINK = 0x30,
        HORSE_LARGE_LINK = 0x40, HORSE_ROYAL_LINK = 0x50,
        HORSE_MAX_LIFE_SLOT = 0xf0, HORSE_BOND_SLOT = 0xe8 };
 static const float horse_scan_radius = 150.0f, horse_show_radius = 60.0f, horse_keep_radius = 80.0f,
     horse_wild_radius = 60.0f, horse_near_radius = 60.0f, horse_teleport = 6.0f,
-    horse_take_radius = 25.0f, horse_away_radius = 35.0f;
+    horse_take_radius = 25.0f, horse_away_radius = 35.0f, horse_gear_radius = 3.0f;
 // A wild horse that appears here waits this long for a peer that already has the herd, the lowest peer the least. A
 // horse whose game stopped sending it (its player left the area) is taken over after horse_lost_ns by the same order.
 static const uint64_t horse_claim_ns = UINT64_C(1000000000), horse_lost_ns = UINT64_C(1500000000),
@@ -5852,10 +6309,6 @@ typedef struct {
     uint32_t open_mask;
     int32_t life;               // the life this game last set or saw
     float pos[3];
-    // The pose the skinning hook gives this game's copy (ragdoll_lock).
-    uint64_t skeleton, resource;
-    uint16_t bone_count;
-    float bones[SWMP_HORSE_BONES][16];
 } SyncedHorse;
 
 typedef struct {
@@ -5872,20 +6325,12 @@ static SwmpHorseTable horse_tables[SWMP_MAX_PEERS][HORSE_HISTORY];
 static unsigned horse_table_count[SWMP_MAX_PEERS];
 static uint16_t next_horse_id;
 static uint8_t own_horse_claim;
-static atomic_uint posed_horses;
 
 static void hold_horse(SyncedHorse *h, uint64_t actor, bool hold) {
     unsigned i = (unsigned)(h - synced_horses);
-    atomic_store(&held_horses[i], hold ? actor : 0);
-    unsigned count = 0;
-    for (unsigned k = 0; k < HORSE_COPIES; k++) count += atomic_load(&held_horses[k]) != 0;
-    atomic_store(&held_horse_count, count);
+    hold_actor(i, hold ? actor : 0);
     h->held = hold;
-    if (hold) return;
-    pthread_mutex_lock(&ragdoll_lock);
-    h->skeleton = 0;
-    atomic_fetch_and(&posed_horses, ~(1u << i));
-    pthread_mutex_unlock(&ragdoll_lock);
+    if (!hold) set_posed_body(i, 0, 0, 0, NULL);
 }
 
 static void forget_horse(SyncedHorse *h) {
@@ -5894,9 +6339,6 @@ static void forget_horse(SyncedHorse *h) {
 }
 
 RT_ON_RESET(multiplayer_horses_reset) {
-    for (unsigned i = 0; i < HORSE_COPIES; i++) atomic_store(&held_horses[i], 0);
-    atomic_store(&held_horse_count, 0);
-    atomic_store(&posed_horses, 0);
     memset(synced_horses, 0, sizeof synced_horses);
     memset(horse_copies, 0, sizeof horse_copies);
     memset(horse_table_count, 0, sizeof horse_table_count);
@@ -6246,26 +6688,7 @@ static void show_horse(Cpu *source, SyncedHorse *h, uint64_t actor, const SwmpHo
     for (unsigned bone = 0; bone < count; bone++) rotation[bone] = &s->bones[bone];
     for (unsigned i = 0; i < SWMP_POSE_ROOTS * 3; i++) root[i / 3][i % 3] = pos[i % 3] + s->root_mm[i / 3][i % 3] / 1000.0f;
     pose_skeleton((const void *)(uintptr_t)LD64(skeleton + 0x20), LD64(resource + 0x18), count, root, rotation, bones);
-    pthread_mutex_lock(&ragdoll_lock);
-    h->skeleton = skeleton;
-    h->resource = resource;
-    h->bone_count = (uint16_t)count;
-    memcpy(h->bones, bones, count * sizeof *bones);
-    atomic_fetch_or(&posed_horses, 1u << index);
-    pthread_mutex_unlock(&ragdoll_lock);
-}
-
-// Called by the skinning hook with ragdoll_lock held.
-static void apply_horse_palette(uint64_t skeleton) {
-    unsigned posed = atomic_load(&posed_horses);
-    for (unsigned i = 0; posed && i < HORSE_COPIES; i++) {
-        const SyncedHorse *h = &synced_horses[i];
-        if (!(posed & (1u << i)) || h->skeleton != skeleton || LD64(skeleton) != h->resource) continue;
-        uint64_t world = LD64(skeleton + 0x20);
-        if (heap_object(world, kernel_heap_size(), h->bone_count * 64))
-            memcpy((void *)(uintptr_t)world, h->bones, h->bone_count * sizeof *h->bones);
-        return;
-    }
+    set_posed_body(index, skeleton, resource, count, bones);
 }
 
 static SyncedHorse *synced_horse(uint8_t origin, uint16_t id) {
@@ -6369,12 +6792,43 @@ static void poll_horse_copies(Cpu *cpu, uint64_t now, uint64_t heap_size) {
 typedef struct {
     struct { uint64_t actor; const char *name; ItemRef ref; float pos[3]; bool other_rider; } found[HORSE_COPIES];
     unsigned count;
+    // Manes, saddles and reins: actors of their own that the game keeps on a horse's bones.
+    struct { uint64_t actor; float pos[3]; } gear[HORSE_GEAR];
+    unsigned gear_count;
     uint64_t player, heap_size;
     float origin[3];
 } HorseScan;
 
+static bool horse_gear_name(const char *name) {
+    return !strncmp(name, "Horse_Link_Mane", 15) || !strncmp(name, "GameRomHorseSaddle", 18) ||
+        !strncmp(name, "GameRomHorseReins", 17);
+}
+
+// The gear that sits on a held horse moves with the pose it shows.
+static void pose_horse_gear(const HorseScan *scan, unsigned index, uint64_t horse) {
+    uint64_t actors[HORSE_GEAR];
+    unsigned count = 0;
+    float pos[3];
+    actor_position(horse, pos);
+    for (unsigned g = 0; g < scan->gear_count; g++) {
+        float d = distance_sq3(scan->gear[g].pos, pos);
+        if (!(d < horse_gear_radius * horse_gear_radius)) continue;
+        bool nearer = false;  // gear belongs to the nearest horse
+        for (unsigned k = 0; k < scan->count && !nearer; k++)
+            nearer = scan->found[k].actor != horse && distance_sq3(scan->gear[g].pos, scan->found[k].pos) < d;
+        if (!nearer) actors[count++] = scan->gear[g].actor;
+    }
+    set_posed_parts(index, actors, count, scan->heap_size);
+}
+
 static void scan_horse(uint64_t actor, const char *name, void *context) {
     HorseScan *scan = context;
+    if (horse_gear_name(name) && scan->gear_count < HORSE_GEAR && heap_object(actor, scan->heap_size, 0x4e8)) {
+        actor_position(actor, scan->gear[scan->gear_count].pos);
+        if (distance_sq3(scan->gear[scan->gear_count].pos, scan->origin) < horse_scan_radius * horse_scan_radius)
+            scan->gear[scan->gear_count++].actor = actor;
+        return;
+    }
     if (!horse_name(name) || scan->count == HORSE_COPIES || !heap_object(actor, scan->heap_size, 0xc18) ||
         !swmp_horse_part_index(SWMP_HORSE_PART_ACTOR, name)) return;
     float pos[3];
@@ -6616,7 +7070,10 @@ static void update_horses(Cpu *cpu, uint64_t player, uint64_t context, const Swm
             if (life != h->life) ST32(actor + HORSE_LIFE, (uint32_t)h->life);
         }
         SwmpHorseState shown;
-        if (horse_playback(runner, entry->origin, entry->id, now_ms, &shown)) show_horse(cpu, h, actor, &shown, heap_size);
+        if (horse_playback(runner, entry->origin, entry->id, now_ms, &shown)) {
+            show_horse(cpu, h, actor, &shown, heap_size);
+            pose_horse_gear(&scan, (unsigned)(h - synced_horses), actor);
+        }
     }
 
     SwmpHorseHit hits[SWMP_HORSE_HIT_QUEUE];

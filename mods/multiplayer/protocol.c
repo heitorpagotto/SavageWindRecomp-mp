@@ -49,6 +49,7 @@ static bool type_valid(uint8_t type) {
     case SWMP_MSG_PLAYER_HIT:
     case SWMP_MSG_HORSES:
     case SWMP_MSG_HORSE_HIT:
+    case SWMP_MSG_ENEMY_POSES:
     case SWMP_MSG_FLAG_TRANSACTION:
     case SWMP_MSG_CHEST_REWARD:
     case SWMP_MSG_WORLD_PHASE:
@@ -66,7 +67,8 @@ static bool type_channel_valid(uint8_t type, uint8_t channel) {
         type == SWMP_MSG_DAMAGE_REQUEST || type == SWMP_MSG_DAMAGE_APPLIED || type == SWMP_MSG_PLAYER_HIT ||
         type == SWMP_MSG_HORSE_HIT)
         return channel == SWMP_CHANNEL_CONTROL;
-    if (type == SWMP_MSG_PLAYER_SNAPSHOT || type == SWMP_MSG_ACTOR_HEALTH || type == SWMP_MSG_HORSES)
+    if (type == SWMP_MSG_PLAYER_SNAPSHOT || type == SWMP_MSG_ACTOR_HEALTH || type == SWMP_MSG_HORSES ||
+        type == SWMP_MSG_ENEMY_POSES)
         return channel == SWMP_CHANNEL_STATE;
     return channel == SWMP_CHANNEL_EVENT;
 }
@@ -589,6 +591,69 @@ size_t swmp_horse_table_decode(SwmpHorseTable *table, const uint8_t *data, size_
         used += SWMP_HORSE_STATE_SIZE + 4u * h->bone_count;
     }
     if (!horse_ids_unique(&t)) return 0;
+    *table = t;
+    return used;
+}
+
+static bool enemy_pose_valid(const SwmpEnemyPose *e) {
+    return e->id && e->owner < SWMP_MAX_PEERS && e->family && !e->flags && e->bone_count > SWMP_POSE_ROOTS &&
+        e->bone_count <= SWMP_ENEMY_POSE_BONES;
+}
+
+static bool enemy_pose_ids_unique(const SwmpEnemyPoseTable *t) {
+    for (unsigned i = 0; i < t->count; i++)
+        for (unsigned j = 0; j < i; j++)
+            if (t->enemies[i].id == t->enemies[j].id && t->enemies[i].owner == t->enemies[j].owner) return false;
+    return true;
+}
+
+size_t swmp_enemy_pose_table_encode(uint8_t *out, size_t capacity, const SwmpEnemyPoseTable *t) {
+    if (!out || !t || !t->area_id || t->peer >= SWMP_MAX_PEERS || t->count > SWMP_ENEMY_POSE_SLOTS ||
+        !enemy_pose_ids_unique(t) || capacity < SWMP_ENEMY_POSE_HEADER_SIZE) return 0;
+    out[0] = t->peer;
+    out[1] = t->count;
+    put32(out + 2, t->area_id);
+    put32(out + 6, t->sampled_ms);
+    size_t used = SWMP_ENEMY_POSE_HEADER_SIZE;
+    for (unsigned i = 0; i < t->count; i++) {
+        const SwmpEnemyPose *e = &t->enemies[i];
+        if (!enemy_pose_valid(e) || capacity - used < SWMP_ENEMY_POSE_STATE_SIZE + 4u * e->bone_count) return 0;
+        uint8_t *p = out + used;
+        put16(p, e->id);
+        p[2] = e->owner;
+        p[3] = e->flags;
+        put32(p + 4, e->family);
+        for (unsigned axis = 0; axis < 3; axis++) put32(p + 8 + axis * 4, (uint32_t)e->position_mm[axis]);
+        put32(p + 20, e->rotation);
+        p[24] = e->bone_count;
+        for (unsigned k = 0; k < SWMP_POSE_ROOTS * 3; k++) put16(p + 25 + k * 2, (uint16_t)e->root_mm[k / 3][k % 3]);
+        for (unsigned bone = 0; bone < e->bone_count; bone++)
+            put32(p + SWMP_ENEMY_POSE_STATE_SIZE + bone * 4, e->bones[bone]);
+        used += SWMP_ENEMY_POSE_STATE_SIZE + 4u * e->bone_count;
+    }
+    return used;
+}
+
+size_t swmp_enemy_pose_table_decode(SwmpEnemyPoseTable *table, const uint8_t *data, size_t size) {
+    if (!table || !data || size < SWMP_ENEMY_POSE_HEADER_SIZE || data[0] >= SWMP_MAX_PEERS ||
+        data[1] > SWMP_ENEMY_POSE_SLOTS) return 0;
+    SwmpEnemyPoseTable t = {.peer = data[0], .count = data[1], .area_id = get32(data + 2), .sampled_ms = get32(data + 6)};
+    if (!t.area_id) return 0;
+    size_t used = SWMP_ENEMY_POSE_HEADER_SIZE;
+    for (unsigned i = 0; i < t.count; i++) {
+        if (size - used < SWMP_ENEMY_POSE_STATE_SIZE) return 0;
+        const uint8_t *p = data + used;
+        SwmpEnemyPose *e = &t.enemies[i];
+        *e = (SwmpEnemyPose){.id = get16(p), .owner = p[2], .flags = p[3], .family = get32(p + 4),
+                             .rotation = get32(p + 20), .bone_count = p[24]};
+        for (unsigned axis = 0; axis < 3; axis++) e->position_mm[axis] = (int32_t)get32(p + 8 + axis * 4);
+        for (unsigned k = 0; k < SWMP_POSE_ROOTS * 3; k++) e->root_mm[k / 3][k % 3] = (int16_t)get16(p + 25 + k * 2);
+        if (!enemy_pose_valid(e) || size - used < SWMP_ENEMY_POSE_STATE_SIZE + 4u * e->bone_count) return 0;
+        for (unsigned bone = 0; bone < e->bone_count; bone++)
+            e->bones[bone] = get32(p + SWMP_ENEMY_POSE_STATE_SIZE + bone * 4);
+        used += SWMP_ENEMY_POSE_STATE_SIZE + 4u * e->bone_count;
+    }
+    if (!enemy_pose_ids_unique(&t)) return 0;
     *table = t;
     return used;
 }

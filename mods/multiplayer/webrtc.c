@@ -10,7 +10,7 @@
 #define PACKET_CAPACITY (SWMP_PACKET_HEADER_SIZE + SWMP_MAX_PAYLOAD_SIZE)
 #define BUFFER_LIMIT (4 * (int)PACKET_CAPACITY)
 #define RECEIVE_SLOTS 17u
-#define LATEST_TYPES 4u
+#define LATEST_TYPES 5u
 
 typedef struct {
     size_t size;
@@ -22,7 +22,7 @@ typedef struct {
     int id;
     bool replaceable;
     atomic_bool failed;
-    // A replaceable channel keeps the newest packet of each message type, so an enemy or horse table sent right after a
+    // A replaceable channel keeps the newest packet of each message type, so an enemy, horse or pose table sent right after a
     // position batch does not replace it. They are read in the order they arrived.
     atomic_flag latest_lock;
     ReceivedPacket *latest[LATEST_TYPES];
@@ -65,7 +65,8 @@ static SwmpWebrtcLink *find_link(SwmpWebrtc *rtc, SwmpConnection connection) {
 
 static unsigned latest_slot(const ReceivedPacket *packet) {
     unsigned type = packet->size >= SWMP_PACKET_HEADER_SIZE ? packet->data[6] : 0;
-    return type == SWMP_MSG_PLAYER_SNAPSHOT ? 0 : type == SWMP_MSG_ACTOR_HEALTH ? 1 : type == SWMP_MSG_HORSES ? 2 : 3;
+    return type == SWMP_MSG_PLAYER_SNAPSHOT ? 0 : type == SWMP_MSG_ACTOR_HEALTH ? 1 : type == SWMP_MSG_HORSES ? 2 :
+        type == SWMP_MSG_ENEMY_POSES ? 3 : 4;
 }
 
 static void lock_latest(SwmpWebrtcChannel *ch) {

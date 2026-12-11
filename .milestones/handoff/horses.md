@@ -29,3 +29,15 @@ Code: the "Horses" section of `runtime/multiplayer_presence.c`, `SwmpHorseTable`
 - Bones go as packed world rotations (4 bytes) and two root offsets. The receiver's own skeleton gives the bone lengths. Link's face
   and fingers aren't sent.
 - A horse is played at the moment its runner's remote Link is shown at, so rider and horse stay together.
+
+## Gear on the pose
+
+- Manes (`Horse_Link_Mane`, `_01` to `_09`, `_00L`, and `_Reduction` versions) are separate actors. Their skeletons (33 to
+  75 bones) start with the horse's `Root`, `Skl_Root`, `Spine_1/2`, `Neck_1..3` and `Head` (12 shared names), plus the
+  hair bones. The horse body has 47 bones, including `Saddle_Root`.
+- Posed bodies (`PosedBody`, `posed_bodies[HELD_ACTORS]`: horses, then enemy shadows) keep the pose sent and the pose the
+  game made (`native`, copied in the hook before writing). Parts (`PosedPart`, 48) hang on a body. A part with three or
+  more of its bone names takes those bones, and its other bones keep their offset from the nearest matched ancestor
+  (`move_ragdoll_child`). Any other part moves with the body bone nearest its root, by sent × inverse(native).
+- `scan_horse` collects `Horse_Link_Mane*`, `GameRomHorseSaddle*` and `GameRomHorseReins*` within the scan radius.
+  `pose_horse_gear` gives a held horse the gear within 3 m that no other horse is nearer to.

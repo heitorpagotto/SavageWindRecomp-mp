@@ -213,6 +213,7 @@ static bool remove_peer(SwmpLobby *l, uint8_t id, uint64_t now) {
     l->equipment[id] = (SwmpEquipment){0};
     l->client_enemies[id] = (SwmpHostEnemies){0};
     l->horses[id] = (SwmpPeerHorses){0};
+    l->enemy_poses[id] = (SwmpPeerEnemyPoses){0};
     if (l->peer_changed) l->peer_changed(departed.name, false, now);
     return true;
 }
@@ -539,6 +540,63 @@ static void horses_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8_t
     }
 }
 
+void swmp_lobby_send_enemy_poses(SwmpLobby *l, const SwmpEnemyPoseTable *table, uint64_t now) {
+    SwmpSession *s = &l->session;
+    bool host = s->role == SWMP_ROLE_HOST;
+    if ((!host && s->role != SWMP_ROLE_CLIENT) || !s->session_id || l->joining || now < l->next_enemy_poses_at ||
+        swmp_session_peer_count(s) < 2) return;
+    l->next_enemy_poses_at = now + SWMP_POSITION_INTERVAL_MS;
+    static uint8_t data[SWMP_PACKET_HEADER_SIZE + SWMP_MAX_PEERS * SWMP_ENEMY_POSE_TABLE_MAX_SIZE];  // the lobby thread's
+    size_t size = SWMP_PACKET_HEADER_SIZE;
+    for (uint8_t peer = 0; peer < SWMP_MAX_PEERS; peer++) {
+        const SwmpPeerEnemyPoses *t = &l->enemy_poses[peer];
+        if (peer == s->local_peer) {
+            if (table && table->peer == peer && table->count)
+                size += swmp_enemy_pose_table_encode(data + size, sizeof data - size, table);
+        } else if (host && t->received_at && now - t->received_at < SWMP_POSITION_TIMEOUT_MS && t->table.count &&
+                   swmp_session_peer(s, peer)) {
+            size += swmp_enemy_pose_table_encode(data + size, sizeof data - size, &t->table);
+        }
+    }
+    if (size == SWMP_PACKET_HEADER_SIZE) return;
+    SwmpPacketHeader h = {
+        .version = SWMP_PROTOCOL_VERSION, .type = SWMP_MSG_ENEMY_POSES,
+        .payload_size = (uint32_t)(size - SWMP_PACKET_HEADER_SIZE), .session_id = s->session_id,
+        .sender_peer = s->local_peer, .channel = SWMP_CHANNEL_STATE, .tick = host ? l->roster_epoch : 0,
+    };
+    swmp_session_next_sequence(s, SWMP_CHANNEL_STATE, &h.sequence);
+    if (swmp_packet_encode(data, size, &h) != SWMP_PACKET_OK) return;
+    for (size_t i = 0; i < SWMP_LOBBY_LINKS; i++) {
+        const SwmpLobbyLink *link = &l->links[i];
+        if (link->connection && !link->closing && link->peer != SWMP_UNASSIGNED_PEER &&
+            (host || link->peer == SWMP_HOST_PEER))
+            l->transport.send(l->transport.context, link->connection, SWMP_CHANNEL_STATE, data, size);
+    }
+}
+
+static void enemy_poses_packet(SwmpLobby *l, const SwmpPacketHeader *h, const uint8_t *data, uint64_t now) {
+    bool host = l->session.role == SWMP_ROLE_HOST;
+    if (host ? h->sender_peer == SWMP_HOST_PEER || h->tick :
+        h->sender_peer != SWMP_HOST_PEER || h->tick != l->roster_epoch) return;
+    static SwmpEnemyPoseTable tables[SWMP_MAX_PEERS];  // the lobby thread's
+    unsigned count = 0;
+    for (size_t size = h->payload_size, used; size; data += used, size -= used) {
+        used = count < SWMP_MAX_PEERS ? swmp_enemy_pose_table_decode(&tables[count], data, size) : 0;
+        if (!used || (host && tables[count].peer != h->sender_peer) || !swmp_session_peer(&l->session, tables[count].peer))
+            return;
+        for (unsigned i = 0; i < count; i++)
+            if (tables[i].peer == tables[count].peer) return;
+        count++;
+    }
+    if (swmp_session_receive(&l->session, h) != SWMP_RECEIVE_ACCEPT) return;
+    for (unsigned i = 0; i < count; i++) {
+        SwmpPeerEnemyPoses *to = &l->enemy_poses[tables[i].peer];
+        if (tables[i].peer == l->session.local_peer ||
+            (to->received_at && to->table.sampled_ms == tables[i].sampled_ms)) continue;
+        *to = (SwmpPeerEnemyPoses){.table = tables[i], .received_at = now};
+    }
+}
+
 bool swmp_lobby_send_horse_hit(SwmpLobby *l, const SwmpHorseHit *hit) {
     SwmpSession *s = &l->session;
     SwmpControl msg = {.horse_hit = *hit};
@@ -661,6 +719,10 @@ static void packet(SwmpLobby *l, const SwmpTransportEvent *event, SwmpLobbyLink 
     }
     if (h.type == SWMP_MSG_HORSES) {
         if (!l->joining && h.sender_peer == link->peer) horses_packet(l, &h, data, now);
+        return;
+    }
+    if (h.type == SWMP_MSG_ENEMY_POSES) {
+        if (!l->joining && h.sender_peer == link->peer) enemy_poses_packet(l, &h, data, now);
         return;
     }
     if (h.channel != SWMP_CHANNEL_CONTROL ||

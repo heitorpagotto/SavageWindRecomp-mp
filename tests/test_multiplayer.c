@@ -1392,6 +1392,32 @@ static void horse_test(void) {
     for (unsigned i = 0; i < 3; i++) swmp_lobby_poll(&lobbies[i], 210);
     CHECK(horse_hits[0].attacker == 1 && horse_hits[0].id == 7 && horse_hits[0].damage == 12);
     CHECK(horse_hits[2].attacker == 1 && horse_hits[2].target == 2 && !horse_hits[1].id);
+
+    // Enemy poses: a leader's table reaches the other client through the host.
+    static SwmpEnemyPoseTable poses, pose_back;
+    poses = (SwmpEnemyPoseTable){.peer = 1, .count = 2, .area_id = 1, .sampled_ms = 700};
+    poses.enemies[0] = (SwmpEnemyPose){.id = 4, .owner = 0, .family = 0x1234, .position_mm = {-1041600, 251400, 1812100},
+        .rotation = 42, .bone_count = 3, .root_mm = {{1, -2, 3}, {4, 5, -6}}, .bones = {7, 8, 9}};
+    poses.enemies[1] = (SwmpEnemyPose){.id = 4, .owner = 1, .family = 0x99, .bone_count = SWMP_ENEMY_POSE_BONES};
+    static uint8_t pose_data[SWMP_ENEMY_POSE_TABLE_MAX_SIZE];
+    size = swmp_enemy_pose_table_encode(pose_data, sizeof pose_data, &poses);
+    CHECK(size == SWMP_ENEMY_POSE_HEADER_SIZE + 2 * SWMP_ENEMY_POSE_STATE_SIZE + 4 * (3 + SWMP_ENEMY_POSE_BONES));
+    CHECK(swmp_enemy_pose_table_decode(&pose_back, pose_data, size) == size && !memcmp(&pose_back, &poses, sizeof poses));
+    CHECK(!swmp_enemy_pose_table_decode(&pose_back, pose_data, size - 1));
+    poses.enemies[1].owner = 0;
+    CHECK(!swmp_enemy_pose_table_encode(pose_data, sizeof pose_data, &poses));  // the same enemy twice
+    poses.enemies[1].owner = 1;
+    poses.enemies[1].bone_count = SWMP_POSE_ROOTS;
+    CHECK(!swmp_enemy_pose_table_encode(pose_data, sizeof pose_data, &poses));  // no bones past the roots
+    poses.count = 1;
+    swmp_lobby_send_enemy_poses(&lobbies[1], &poses, 300);
+    swmp_lobby_poll(&lobbies[0], 300);
+    CHECK(lobbies[0].enemy_poses[1].received_at == 300 && lobbies[0].enemy_poses[1].table.enemies[0].bones[2] == 9);
+    SwmpEnemyPoseTable none = {.peer = 0, .area_id = 1, .sampled_ms = 10};
+    swmp_lobby_send_enemy_poses(&lobbies[0], &none, 310);
+    for (unsigned i = 1; i < 3; i++) swmp_lobby_poll(&lobbies[i], 310);
+    CHECK(lobbies[2].enemy_poses[1].received_at == 310 && lobbies[2].enemy_poses[1].table.enemies[0].family == 0x1234);
+    CHECK(!lobbies[2].enemy_poses[0].received_at && !lobbies[1].enemy_poses[1].received_at);
     swmp_mock_destroy(mock);
 }
 

@@ -1,5 +1,24 @@
 # Enemies
 
+## Enemy poses
+
+- **Message.** `SwmpEnemyPoseTable` (`SWMP_MSG_ENEMY_POSES`, state channel, its own newest-packet slot in `webrtc.c`). Each
+  peer sends up to 6 entries: (owner, id, family), position, packed rotation, two root offsets and up to 160 packed bone
+  rotations. Routed like horse tables (`swmp_lobby_send_enemy_poses`, the host relays clients' tables).
+- **Leader.** `update_enemy_poses` (after `update_enemy_targets`): a copy with `noticed_here`, or `hurt_at` within
+  `enemy_pose_hurt_ns` (2 s), is sampled when a remote player is within 60 m.
+- **Follower.** `enemy_pose_leader` picks the peer whose newest table lists the copy (the `follows` owner first). The copy
+  must not be fighting or hurt here, not attacked (`enemy_melee_at` within 6 m, `enemy_ranged_at` within 40 m, 1.2 s), and
+  not stopped. It gets one of `ENEMY_SHADOWS` (8) slots: its AI is held through `mp_actor_ai` (`held_actors`, shared with
+  horses), `publish_matrix` (motion reset) places it and `set_posed_body` gives the hook its bones. While shadowed,
+  `follow_enemy`, attack replays and peer hit reactions are skipped. `release_shadow` gives it back (logs the reason).
+- **Playback.** `enemy_pose_playback` follows `horse_playback`: 8 tables per peer, played at the leader's remote Link's time,
+  interpolated unless 6 m apart.
+- **Held enemies (1.9.0).** A held copy's weapon actors land on its posed hand bones by themselves (the game reads the
+  skeleton the hook wrote). The rigid correction then stays close to identity.
+  [Verification](../testing/enemies.md#enemy-poses)
+
+
 ## Enemy sync follow-up 5
 
 - **Standing copies.** `update_enemy_targets` passes `standing` for `BattleWait`, `Wait`, `Guard`, `Turn`, `GuardTurn`, `Noise` and `Cry`.

@@ -37,6 +37,10 @@ Appearance. The owner will validate Linux manually and report issues.
   [Checkpoint](handoff/enemies.md#enemy-sync-follow-up-5) Still open:
   - The guards inside the Yiga hideout, with a save that still has them.
   - The Lizalfos mask, and a person watching how the copies move.
+- Enemy poses (protocol 37): check a ridden horse's saddle and reins, Windows, 60 FPS, three peers, Lynels and packet loss.
+  Decide whether a local Stasis should release a copy that shows a pose.
+  [Checkpoint](handoff/enemies.md#enemy-poses)
+- World objects (explosive barrels, boulders) are per game. An explosion in one game hurts only its enemies.
 - Check enemy weapon modifiers and ranks with three peers.
 - Watch for side effects of proxies counting as "Player" in the profile check (NPCs, Guardian lasers).
 - Check a Blood Moon at a natural midnight off the Plateau (the synthetic save's clock stays at 05:15).
